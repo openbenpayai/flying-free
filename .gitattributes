@@ -1,0 +1,30 @@
+# Normalize line endings: text files are checked out with LF everywhere, so the
+# tree stays consistent across macOS, Linux and Windows contributors.
+* text=auto eol=lf
+
+# Keep Windows launchers as CRLF so they still run from a checkout.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files: never diff or merge them as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.mp4 binary
+*.mp3 binary
+*.wav binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+
+# Lockfiles: large generated diffs, keep them out of review noise.
+package-lock.json linguist-generated=true -diff
+
+# Make the README and docs render as the project language on hosting sites.
+README.md linguist-documentation
+docs/** linguist-documentation

@@ -1,0 +1,2551 @@
+/* Flying Free: the language-to-preview workbench at /studio. Every color is a
+   theme token, so the page follows the app's palette and scheme. */
+
+.studio-root {
+  display: grid;
+  grid-template-columns: 252px minmax(0, 1fr) 380px;
+  grid-template-rows: 64px minmax(0, 1fr);
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--bg-panel);
+}
+
+/* Sidebar collapsed: the left column collapses to nothing. */
+.studio-root.is-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr) 380px;
+}
+
+/* Sidebar collapsed: the left column collapses to nothing. Keep the aside in the
+   grid (width 0, clipped) rather than display:none — hiding it drops its grid cell
+   and the auto-placement shifts the workspace into the 0-wide first column. */
+.studio-root.is-sidebar-collapsed .studio-sidebar {
+  width: 0;
+  padding: 0;
+  overflow: hidden;
+  border-right: 0;
+  visibility: hidden;
+}
+
+.studio-root button,
+.studio-root textarea {
+  font: inherit;
+}
+
+.studio-root button {
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+  background: none;
+}
+
+.studio-root button:disabled {
+  cursor: default;
+}
+
+/* Top bar */
+.studio-topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 0 22px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 210px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.studio-brand-mark {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-radius: 9px;
+}
+
+.studio-crumb {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.studio-crumb b {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.studio-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.studio-icon-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--text-muted);
+  text-decoration: none;
+  border-radius: 8px;
+}
+
+/* Sidebar collapse lives at the far left, beside the brand — it toggles the left rail. */
+.studio-sidebar-toggle {
+  flex: none;
+  margin-left: -6px;
+}
+
+.studio-icon-button:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.studio-ghost-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px !important;
+  font-size: 13px;
+  color: var(--text-muted) !important;
+  border-radius: 8px;
+}
+
+.studio-ghost-button:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+/* Sidebar */
+.studio-sidebar {
+  grid-column: 1;
+  grid-row: 2;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+
+.studio-side-scroll {
+  height: 100%;
+  padding: 18px 14px;
+  overflow: auto;
+}
+
+.studio-new-project {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 12px !important;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent) !important;
+  background: var(--user-bg) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent) !important;
+  border-radius: 10px;
+}
+
+.studio-new-project:hover {
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg)) !important;
+}
+
+/* The recent list used to follow the nav, which supplied the gap; keep it now
+   that the nav is gone. */
+.studio-recent {
+  margin-top: 22px;
+}
+
+.studio-nav {
+  display: grid;
+  gap: 4px;
+  margin: 16px 0 24px;
+}
+
+.studio-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 11px !important;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-muted) !important;
+  border-radius: 9px;
+}
+
+.studio-nav-item:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-nav-item.is-active {
+  font-weight: 650;
+  color: var(--text) !important;
+  background: var(--bg-selected);
+}
+
+.studio-section-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 9px;
+}
+
+.studio-side-label {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.studio-tiny-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 14px;
+  color: var(--text-muted) !important;
+  border-radius: 6px;
+}
+
+.studio-tiny-button:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-history {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
+.studio-history-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 9px;
+}
+
+.studio-history-item:hover {
+  background: var(--bg-hover);
+}
+
+.studio-history-item.is-active {
+  background: var(--bg-selected);
+}
+
+/* The selectable part of the row: dot and title. */
+.studio-history-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 6px 4px 6px 8px !important;
+  text-align: left;
+}
+
+.studio-history-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: color-mix(in srgb, var(--text-dim) 45%, transparent);
+  border-radius: 50%;
+}
+
+.studio-history-item.is-active .studio-history-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+/* A running project pulses; a finished one keeps the quiet dot above. */
+.studio-history-dot.is-running {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  animation: studio-pulse 1.1s ease-in-out infinite;
+}
+
+.studio-history-running {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.studio-history-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-history-item.is-active .studio-history-title {
+  font-weight: 620;
+  color: var(--text);
+}
+
+.studio-history-side {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.studio-history-meta {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* The archive quick action, exactly like the home sidebar's row action: hidden
+   until the row is hovered or focused, when it takes the time's place. */
+.studio-history-action {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  color: var(--text-dim);
+  border-radius: 6px;
+}
+
+.studio-history-action:hover {
+  color: var(--text);
+  background: var(--bg-selected);
+}
+
+.studio-history-item:hover .studio-history-meta,
+.studio-history-item:has(:focus-visible) .studio-history-meta {
+  display: none;
+}
+
+.studio-history-item:hover .studio-history-action,
+.studio-history-item:has(:focus-visible) .studio-history-action {
+  display: inline-flex;
+}
+
+.studio-history-empty {
+  padding: 6px 10px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* Workspace */
+.studio-workspace {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.studio-workspace-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 17px 28px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-workspace-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.studio-workspace-title h1 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The project title is a button that renames in place. */
+.studio-title-button {
+  max-width: 46ch;
+  padding: 2px 6px;
+  margin-left: -6px;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text) !important;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+
+.studio-title-button:hover {
+  background: var(--bg-hover);
+}
+
+.studio-title-input {
+  width: 34ch;
+  max-width: 60vw;
+  height: 26px;
+  padding: 0 7px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text) !important;
+  background: var(--bg) !important;
+  border: 1px solid var(--accent) !important;
+  border-radius: 6px;
+}
+
+.studio-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--ansi-green);
+  background: color-mix(in srgb, var(--ansi-green) 10%, var(--bg));
+  border-radius: 99px;
+}
+
+.studio-status-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--ansi-green);
+  border-radius: 50%;
+}
+
+/* 5-stage pipeline indicator under the header. */
+.studio-stages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 28px 10px;
+  margin: 0;
+  list-style: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.studio-stage + .studio-stage::before {
+  content: "›";
+  margin-right: 6px;
+  color: var(--text-dim);
+}
+
+.studio-stage-dot {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+
+.studio-stage.is-current {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.studio-stage.is-current .studio-stage-dot {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.studio-stage.is-done .studio-stage-dot {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.studio-workspace-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.studio-canvas {
+  flex: 1;
+  padding: 32px 28px 120px;
+  overflow: auto;
+}
+
+.studio-canvas.is-chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.studio-transcript {
+  flex: 1;
+  min-height: 0;
+  padding: 26px 28px 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.studio-transcript-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.studio-transcript-more {
+  align-self: center;
+  padding: 6px 12px !important;
+  font-size: 11px;
+  color: var(--text-muted) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 99px;
+}
+
+.studio-transcript-more:hover:not(:disabled) {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+.studio-transcript-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.studio-transcript-status span:last-child {
+  color: var(--text-dim);
+}
+
+.studio-phase-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: studio-spin 0.8s linear infinite;
+}
+
+@keyframes studio-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The finished deliverable, appended to the conversation: a small clickable
+   thumbnail that opens the page/video in a modal, so it stays light in the flow. */
+.studio-result {
+  align-self: flex-start;
+  width: 100%;
+  max-width: 200px;
+  margin: 6px 0 10px;
+}
+
+.studio-result-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0b0b0c;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+}
+
+.studio-result-media {
+  display: block;
+  width: 100%;
+  background: #000;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.studio-result-page {
+  position: relative;
+  height: 112px;      /* 200px 宽 → 16:9 */
+  background: #fff;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* thumbnail mode fills the box and hides the toolbar in JS; nothing extra needed. */
+.studio-result-page .file-viewer-toolbar {
+  display: none !important;
+}
+
+.studio-result-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.studio-result-thumb:hover .studio-result-play {
+  opacity: 1;
+}
+
+/* The thumb is a div (its preview renders its own controls), so draw the focus
+   ring ourselves. */
+.studio-result-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.studio-result-export {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.studio-result-exportbtn {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 12px !important;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent) !important;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.studio-result-exportbtn:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg)) !important;
+}
+
+.studio-result-exporterr {
+  color: #d9534f;
+}
+
+.studio-result-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.studio-result-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-result-meta {
+  flex: none;
+}
+
+.studio-composer-dock {
+  flex: none;
+  padding: 10px 28px 22px;
+  background: linear-gradient(to top, var(--bg) 72%, transparent);
+}
+
+.studio-composer-dock /* Prompt attachments: thumbnails above the textarea, an attach button in the footer. */
+.studio-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 14px 0;
+}
+
+.studio-attachment {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+}
+
+.studio-attachment img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.studio-attachment-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
+  color: #fff !important;
+  background: rgba(0, 0, 0, 0.55) !important;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.studio-attach {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--text-muted) !important;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  cursor: pointer;
+}
+
+.studio-attach:hover:not(:disabled) {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-attach:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.studio-prompt-card {
+  margin-bottom: 0;
+}
+
+.studio-intro,
+.studio-prompt-card,
+.studio-empty {
+  max-width: 760px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.studio-intro {
+  margin-bottom: 22px;
+}
+
+.studio-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 720;
+  color: var(--accent);
+}
+
+.studio-intro h2 {
+  margin: 10px 0 7px;
+  font-size: 27px;
+  font-weight: 720;
+  letter-spacing: -0.04em;
+}
+
+.studio-intro p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.studio-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 19px;
+  padding: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.studio-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 31px;
+  padding: 0 13px !important;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-muted) !important;
+  border-radius: 7px;
+}
+
+.studio-mode:hover:not(:disabled) {
+  color: var(--text) !important;
+}
+
+.studio-mode.is-active {
+  color: var(--text) !important;
+  background: var(--bg);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.09);
+}
+
+.studio-mode:disabled {
+  opacity: 0.6;
+}
+
+.studio-prompt-card {
+  margin-bottom: 20px;
+  padding: 15px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.06);
+}
+
+.studio-prompt-card textarea {
+  display: block;
+  width: 100%;
+  height: 73px;
+  padding: 2px 1px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text);
+  resize: none;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+
+.studio-prompt-card textarea::placeholder {
+  color: var(--text-dim);
+}
+
+.studio-prompt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* Attach + model picker sit together on the left; the generate button is alone
+   on the right, so the two controls are not pushed to opposite ends. */
+.studio-prompt-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.studio-model-root {
+  position: relative;
+  min-width: 0;
+}
+
+.studio-model-root .model-selector.is-toolbar > button {
+  height: 34px !important;
+  max-width: 260px !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 650;
+  color: var(--text-muted) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px !important;
+}
+
+.studio-model-root .model-selector.is-toolbar > button:hover:not(:disabled),
+.studio-model-root .model-selector.is-toolbar > button[aria-expanded="true"] {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+.studio-model-root .model-selector.is-toolbar > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.studio-model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px !important;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-muted) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px;
+}
+
+.studio-model-trigger:hover,
+.studio-model-trigger[aria-expanded="true"] {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+.studio-model-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.studio-model-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-model-chevron {
+  flex: none;
+  color: var(--text-dim);
+  transition: transform 0.15s ease;
+}
+
+.studio-model-trigger[aria-expanded="true"] .studio-model-chevron {
+  transform: rotate(180deg);
+}
+
+.studio-model-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 264px;
+  max-height: min(320px, 60vh);
+  padding: 0;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
+  overscroll-behavior: contain;
+}
+
+.studio-model-group {
+  padding: 8px 6px 5px;
+}
+
+.studio-model-group + .studio-model-group {
+  border-top: 1px solid var(--border);
+}
+
+.studio-model-provider {
+  padding: 0 8px 4px;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.studio-model-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px !important;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text-muted) !important;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.studio-model-option:hover,
+.studio-model-option:focus-visible,
+.studio-model-option[aria-checked="true"] {
+  color: var(--accent) !important;
+  background: var(--user-bg);
+}
+
+.studio-model-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.studio-model-option[aria-checked="true"] .studio-model-option-text::after {
+  content: " ✓";
+  font-size: 12px;
+}
+
+.studio-generate {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 34px;
+  padding: 0 14px !important;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent-contrast) !important;
+  background: var(--accent) !important;
+  border-radius: 8px;
+}
+
+.studio-generate:hover:not(:disabled) {
+  background: var(--accent-hover) !important;
+}
+
+.studio-generate:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.studio-generate.is-running {
+  color: var(--text) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border);
+}
+
+.studio-generate.is-running:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+}
+
+.studio-model-error {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ansi-red);
+}
+
+.studio-notices {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+}
+
+.studio-notice {
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.studio-notice.is-warning {
+  color: var(--ansi-yellow);
+  border-color: color-mix(in srgb, var(--ansi-yellow) 30%, var(--border));
+}
+
+.studio-notice.is-error {
+  color: var(--ansi-red);
+  border-color: color-mix(in srgb, var(--ansi-red) 30%, var(--border));
+}
+
+.studio-notice.is-success {
+  color: var(--ansi-green);
+  border-color: color-mix(in srgb, var(--ansi-green) 30%, var(--border));
+}
+
+.studio-empty {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  padding: 32px;
+  text-align: center;
+  background: var(--tool-bg);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+}
+
+.studio-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 12px;
+  color: var(--accent);
+  background: var(--user-bg);
+  border-radius: 12px;
+}
+
+.studio-empty h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.studio-empty p {
+  max-width: 460px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+
+/* Progress rail */
+.studio-rail {
+  grid-column: 3;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border-left: 1px solid var(--border);
+}
+
+.studio-rail-switch {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-rail-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  height: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted) !important;
+  border-radius: 7px;
+}
+
+.studio-rail-tab:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-rail-tab.is-active {
+  color: var(--text) !important;
+  background: var(--bg-selected);
+}
+
+.studio-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.studio-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-rail-head h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.studio-rail-section {
+  padding: 17px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-rail-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.studio-rail-label span:last-child {
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+
+.studio-progress {
+  height: 5px;
+  overflow: hidden;
+  background: var(--bg-hover);
+  border-radius: 99px;
+}
+
+.studio-progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.3s ease;
+}
+
+.studio-steps {
+  display: grid;
+  gap: 13px;
+  margin: 17px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.studio-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.studio-step-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.studio-step-icon.is-done {
+  color: var(--ansi-green);
+  background: color-mix(in srgb, var(--ansi-green) 12%, var(--bg));
+}
+
+.studio-step-icon.is-current {
+  color: var(--accent);
+  background: var(--user-bg);
+}
+
+.studio-step-icon.is-pending {
+  color: var(--text-dim);
+  background: var(--bg-panel);
+}
+
+.studio-step-copy strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-muted);
+}
+
+.studio-step-copy span {
+  display: block;
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.studio-rail-kv {
+  display: grid;
+  gap: 8px;
+}
+
+.studio-rail-kv div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.studio-rail-kv span {
+  flex: none;
+  color: var(--text-dim);
+}
+
+.studio-rail-kv b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-toast {
+  position: fixed;
+  right: 322px;
+  bottom: 22px;
+  display: none;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 14px;
+  font-size: 12px;
+  color: var(--accent-contrast);
+  background: var(--text);
+  border-radius: 9px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18);
+}
+
+.studio-toast[data-show="true"] {
+  display: flex;
+  animation: studio-rise 0.25s ease-out;
+}
+
+@keyframes studio-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-toast[data-show="true"] {
+    animation: none;
+  }
+  .studio-phase-spinner {
+    animation: none;
+  }
+  .studio-progress i {
+    transition: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .studio-root {
+    grid-template-columns: 220px minmax(0, 1fr) 340px;
+  }
+
+  .studio-root.is-sidebar-collapsed {
+    grid-template-columns: 0 minmax(0, 1fr) 340px;
+  }
+
+  .studio-brand {
+    width: 178px;
+  }
+
+  .studio-toast {
+    right: 292px;
+  }
+}
+
+/* Below the two side columns' useful width, the page stacks: the project strip
+   on top, the workbench, then the progress rail. */
+@media (max-width: 980px) {
+  .studio-root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .studio-topbar {
+    flex: none;
+    height: 56px;
+    gap: 14px;
+    padding: 0 14px;
+  }
+
+  .studio-brand {
+    width: auto;
+    font-size: 14px;
+  }
+
+  .studio-brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .studio-crumb {
+    display: none;
+  }
+
+  .studio-sidebar {
+    flex: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .studio-side-scroll {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: auto;
+    padding: 10px 14px;
+    overflow-x: auto;
+  }
+
+  .studio-new-project {
+    width: auto;
+    height: 36px;
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .studio-nav {
+    display: none;
+  }
+
+  .studio-recent {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .studio-section-row {
+    display: none;
+  }
+
+  .studio-history {
+    display: flex;
+    gap: 6px;
+  }
+
+  .studio-history-item {
+    flex: none;
+    max-width: 260px;
+    min-height: 36px;
+    background: var(--bg-panel);
+    white-space: nowrap;
+  }
+
+  .studio-history-main {
+    min-height: 36px;
+    padding: 6px 2px 6px 10px !important;
+  }
+
+  .studio-history-item.is-active {
+    background: var(--bg-selected);
+  }
+
+  .studio-history-meta {
+    display: none;
+  }
+
+  /* No hover on touch: the archive action stays visible. */
+  .studio-history-action {
+    display: inline-flex;
+  }
+
+  .studio-history-side {
+    gap: 4px;
+    padding-right: 6px;
+  }
+
+  .studio-workspace {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .studio-workspace-head {
+    flex: none;
+    padding: 14px 16px 12px;
+  }
+
+  .studio-canvas {
+    padding: 24px 16px 32px;
+    overflow: auto;
+  }
+
+  .studio-canvas.is-chat {
+    display: flex;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .studio-transcript {
+    padding: 20px 16px 8px;
+    overflow: auto;
+  }
+
+  .studio-composer-dock {
+    padding: 10px 16px 20px;
+  }
+
+  .studio-intro h2 {
+    font-size: 23px;
+  }
+
+  .studio-rail {
+    display: none;
+  }
+
+  .studio-rail-head {
+    padding: 14px 16px 12px;
+  }
+
+  .studio-rail-section {
+    padding: 14px 16px 18px;
+    border-bottom: 0;
+  }
+
+  .studio-toast {
+    right: 16px;
+    bottom: 16px;
+    left: 16px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .studio-prompt-footer {
+    flex-wrap: wrap;
+  }
+
+  .studio-model-root {
+    flex: 1 1 100%;
+  }
+
+  .studio-model-trigger {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .studio-model-root .model-selector.is-toolbar {
+    width: 100%;
+  }
+
+  .studio-model-root .model-selector.is-toolbar > button {
+    width: 100%;
+    max-width: none !important;
+    height: 40px !important;
+    justify-content: flex-start !important;
+  }
+
+  .studio-model-menu {
+    right: 0;
+    width: auto;
+  }
+
+  .studio-generate {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
+/* Generated files rail: the project's files for the active session, as a tree
+   with type filters. Files open in the app's FileViewer and download inline. */
+.studio-files-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.studio-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  padding: 12px 14px 8px;
+}
+
+.studio-files-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.studio-files-total {
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 650;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+}
+
+.studio-files-refresh {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+  color: var(--text-muted) !important;
+  border-radius: 7px;
+}
+
+.studio-files-refresh:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-files-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+  padding: 0 14px 10px;
+}
+
+.studio-files-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px !important;
+  font-size: 11px;
+  color: var(--text-muted) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
+.studio-files-filter span {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.studio-files-filter:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+.studio-files-filter.is-active {
+  color: var(--accent) !important;
+  background: var(--user-bg) !important;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border)) !important;
+}
+
+.studio-files-filter.is-active span {
+  color: var(--accent);
+}
+
+.studio-files-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 8px 12px;
+}
+
+.studio-files-tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-files-empty {
+  padding: 28px 16px;
+  font-size: 12px;
+  color: var(--text-dim);
+  text-align: center;
+}
+
+.studio-files-note {
+  padding: 6px 10px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.studio-file-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding-right: 6px;
+  border-radius: 7px;
+}
+
+.studio-file-row:hover {
+  background: var(--bg-hover);
+}
+
+.studio-file-open {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 !important;
+  text-align: left;
+}
+
+.studio-file-caret {
+  flex: none;
+  width: 10px;
+  font-size: 9px;
+  color: var(--text-dim);
+  transition: transform 0.12s ease;
+}
+
+.studio-file-caret.is-open {
+  transform: rotate(90deg);
+}
+
+.studio-file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.studio-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-file-parent {
+  margin-left: 6px;
+  font-size: 10px;
+  font-style: normal;
+  color: var(--text-dim);
+}
+
+.studio-file-count {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.studio-file-download {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  font-size: 13px;
+  color: var(--text-dim);
+  text-decoration: none;
+  border-radius: 6px;
+  opacity: 0.5;
+}
+
+.studio-file-row:hover .studio-file-download,
+.studio-file-download:focus-visible {
+  opacity: 1;
+}
+
+.studio-file-download:hover {
+  color: var(--accent);
+  background: var(--bg-selected);
+}
+
+.studio-files-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+}
+
+.studio-files-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(2px);
+}
+
+.studio-files-modal-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 100%);
+  height: min(86vh, 900px);
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
+}
+
+.studio-files-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.studio-files-modal-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.studio-files-modal-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+  color: var(--text-muted) !important;
+  border-radius: 8px;
+}
+
+.studio-files-modal-close:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+.studio-files-modal-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* A one-line note above the page preview: browser autoplay needs a click for sound. */
+.studio-files-modal-hint {
+  flex: none;
+  padding: 9px 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-panel));
+  border-bottom: 1px solid var(--border);
+}
+
+/* Stage 3: multi-version comparison card in the transcript. */
+.studio-drafts {
+  width: 100%;
+  max-width: 760px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-panel);
+  padding: 16px 18px;
+}
+
+.studio-drafts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 12px;
+}
+
+/* The "other directions" fold: a quiet text link in the header, not a peer of the version buttons. */
+.studio-drafts-others-toggle {
+  flex: none;
+  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-drafts-others-toggle:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.studio-drafts-grid {
+  display: grid;
+  gap: 12px;
+  /* Each card keeps a readable minimum; when the row is too narrow the cards wrap
+     onto more lines instead of being squeezed into unreadable slivers. */
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.studio-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.studio-draft.is-rec {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+
+.studio-draft-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--text);
+  /* Keep a long title on whole lines; never break inside a word/character. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.studio-draft-badge {
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-radius: 99px;
+}
+
+.studio-draft-tags {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.studio-draft-reason {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.studio-draft-dims {
+  margin: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.studio-draft-dim dt {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.studio-draft-dim dd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.studio-draft-pick {
+  align-self: flex-start;
+  margin-top: 4px;
+  height: 30px;
+  padding: 0 14px !important;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--accent-contrast) !important;
+  background: var(--accent) !important;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.studio-draft-pick:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.studio-drafts-mix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.studio-drafts-mixbtn {
+  flex: none;
+  height: 30px;
+  padding: 0 14px !important;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: var(--text-muted) !important;
+  background: var(--bg) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+/* The "other directions" row under the chosen card: buttons wrap between each other,
+   never inside a label, so a long version name stays on one line. */
+.studio-drafts-others {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* The version currently previewed in the card above. */
+.studio-drafts-others .studio-drafts-mixbtn.is-active {
+  color: var(--accent) !important;
+  border-color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg)) !important;
+}
+
+.studio-drafts-mixinput {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+/* Player bar under a stage preview: frame stepping, play/pause, jump ticks. */
+.file-player-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+}
+
+.file-player-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  font-size: 15px;
+  color: var(--text) !important;
+  background: var(--bg) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.file-player-btn.is-play {
+  color: var(--accent-contrast) !important;
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+
+.file-player-track {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+  min-width: 0;
+}
+
+.file-player-tick {
+  flex: 1;
+  height: 6px;
+  min-width: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--border);
+  cursor: pointer;
+}
+
+.file-player-tick.is-current {
+  background: var(--accent);
+}
+
+.file-player-count {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Stage 2: parallel research lanes. */
+.studio-research {
+  width: 100%;
+  max-width: 760px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-panel);
+  padding: 14px 16px;
+}
+
+.studio-research-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.studio-research-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.studio-research-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.studio-research-lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.studio-research-lane {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 11px 12px;
+}
+
+.studio-research-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+}
+
+.studio-research-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.studio-research-lane.is-running .studio-research-dot { background: var(--accent); animation: studio-pulse 1s ease-in-out infinite; }
+.studio-research-lane.is-done .studio-research-dot { background: var(--ansi-green, #3fae5a); }
+.studio-research-lane.is-failed .studio-research-dot { background: #d9534f; }
+
+@keyframes studio-pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+
+.studio-research-lane-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.studio-research-lane-status {
+  flex: none;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.studio-research-summary {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.studio-research-facts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.studio-research-facts li {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.studio-research-src {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.studio-research-src:hover { text-decoration: underline; }
+
+.studio-research-cautions {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* "改这帧" button at the end of the player bar. */
+.file-player-ask {
+  flex: none;
+  height: 26px;
+  padding: 0 10px !important;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--accent) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent) !important;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-player-ask:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg)) !important;
+}
+
+/* Attached text documents (TXT / Markdown) shown above the composer. */
+.studio-docs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.studio-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px 0 8px !important;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.studio-doc-remove {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  font-size: 9px;
+  color: var(--text-muted) !important;
+  background: transparent !important;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.studio-doc-remove:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+/* Parallel-task strip: subagents working right now. */
+.studio-subagents {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--bg-panel));
+}
+
+.studio-subagents-title {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.studio-subagents-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.studio-subagent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px !important;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 99px;
+}
+
+.studio-subagent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: studio-pulse 1s ease-in-out infinite;
+}
+
+.studio-subagent-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Right workbench: stage tabs over a canvas (deliverable / research / drafts / files). */
+.studio-stage-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.studio-stage-tabs {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.studio-stage-tab {
+  flex: none;
+  height: 28px;
+  padding: 0 13px !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted) !important;
+  background: transparent !important;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.studio-stage-tab:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover) !important;
+}
+
+.studio-stage-tab.is-active {
+  color: var(--text) !important;
+  background: var(--bg-selected) !important;
+}
+
+.studio-stage-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.studio-stage-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  overflow: auto;
+}
+
+.studio-stage-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+
+/* In the stage the deliverable is the main artifact, not a thumbnail. */
+.studio-stage-canvas .studio-result {
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+}
+
+.studio-stage-canvas .studio-result-page {
+  height: min(46vh, 420px);
+}
+
+.studio-stage-scroll .studio-research,
+.studio-stage-scroll .studio-drafts {
+  max-width: 100%;
+}
+
+/* Each pipeline stage is a button: clicking it reopens that stage's artifacts. */
+.studio-stage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px !important;
+  margin: -2px 0;
+  font: inherit;
+  color: inherit;
+  background: transparent !important;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.studio-stage-btn:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
+}
+
+/* Advanced: a collapsed drawer with the raw stage artifacts. */
+.studio-raw {
+  flex: none;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.studio-raw-toggle {
+  width: 100%;
+  height: 30px;
+  padding: 0 12px !important;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted) !important;
+  text-align: left;
+  background: transparent !important;
+  border: 0;
+  cursor: pointer;
+}
+
+.studio-raw-toggle:hover {
+  color: var(--text) !important;
+}
+
+.studio-raw-body {
+  max-height: 40vh;
+  padding: 0 12px 10px;
+  overflow: auto;
+}
+
+.studio-raw-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 7px;
+}
+
+.studio-raw-file {
+  height: 22px;
+  padding: 0 9px !important;
+  font-size: 10px;
+  color: var(--text-muted) !important;
+  background: var(--bg-panel) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.studio-raw-file.is-active {
+  color: var(--accent) !important;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent) !important;
+}
+
+.studio-raw-json {
+  margin: 0;
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* First-run working-folder banner: floats above the workbench until a folder is
+   chosen, without taking a grid cell in .studio-root. */
+.studio-initial-cwd-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(720px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.studio-initial-cwd-text {
+  color: var(--text-muted);
+}
+
+.studio-initial-cwd-banner .studio-ghost-button {
+  white-space: nowrap;
+}
