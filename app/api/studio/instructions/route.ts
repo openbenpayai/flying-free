@@ -13,7 +13,7 @@ import {
 // The studio names each new project folder "<YYYYMMDD-HHmmss>-<rand>". Only those
 // folders get studio files written, so opening an unrelated session in the studio
 // can never drop files into someone's real project.
-const STUDIO_FOLDER = /^\d{8}-\d{6}-\d{4}$/;
+const STUDIO_FOLDER = /^(?:flying-free-)?\d{8}-\d{6}-\d{4}$/;
 
 // POST /api/studio/instructions  body: { cwd, mode: "html" | "video" }
 // Writes two things: the mode's workflow as a project skill

@@ -7,7 +7,7 @@ import { readStudioWorkflowEffective, updateStudioWorkflow, STUDIO_STAGES, type 
 export const dynamic = "force-dynamic";
 
 /** Studio project folders are "<YYYYMMDD-HHmmss>-<rand>" under the home dir. */
-const STUDIO_FOLDER = /^\d{8}-\d{6}-\d{4}$/;
+const STUDIO_FOLDER = /^(?:flying-free-)?\d{8}-\d{6}-\d{4}$/;
 
 async function folderAllowed(cwd: string): Promise<boolean> {
   if (!cwd || !STUDIO_FOLDER.test(basename(cwd))) return false;

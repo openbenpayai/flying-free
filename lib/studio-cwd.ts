@@ -3,16 +3,20 @@ import { homedir } from "os";
 import path from "path";
 
 /**
- * A fresh folder name for one studio project: local "<YYYYMMDD-HHmmss>-<rand>".
+ * A fresh folder name for one studio project: local "flying-free-<YYYYMMDD-HHmmss>-<rand>".
  * The timestamp orders projects and the random suffix keeps two projects created
- * in the same second apart.
+ * in the same second apart. The "flying-free-" prefix marks the folder as a studio
+ * project, so its sessions' encoded cwd directory under ~/.pi/agent/sessions/
+ * contains "flying-free" and the recent-projects list can filter on it. Only
+ * projects created after this change carry the prefix; older folders keep their
+ * original name.
  */
 export function studioProjectFolderName(now = new Date(), random = Math.random()): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
     + `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const suffix = Math.floor(random * 10_000).toString().padStart(4, "0");
-  return `${stamp}-${suffix}`;
+  return `flying-free-${stamp}-${suffix}`;
 }
 
 /** Where a studio project's files live: a fresh folder directly under the home directory. */

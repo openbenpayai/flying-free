@@ -5,7 +5,7 @@ import { join, extname, basename } from "node:path";
 export const dynamic = "force-dynamic";
 
 /** Studio project folders are `YYYYMMDD-HHmmss-xxxx` under the home directory. */
-const STUDIO_FOLDER = /^\d{8}-\d{6}-\d{4}$/;
+const STUDIO_FOLDER = /^(?:flying-free-)?\d{8}-\d{6}-\d{4}$/;
 
 const MIME_EXT: Record<string, string> = {
   "image/png": ".png",

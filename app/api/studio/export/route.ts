@@ -7,7 +7,7 @@ import { updateStudioWorkflow } from "@/lib/studio-cwd";
 
 export const dynamic = "force-dynamic";
 
-const STUDIO_FOLDER = /^\d{8}-\d{6}-\d{4}$/;
+const STUDIO_FOLDER = /^(?:flying-free-)?\d{8}-\d{6}-\d{4}$/;
 
 // POST /api/studio/export  body: { cwd }  — start an HTML -> MP4 render (no LLM).
 export async function POST(req: Request) {

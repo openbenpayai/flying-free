@@ -6,7 +6,7 @@ import { readStudioResearch, writeStudioResearch, type StudioResearch } from "@/
 
 export const dynamic = "force-dynamic";
 
-const STUDIO_FOLDER = /^\d{8}-\d{6}-\d{4}$/;
+const STUDIO_FOLDER = /^(?:flying-free-)?\d{8}-\d{6}-\d{4}$/;
 
 async function allowed(cwd: string): Promise<boolean> {
   return !!cwd && STUDIO_FOLDER.test(basename(cwd)) && existsSync(cwd)

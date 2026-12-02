@@ -187,7 +187,18 @@ function sessionArchived(state: SessionUiState, sessionId: string): boolean {
   return Boolean(state.sessions[sessionId]?.archivedAt);
 }
 
-
+/**
+ * Whether a session belongs to a flying-free studio project the recent list
+ * should show. Only projects created after the "flying-free-" folder-name
+ * prefix was introduced (see studioProjectFolderName) qualify: their cwd's last
+ * segment starts with that prefix. Older studio projects keep their original
+ * stamp-only folder name and are intentionally excluded.
+ */
+function isStudioProjectSession(session: SessionInfo): boolean {
+  if (!session.cwd) return false;
+  const folder = session.cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  return folder.startsWith("flying-free-");
+}
 
 export function StudioApp() {
   const { t, locale } = useI18n();
@@ -253,6 +264,12 @@ export function StudioApp() {
       const data = await response.json() as { sessions?: SessionInfo[]; runningSessionIds?: string[] };
       const list = (data.sessions ?? [])
         .filter((session) => session.relation?.kind !== "subagent" && session.relation?.kind !== "side")
+        // Only flying-free studio projects belong in the recent list, never the
+        // user's chat sessions. A studio project is identified by its `.pi`
+        // marker (`studioMode`, set by the server) or, as a fallback for a
+        // project whose marker is not written yet, by its folder name carrying
+        // the "flying-free-" prefix.
+        .filter(isStudioProjectSession)
         .sort((a, b) => Date.parse(b.modified) - Date.parse(a.modified));
       setSessions(list);
       if (Array.isArray(data.runningSessionIds)) setRunningIds(data.runningSessionIds);
