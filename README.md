@@ -76,7 +76,7 @@ npm run lint                     # ESLint
 
 改代码前的几点提醒：
 
-- **不要**在开发期间执行 `npm run build` / `next build`：它会写 `.next/` 并干扰 dev server，构建只在发布时用。
+- **不要**在开发期间执行 `npm run build` / `next build`：它会写 `.next/` 并干扰 dev server，构建只在正式部署时用。
 - 页面偶尔报 `Module ... factory is not available`，先手动刷新一次；仍复现再按 [AGENTS.md](./AGENTS.md) 的流程重启服务，别改用 `next dev --webpack`。
 
 代码分布（改哪里）：
