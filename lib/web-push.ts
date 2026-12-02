@@ -43,13 +43,13 @@ function stateFilePath(): string {
  * VAPID subject must be a valid `mailto:` or `https:` URL. Apple's push
  * service rejects requests whose subject is not a syntactically valid URL
  * (e.g. the previously used `mailto:flying-free@localhost`, which Apple answers
- * with 403 BadJwtToken), so default to the project homepage and let operators
+ * with 403 BadJwtToken), so default to a project URL and let operators
  * override it via FLYING_FREE_PUSH_SUBJECT.
  */
 export function vapidSubject(): string {
   const configured = process.env.FLYING_FREE_PUSH_SUBJECT?.trim();
   if (configured) return configured;
-  return "https://github.com/agegr/flying-free";
+  return "https://github.com/openbenpayai/flying-free";
 }
 
 // Ask the push service to deliver immediately. Lower urgencies let idle

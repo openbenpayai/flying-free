@@ -134,5 +134,4 @@ app/api/
   studio/subagents/route.ts        GET ?sessionId= the subagent runs in flight under a session (parallel-task strip)
   studio/export/route.ts           POST { cwd } start an HTML -> MP4 render (no LLM)
   studio/export/[id]/route.ts      GET SSE stream of a running export's progress
-  app-update/route.ts              GET current vs latest published flying-free version
 ```

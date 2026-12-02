@@ -1,14 +1,14 @@
 {
-  "name": "@agegr/flying-free",
+  "name": "flying-free",
   "version": "0.18.0",
   "description": "基于 pi 的本地创作工作台：生成互动 HTML 页面与视频成片",
-  "homepage": "<YOUR_REPO_URL>",
+  "homepage": "https://github.com/openbenpayai/flying-free",
   "repository": {
     "type": "git",
-    "url": "git+<YOUR_REPO_URL>.git"
+    "url": "git+https://github.com/openbenpayai/flying-free.git"
   },
   "bugs": {
-    "url": "<YOUR_REPO_URL>/issues"
+    "url": "https://github.com/openbenpayai/flying-free/issues"
   },
   "license": "MIT",
   "engines": {
@@ -24,16 +24,6 @@
   "bin": {
     "flying-free": "bin/flying-free.js"
   },
-  "files": [
-    "bin",
-    ".next",
-    "!.next/cache",
-    "!.next/dev",
-    "!.next/**/*.js.map",
-    "public",
-    "next.config.ts",
-    "package.json"
-  ],
   "scripts": {
     "postinstall": "node bin/prepare-terminal.js",
     "dev": "next dev -H 127.0.0.1 -p 30141",

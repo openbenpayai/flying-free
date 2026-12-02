@@ -1,7 +1,7 @@
 import type { DebugLivenessProvider } from "./debug-types";
 
 const SESSION_LIVENESS_PROTOCOL_VERSION = 1;
-export const SESSION_LIVENESS_REGISTRY_KEY = "@agegr/flying-free/session-liveness/v1";
+export const SESSION_LIVENESS_REGISTRY_KEY = "flying-free/session-liveness/v1";
 const LIVENESS_HOLDER_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface SessionLivenessProvider {

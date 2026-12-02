@@ -31,7 +31,7 @@
 需要 Node.js 22.19.0 或更高版本：
 
 ```bash
-git clone <YOUR_REPO_URL>
+git clone https://github.com/openbenpayai/flying-free.git
 cd flying-free
 npm install
 npm run dev
