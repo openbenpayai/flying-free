@@ -661,14 +661,14 @@
 .studio-result-exportbtn {
   display: inline-flex;
   align-items: center;
-  height: 26px;
-  padding: 0 12px !important;
-  font-size: 11px;
+  height: 34px;
+  padding: 0 18px !important;
+  font-size: 13px;
   font-weight: 650;
   color: var(--accent) !important;
   background: var(--bg-panel) !important;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent) !important;
-  border-radius: 7px;
+  border-radius: 9px;
   cursor: pointer;
 }
 
@@ -2521,31 +2521,74 @@
   word-break: break-all;
 }
 
-/* First-run working-folder banner: floats above the workbench until a folder is
-   chosen, without taking a grid cell in .studio-root. */
-.studio-initial-cwd-banner {
+/* First-run working-folder gate: a blocking overlay that must be dismissed by
+   choosing a folder before the workbench is usable. Sits above the workbench
+   (z 50) but below the directory picker (z 1000). */
+.studio-initial-cwd-overlay {
   position: fixed;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 40;
+  inset: 0;
+  z-index: 50;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: min(720px, calc(100vw - 32px));
-  padding: 8px 10px 8px 14px;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+.studio-initial-cwd-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: min(460px, calc(100vw - 48px));
+  padding: 32px 32px 28px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 16px;
   background: var(--bg);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
   color: var(--text);
-  font-size: 13px;
+  text-align: center;
+}
+
+.studio-initial-cwd-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--bg-hover);
+  color: var(--accent, var(--text));
+}
+
+.studio-initial-cwd-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
 }
 
 .studio-initial-cwd-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--text-muted);
 }
 
-.studio-initial-cwd-banner .studio-ghost-button {
-  white-space: nowrap;
+.studio-initial-cwd-primary {
+  margin-top: 6px;
+  min-width: 160px;
+  height: 42px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent, #2563eb);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.studio-initial-cwd-primary:hover {
+  filter: brightness(1.05);
 }

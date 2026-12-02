@@ -492,19 +492,22 @@ export function StudioApp() {
   return (
     <>
       {initialCwdReady && !initialCwd && (
-        <div className="studio-initial-cwd-banner" role="status">
-          <StudioIcon name="template" size={15} />
-          <span className="studio-initial-cwd-text">{t("studio.initialCwd.guide")}</span>
-          <button
-            type="button"
-            className="studio-ghost-button"
-            onClick={() => {
-              setInitialCwdError(null);
-              setInitialCwdPickerOpen(true);
-            }}
-          >
-            {t("studio.initialCwd.choose")}
-          </button>
+        <div className="studio-initial-cwd-overlay" role="dialog" aria-modal="true" aria-labelledby="studio-initial-cwd-title">
+          <div className="studio-initial-cwd-card">
+            <span className="studio-initial-cwd-icon"><StudioIcon name="template" size={22} /></span>
+            <div className="studio-initial-cwd-title" id="studio-initial-cwd-title">{t("studio.initialCwd.title")}</div>
+            <p className="studio-initial-cwd-text">{t("studio.initialCwd.guide")}</p>
+            <button
+              type="button"
+              className="studio-initial-cwd-primary"
+              onClick={() => {
+                setInitialCwdError(null);
+                setInitialCwdPickerOpen(true);
+              }}
+            >
+              {t("studio.initialCwd.choose")}
+            </button>
+          </div>
         </div>
       )}
       <div className={`studio-root${sidebarCollapsed ? " is-sidebar-collapsed" : ""}`}>

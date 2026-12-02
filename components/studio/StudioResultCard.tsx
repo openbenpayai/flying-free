@@ -55,22 +55,6 @@ export function StudioResultCard({ cwd, sessionId, title, onAskAboutFrame }: Stu
   const [open, setOpen] = useState<"page" | "video" | null>(null);
   const [exporting, setExporting] = useState<null | { progress: number | null; phase: string }>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  // Whether the page carries audio (music/narration): the preview then warns that
-  // browser autoplay needs a click before sound plays.
-  const [hasAudio, setHasAudio] = useState(false);
-
-  const detectAudio = useCallback(async (projectCwd: string) => {
-    try {
-      const res = await fetch(fileUrl(joinFilePath(projectCwd, "config.json"), sessionId, "read"), { cache: "no-store" });
-      if (!res.ok) { setHasAudio(false); return; }
-      const body = (await res.json()) as { content?: string };
-      const cfg = body.content ? JSON.parse(body.content) as { audio?: { muted?: boolean; music?: string; narration?: string; sfx?: boolean } } : null;
-      const a = cfg?.audio;
-      setHasAudio(!!a && !a.muted && (!!a.music || !!a.narration || !!a.sfx));
-    } catch {
-      setHasAudio(false);
-    }
-  }, [sessionId]);
 
   const refreshFiles = useCallback(async () => {
     if (!cwd) { setFiles([]); return; }
@@ -97,12 +81,10 @@ export function StudioResultCard({ cwd, sessionId, title, onAskAboutFrame }: Stu
         } catch { /* show without a size */ }
       }
       setFiles(found);
-      if (page) void detectAudio(cwd);
-      else setHasAudio(false);
     } catch {
       setFiles([]);
     }
-  }, [cwd, sessionId, detectAudio]);
+  }, [cwd, sessionId]);
 
   useEffect(() => { void refreshFiles(); }, [refreshFiles]);
 
@@ -212,9 +194,6 @@ export function StudioResultCard({ cwd, sessionId, title, onAskAboutFrame }: Stu
               <button type="button" className="studio-files-modal-close" onClick={() => setOpen(null)} aria-label={t("studio.files.close")}>✕</button>
             </div>
             <div className="studio-files-modal-body">
-              {open === "page" && hasAudio && (
-                <div className="studio-files-modal-hint" role="note">{t("studio.result.audioHint")}</div>
-              )}
               {open === "page" && page && (
                 <FileViewer filePath={page.path} cwd={cwd ?? undefined} sourceSessionId={sessionId} onAskAboutFrame={onAskAboutFrame} />
               )}
