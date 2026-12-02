@@ -1,9 +1,8 @@
 # Release Checklist
 
-This repo publishes three artifacts for each release:
+This repo publishes two artifacts for each release:
 
 - npm package: `@agegr/flying-free`, published by GitHub Actions (`.github/workflows/publish.yml`) when a `v*` tag is pushed
-- Docker image: `ghcr.io/agegr/flying-free`, tagged `<version>`, `<major>.<minor>` and `latest`, published by the same workflow on the same tag (see [docker.md](./docker.md))
 - GitHub Release: `agegr/flying-free`
 
 Use this checklist from a clean `main` checkout.
@@ -81,7 +80,7 @@ git show --stat HEAD
 git tag --points-at HEAD
 ```
 
-## 3. Push: CI Publishes to npm and GHCR
+## 3. Push: CI Publishes to npm
 
 ```bash
 git push origin main v<version>
@@ -89,10 +88,7 @@ git push origin main v<version>
 
 Push the release tag by name. Do not use `git push --tags`: the local checkout holds tags fetched from contributor forks that are not on origin, and `--tags` publishes them (it leaked a stray `v0.10.5`, on a commit that is on no branch, during the v0.11.0 release). If you ever need `--tags`, compare `git tag` with `git ls-remote --tags origin` first.
 
-The tag starts the Release workflow (`publish.yml`). Its `check-tag` job fails the run at once if the tag is not `v` + the `package.json` version; after it, two jobs run side by side:
-
-- `npm` runs `npm ci`, `npm run build` and `npm publish --access public`. It takes about three minutes.
-- `container` builds `linux/amd64` and `linux/arm64` images and pushes them to GHCR. The arm64 half runs under QEMU: the v0.14.1 build took 33 minutes of its 45-minute timeout.
+The tag starts the Release workflow (`publish.yml`). Its `check-tag` job fails the run at once if the tag is not `v` + the `package.json` version; after it, the `npm` job runs `npm ci`, `npm run build` and `npm publish --access public`. It takes about three minutes.
 
 Follow it:
 
@@ -105,7 +101,7 @@ The same push to `main` also redeploys the demo (`demo-pages.yml`), since the re
 
 Notes:
 
-- `gh run watch` can return a non-zero exit while the run is still going (it did on the long container build). Check `gh run view <run-id>` before treating it as a failure.
+- `gh run watch` can return a non-zero exit while the run is still going. Check `gh run view <run-id>` before treating it as a failure.
 
 - A newly published version may take a few minutes to show up. `npm view @agegr/flying-free@<version> version` can return E404 and `npm view @agegr/flying-free version` can show the previous version even though the workflow log printed `+ @agegr/flying-free@<version>`. This is registry propagation, not a failed publish: do not re-run the workflow. Poll the registry until the version appears:
 
@@ -130,8 +126,6 @@ git push origin main v<version>
 ```
 
 - An `ENEEDAUTH` or 404 on `npm publish` means the Trusted Publisher entry (step 0) does not match this repository and `publish.yml`.
-
-If the `container` job fails after npm has the version, the tag can no longer move. A passing cause: `gh run rerun <run-id> --failed`, which reruns that job only; image tags are overwritten, so a partial push does no harm. A rerun builds the tagged commit again, so a fix to the Dockerfile or the workflow reaches GHCR only with the next release.
 
 ### Pushed the tag too early
 
@@ -251,24 +245,11 @@ git log --oneline --decorate -3
 git ls-remote --tags origin
 ```
 
-Check that the image can be pulled without signing in:
-
-```bash
-T=$(curl -s "https://ghcr.io/token?scope=repository:agegr/flying-free:pull" | node -p 'JSON.parse(require("fs").readFileSync(0)).token')
-for tag in <version> <major>.<minor> latest; do
-  printf '%s: ' "$tag"
-  curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" \
-    -H 'Accept: application/vnd.oci.image.index.v1+json' \
-    "https://ghcr.io/v2/agegr/flying-free/manifests/$tag"
-done
-```
-
 Expected:
 
 - GitHub Release exists and is not a draft unless intentionally published as one.
-- The Release run for `v<version>` succeeded, both its `npm` and `container` jobs.
+- The Release run for `v<version>` succeeded, its `npm` job included.
 - npm exact version resolves and `latest` points at it (allow a few minutes, see step 3).
-- Every image tag answers `200`.
 - `git ls-remote --tags origin` shows no tag you did not mean to publish.
 - `main` is aligned with `origin/main`.
 - `HEAD` points at the release commit and `v<version>` tag.
