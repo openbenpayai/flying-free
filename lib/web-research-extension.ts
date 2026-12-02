@@ -46,16 +46,18 @@ function stripHtml(input: string): string {
     .trim();
 }
 
-type SearchProvider = "generic" | "tavily" | "serper";
+type SearchProvider = "generic" | "tavily" | "serper" | "bocha";
 
 /** Which request/response shape the configured endpoint speaks. */
 function searchProvider(endpoint: string): SearchProvider {
   const forced = process.env.FLYING_FREE_SEARCH_PROVIDER?.trim().toLowerCase();
-  if (forced === "tavily" || forced === "serper" || forced === "generic") return forced;
+  if (forced === "tavily" || forced === "serper" || forced === "generic" || forced === "bocha") return forced;
   try {
     const host = new URL(endpoint).hostname.toLowerCase();
     if (host.endsWith("tavily.com")) return "tavily";
     if (host.endsWith("serper.dev")) return "serper";
+    // Bocha (博查): a domestic (China) web-search API that returns Bing-shaped results.
+    if (host.endsWith("bocha.cn") || host.endsWith("bochaai.com")) return "bocha";
   } catch {
     // Not a URL: fall through to the generic shape.
   }
@@ -65,7 +67,8 @@ function searchProvider(endpoint: string): SearchProvider {
 const NOT_CONFIGURED =
   "联网检索未配置。在「设置 › 密钥 › 联网搜索」里填 API 密钥和地址即可（会话启动时读取），"
   + "或用环境变量 FLYING_FREE_SEARCH_URL / FLYING_FREE_SEARCH_KEY 写进 .env.local。"
-  + "支持 Tavily（https://api.tavily.com/search）、Serper（https://google.serper.dev/search）"
+  + "支持博查（https://api.bocha.cn/v1/web-search）、Tavily（https://api.tavily.com/search）、"
+  + "Serper（https://google.serper.dev/search）"
   + "或自建网关（入参 {query,count}，返回 {results:[{title,url,snippet}]}）。";
 
 /** The web-search endpoint + key: environment variables win, else the app-keys file. */
@@ -99,6 +102,9 @@ async function runSearch(query: string, count: number): Promise<{ results: Searc
   } else if (provider === "serper") {
     headers["X-API-KEY"] = String(key);
     body = { q: query, num: limit };
+  } else if (provider === "bocha") {
+    headers.Authorization = `Bearer ${key}`;
+    body = { query, count: limit, summary: true, freshness: "noLimit" };
   } else {
     if (key) headers.Authorization = `Bearer ${key}`;
     body = { query, count: limit };
@@ -119,6 +125,25 @@ async function runSearch(query: string, count: number): Promise<{ results: Searc
     }
     const payload = (await res.json()) as Record<string, unknown>;
     // Each provider nests its hits differently; normalise to title/url/snippet.
+    if (provider === "bocha") {
+      const data = payload.data as Record<string, unknown> | undefined;
+      const webPages = data?.webPages as Record<string, unknown> | undefined;
+      const rows = Array.isArray(webPages?.value) ? webPages.value : [];
+      if (!Array.isArray(webPages?.value)) {
+        return { error: "博查返回格式不符（没有 data.webPages.value 数组）" };
+      }
+      const results: SearchResult[] = rows.slice(0, MAX_RESULTS).map((item) => {
+        const entry = item as Record<string, unknown>;
+        return {
+          title: typeof entry.name === "string" ? entry.name : "",
+          url: typeof entry.url === "string" ? entry.url : "",
+          snippet: typeof entry.snippet === "string"
+            ? entry.snippet
+            : typeof entry.summary === "string" ? entry.summary : "",
+        };
+      });
+      return { results };
+    }
     const rows = provider === "serper"
       ? (Array.isArray(payload.organic) ? payload.organic : [])
       : (Array.isArray(payload.results) ? payload.results : []);
