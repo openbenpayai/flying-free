@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
-import { readAppKeys } from "./app-keys";
+import { readAppKeys } from "./app-keys.ts";
 
 /**
  * Read-only web research tools for a studio project's research stage (改进 5).

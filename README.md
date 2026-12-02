@@ -64,14 +64,6 @@ npm run dev
 
 模型与 Provider 请求遵循标准 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`。
 
-### 内网访问
-
-```bash
-FLYING_FREE_PASSWORD='<足够长的随机密码>' npm run dev:lan
-```
-
-绑定非回环地址等于把一个能执行命令的智能体暴露到网络上，务必设置长随机密码，并且不要让它以明文 HTTP 暴露在公网。需要外部访问时走 HTTPS 反向代理或 VPN，并把代理域名加进 `FLYING_FREE_ALLOWED_HOSTS`。密码校验本身不加密连接。
-
 ## 开发
 
 ```bash
@@ -84,12 +76,6 @@ npm run lint                     # ESLint
 - 开发期间**不要**执行 `npm run build` / `next build`：它会写入 `.next/` 并干扰 dev server。构建只用于发布。
 - 浏览器侧出现 `Module ... factory is not available` 时先显式刷新页面；仍复现再按 [AGENTS.md](./AGENTS.md) 的流程重启 server，不要改为 `next dev --webpack`。
 - 代码分布：`app/studio`、`components/studio`、`lib/studio-*.ts` 是创作台，`skills/html-mode`（出页引擎）与 `skills/video-mode`（出片脚本）是生成流程；其余是 flying-free 的基础能力。架构说明、API 路由和主题笔记见 [AGENTS.md](./AGENTS.md)。
-
-## 与上游的关系
-
-本项目 fork 自 [agegr/flying-free](https://github.com/agegr/flying-free)（MIT），在其上增加了创作台：`app/studio`、`components/studio`、`lib/studio-*.ts`、`skills/*-mode`，以及配套的文件预览、音频与预览沙箱改动。会话、模型、MCP、文件访问等基础能力与上游保持一致；上游的其余文档保留在 `docs/` 下，涉及未改动部分时仍然适用。
-
-同步上游时优先保住上述目录里的本地改动，其余部分尽量跟随上游。
 
 ## License
 
