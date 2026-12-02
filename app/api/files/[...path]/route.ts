@@ -32,6 +32,7 @@ import { parseFormDataWithinLimit, RequestBodyTooLargeError } from "@/lib/bounde
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { readTextPreviewChunk } from "@/lib/text-preview";
+import { bundleHtmlWithAssets } from "@/lib/html-bundle";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { FILE_WATCH_HEARTBEAT_MS } from "@/lib/file-version";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
@@ -532,6 +533,27 @@ export async function GET(
     if (type === "download") {
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
+      }
+      // An HTML page references its images/audio by relative path (assets/...).
+      // Downloading just the .html would leave those links broken, so bundle it
+      // with the files it references into one zip that opens offline.
+      if (path.extname(filePath).toLowerCase() === ".html") {
+        try {
+          const { zip } = bundleHtmlWithAssets(filePath);
+          const base = path.basename(filePath).replace(/\.html$/i, "");
+          const zipName = `${base}.zip`;
+          return new Response(new Uint8Array(zip), {
+            headers: {
+              "Content-Type": "application/zip",
+              "Content-Disposition": contentDisposition("attachment", zipName, "project.zip"),
+              "Content-Length": String(zip.length),
+              "Cache-Control": "no-cache, no-transform",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        } catch {
+          // Fall through to the plain-file download if bundling fails.
+        }
       }
       const mime = getImageMime(filePath) || getAudioMime(filePath) || getVideoMime(filePath) || getDocumentMime(filePath) || "application/octet-stream";
       return streamFile(filePath, stat, mime, request.headers.get("range"), true);

@@ -271,7 +271,7 @@ export function StudioFilesPanel({ cwd, sessionId, isRunning }: StudioFilesPanel
         <a
           className="studio-file-download"
           href={downloadUrl}
-          download={node.name}
+          download={/\.html$/i.test(node.name) ? node.name.replace(/\.html$/i, ".zip") : node.name}
           title={t("studio.files.download")}
           aria-label={t("studio.files.download")}
           onClick={(event) => event.stopPropagation()}

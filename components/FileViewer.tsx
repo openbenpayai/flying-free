@@ -318,12 +318,23 @@ function useWatchRecovery(): [number, (es: EventSource) => () => void] {
   return [attempt, supervise];
 }
 
+/**
+ * The name a download link should offer. An .html page is served as a zip (the
+ * page bundled with its assets/), so its download name ends in .zip; everything
+ * else keeps its own name. The server sends the same name in Content-Disposition,
+ * but the <a download> attribute overrides it, so both must agree.
+ */
+function downloadNameFor(filePath: string): string {
+  const name = getFileName(filePath);
+  return /\.html$/i.test(name) ? name.replace(/\.html$/i, ".zip") : name;
+}
+
 function DownloadLink({ filePath, sourceSessionId }: { filePath: string; sourceSessionId?: string | null }) {
   const { t } = useI18n();
   return (
     <a
       href={getFileApiUrl(filePath, "download", sourceSessionId)}
-      download={getFileName(filePath)}
+      download={downloadNameFor(filePath)}
       title={t("i18n.downloadFile")}
       aria-label={t("i18n.downloadFile")}
       className="file-viewer-icon-button"
@@ -2265,7 +2276,7 @@ function TextFileViewer({
             <span>{t("files.binaryNoPreview")}</span>
             <a
               href={getFileApiUrl(filePath, "download", sourceSessionId)}
-              download={getFileName(filePath)}
+              download={downloadNameFor(filePath)}
               className="file-viewer-mode-button"
               style={{ display: "inline-flex", alignItems: "center", border: "1px solid var(--border)", borderRadius: 6, color: "var(--text)", textDecoration: "none" }}
             >
