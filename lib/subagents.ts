@@ -451,9 +451,14 @@ function readProfileDirectory(dir: string, scope: SubagentScope, cwd: string): S
     .filter((profile): profile is SubagentProfile => profile !== null);
 }
 
-function profileDirectories(cwd: string): Array<[string, Exclude<SubagentScope, "builtin">]> {
+function profileDirectories(cwd: string | null): Array<[string, Exclude<SubagentScope, "builtin">]> {
+  const global: Array<[string, Exclude<SubagentScope, "builtin">]> = [[join(getAgentDir(), "agents"), "global"]];
+  // Without a project folder there is no project/workspace layer: only the
+  // global profiles (and built-ins) exist, so Settings can still manage them
+  // before a working folder is chosen.
+  if (!cwd) return global;
   return [
-    [join(getAgentDir(), "agents"), "global"],
+    ...global,
     [join(resolve(cwd), ".agents", "agents"), "workspace"],
     [join(resolve(cwd), ".pi", "agents"), "project"],
   ];
@@ -474,11 +479,12 @@ function builtInProfiles(): SubagentProfile[] {
   }));
 }
 
-/** Every configured source, including profiles shadowed by a higher-precedence scope. */
-export function listSubagentProfileSources(cwd: string): SubagentProfile[] {
+/** Every configured source, including profiles shadowed by a higher-precedence scope.
+ *  A null cwd lists only global profiles and built-ins (no project layer). */
+export function listSubagentProfileSources(cwd: string | null): SubagentProfile[] {
   const profiles = builtInProfiles();
   for (const [dir, scope] of profileDirectories(cwd)) {
-    profiles.push(...readProfileDirectory(dir, scope, cwd));
+    profiles.push(...readProfileDirectory(dir, scope, cwd ?? ""));
   }
   return profiles.sort((a, b) => a.displayName.localeCompare(b.displayName));
 }

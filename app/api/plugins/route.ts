@@ -322,6 +322,15 @@ function collectResources(paths: ResolvedPaths): {
   return { countsByPackage, resourcesByPackage, standaloneExtensions, totals };
 }
 
+/**
+ * A non-existent absolute path standing in for "no project selected". Reading
+ * plugins against it yields only the global packages, so Settings can list and
+ * add global plugins before any working folder is chosen.
+ */
+function noProjectCwd(): string {
+  return join(getAgentDir(), "__no_project__");
+}
+
 async function readPlugins(cwd: string): Promise<PluginsResponse> {
   const agentDir = getAgentDir();
   const projectTrust = getProjectTrustStatus(cwd, agentDir);
@@ -408,6 +417,10 @@ export async function GET(req: Request) {
   const cwd = searchParams.get("cwd") ?? "";
 
   try {
+    // No folder selected yet: list global plugins only. A non-existent project
+    // path makes the project layer read as empty, so Settings can manage global
+    // packages before a working folder exists.
+    if (!cwd) return NextResponse.json(await readPlugins(noProjectCwd()));
     const refused = await cwdAccessRefusal(cwd);
     if (refused) return refused;
     return NextResponse.json(await readPlugins(cwd));
@@ -435,16 +448,25 @@ export async function POST(req: Request) {
       packages?: unknown;
       cwd?: string;
     };
-    if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
-    const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 });
+    if (!body.cwd) {
+      // No folder: permit global-scope changes only. A project-scope action needs
+      // a real working folder, so refuse it up front.
+      const requested = readScope(body.scope);
+      const touchesProject = requested === "project"
+        || (Array.isArray(body.packages) && (body.packages as Array<{ scope?: unknown }>).some((p) => readScope(p?.scope) === "project"));
+      if (touchesProject) return NextResponse.json({ error: "cwd required" }, { status: 400 });
+    } else {
+      const allowedRoots = await getAllowedFileRoots();
+      if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
+        return NextResponse.json({ error: "Access denied" }, { status: 403 });
+      }
     }
 
     const agentDir = getAgentDir();
-    const projectTrust = getProjectTrustStatus(body.cwd, agentDir);
-    const settingsManager = SettingsManager.create(body.cwd, agentDir, {
+    const effectiveCwd = body.cwd || noProjectCwd();
+    const projectTrust = getProjectTrustStatus(effectiveCwd, agentDir);
+    const settingsManager = SettingsManager.create(effectiveCwd, agentDir, {
       projectTrusted: projectTrust.trusted,
     });
 
@@ -462,7 +484,7 @@ export async function POST(req: Request) {
         body.action === "disable",
         projectTrust.trusted,
       );
-      return NextResponse.json({ ...(await readPlugins(body.cwd)), results } satisfies PluginsBulkResponse);
+      return NextResponse.json({ ...(await readPlugins(effectiveCwd)), results } satisfies PluginsBulkResponse);
     }
 
     const scope = readScope(body.scope);
@@ -473,7 +495,7 @@ export async function POST(req: Request) {
       );
     }
     const packageManager = new DefaultPackageManager({
-      cwd: body.cwd,
+      cwd: effectiveCwd,
       agentDir,
       settingsManager,
     });
@@ -506,7 +528,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Unsupported action: ${body.action}` }, { status: 400 });
     }
 
-    return NextResponse.json(await readPlugins(body.cwd));
+    return NextResponse.json(await readPlugins(effectiveCwd));
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
   } finally {

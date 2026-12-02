@@ -141,9 +141,9 @@ function isTogglableScope(scope: SubagentScope): boolean {
   return isWritableScope(scope) || scope === "builtin";
 }
 
-function displayProfilePath(profile: SubagentProfile, cwd: string): string | null {
+function displayProfilePath(profile: SubagentProfile, cwd: string | null): string | null {
   if (!profile.filePath) return null;
-  return profile.scope === "project" || profile.scope === "workspace"
+  return (profile.scope === "project" || profile.scope === "workspace") && cwd
     ? displayPathWithin(profile.filePath, cwd)
     : shortenPath(profile.filePath);
 }
@@ -169,7 +169,9 @@ export function AgentsConfig({
   embedded = false,
   trust,
 }: {
-  cwd: string;
+  /** The project folder; null before a working folder is chosen, where only
+   *  global profiles and built-ins are available (no project layer). */
+  cwd: string | null;
   sessionId?: string | null;
   onClose: () => void;
   onReloaded?: () => void;
@@ -215,7 +217,7 @@ export function AgentsConfig({
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
+      const response = await fetch(cwd ? `/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}` : "/api/subagents/profiles", { cache: "no-store" });
       const data = await readJsonOrThrow<Partial<SubagentProfilesResponse>>(response);
       const next = data.profiles ?? [];
       setProfiles(next);
@@ -277,6 +279,14 @@ export function AgentsConfig({
   // any profile draft.
   const trustKey = projectTrustReloadKey(trust);
   useEffect(() => {
+    // Without a folder the model catalog has no project to resolve against; the
+    // model selector just stays empty, which does not block global profile edits.
+    if (!cwd) {
+      setModelOptions([]);
+      setModelsError(null);
+      setModelsLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setModelsLoading(true);
     setModelsError(null);
@@ -337,7 +347,7 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: targetScope, profile: draft }),
+        body: JSON.stringify({ cwd: cwd ?? undefined, scope: targetScope, profile: draft }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
@@ -360,7 +370,7 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name }),
+        body: JSON.stringify({ cwd: cwd ?? undefined, scope: selected.scope, name: selected.name }),
       });
       await readJsonOrThrow(response);
       await loadProfiles();
@@ -415,7 +425,7 @@ export function AgentsConfig({
       const response = await fetch("/api/subagents/profiles", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, scope: selected.scope, name: selected.name, enabled }),
+        body: JSON.stringify({ cwd: cwd ?? undefined, scope: selected.scope, name: selected.name, enabled }),
       });
       const data = await readJsonOrThrow<{ profile?: SubagentProfile }>(response);
       if (!data.profile) throw new Error(`HTTP ${response.status}`);
@@ -482,7 +492,7 @@ export function AgentsConfig({
   };
 
   return (
-    <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={shortenPath(cwd)} closeLabel={t("agents.close")} onClose={onClose}>
+    <ConfigPanelShell embedded={embedded} title={t("common.agents")} subtitle={cwd ? shortenPath(cwd) : t("agents.globalOnly")} closeLabel={t("agents.close")} onClose={onClose}>
       <div className="agents-feature-setting">
         <div className="agents-feature-copy">
           <strong>{t("agents.builtInTitle")}</strong>
@@ -567,7 +577,7 @@ export function AgentsConfig({
                         <ConfigSaveTarget
                           value={targetScope}
                           label={t("config.saveTo")}
-                          options={(["global", "project"] as const).map((scope) => ({
+                          options={((cwd ? ["global", "project"] : ["global"]) as readonly ("global" | "project")[]).map((scope) => ({
                             value: scope,
                             label: t(`agents.scope.${scope}`),
                             disabled: saving,

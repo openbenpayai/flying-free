@@ -18,6 +18,13 @@ async function validateCwd(cwd: unknown): Promise<string> {
   return cwd;
 }
 
+/** Global-scope operations need no folder. When `cwd` is present it is still
+ *  validated; when absent the caller may only touch global profiles. */
+async function validateCwdOptional(cwd: unknown): Promise<string | null> {
+  if (cwd === undefined || cwd === null || cwd === "") return null;
+  return validateCwd(cwd);
+}
+
 function validateScope(scope: unknown): SubagentWritableScope {
   if (scope !== "global" && scope !== "project") throw new Error("scope must be global or project");
   return scope;
@@ -32,7 +39,7 @@ function validateToggleScope(scope: unknown): SubagentWritableScope | "builtin" 
 
 export async function GET(req: Request) {
   try {
-    const cwd = await validateCwd(new URL(req.url).searchParams.get("cwd"));
+    const cwd = await validateCwdOptional(new URL(req.url).searchParams.get("cwd"));
     return NextResponse.json({ profiles: listSubagentProfileSources(cwd) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -47,12 +54,13 @@ export async function PUT(req: Request) {
       scope?: unknown;
       profile?: Omit<SubagentProfile, "scope" | "filePath">;
     };
-    const cwd = await validateCwd(body.cwd);
+    const cwd = await validateCwdOptional(body.cwd);
     const scope = validateScope(body.scope);
+    if (scope === "project" && !cwd) throw new Error("Valid cwd required");
     if (!body.profile || typeof body.profile.name !== "string") {
       return NextResponse.json({ error: "profile required" }, { status: 400 });
     }
-    return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, body.profile) });
+    return NextResponse.json({ profile: saveSubagentProfile(cwd ?? "", scope, body.profile) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
@@ -62,8 +70,9 @@ export async function PUT(req: Request) {
 export async function PATCH(req: Request) {
   try {
     const body = await req.json() as { cwd?: unknown; scope?: unknown; name?: unknown; enabled?: unknown };
-    const cwd = await validateCwd(body.cwd);
+    const cwd = await validateCwdOptional(body.cwd);
     const scope = validateToggleScope(body.scope);
+    if (scope === "project" && !cwd) throw new Error("Valid cwd required");
     if (typeof body.name !== "string") return NextResponse.json({ error: "name required" }, { status: 400 });
     if (typeof body.enabled !== "boolean") return NextResponse.json({ error: "enabled required" }, { status: 400 });
     const name = body.name;
@@ -100,7 +109,7 @@ export async function PATCH(req: Request) {
       persistSession: source.persistSession,
       enabled: source.enabled,
     };
-    return NextResponse.json({ profile: saveSubagentProfile(cwd, scope, { ...profile, enabled: body.enabled }) });
+    return NextResponse.json({ profile: saveSubagentProfile(cwd ?? "", scope, { ...profile, enabled: body.enabled }) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return NextResponse.json({ error: message }, { status: message === "Access denied" ? 403 : 400 });
@@ -110,10 +119,11 @@ export async function PATCH(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const body = await req.json() as { cwd?: unknown; scope?: unknown; name?: unknown };
-    const cwd = await validateCwd(body.cwd);
+    const cwd = await validateCwdOptional(body.cwd);
     const scope = validateScope(body.scope);
+    if (scope === "project" && !cwd) throw new Error("Valid cwd required");
     if (typeof body.name !== "string") return NextResponse.json({ error: "name required" }, { status: 400 });
-    deleteSubagentProfile(cwd, scope, body.name);
+    deleteSubagentProfile(cwd ?? "", scope, body.name);
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -14,9 +14,11 @@ export type SettingsDetailSection = Exclude<SettingsSection, "general">;
 const STORAGE_KEY = "flying-free:settings-navigation";
 // Sections that need a project to show anything. Settings › MCP is not one: it
 // lists the global mcp.json without a project and adds a Project group with one.
+// Agents and plugins are not either: without a project they show their global
+// profiles/packages (and hide the project layer) instead of disabling the tab.
 // "skills" remains a valid section value (the SkillsConfig panel and its tests
 // still key off it) but is no longer surfaced in the settings tabs.
-const PROJECT_SECTIONS = new Set<SettingsSection>(["skills", "agents", "plugins"]);
+const PROJECT_SECTIONS = new Set<SettingsSection>(["skills"]);
 
 /** Whether a section is unavailable until a project is open. */
 export function settingsSectionRequiresProject(section: SettingsSection): boolean {

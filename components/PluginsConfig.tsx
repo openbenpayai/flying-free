@@ -131,8 +131,8 @@ function versionSummary(pkg: PluginPackageInfo, t: Translate): string {
 }
 
 /** Where pi installs a package of this scope (`DefaultPackageManager`'s npm and git roots). */
-function installLocation(scope: PluginScope, cwd: string): string {
-  return scope === "project"
+function installLocation(scope: PluginScope, cwd: string | null): string {
+  return scope === "project" && cwd
     ? `${shortenPath(cwd)}/.pi/{npm,git}`
     : "~/.pi/agent/{npm,git}";
 }
@@ -256,7 +256,7 @@ function AddPluginPanel({
   onScopeChange,
   onInstall,
 }: {
-  cwd: string;
+  cwd: string | null;
   source: string;
   scope: PluginScope;
   projectResourcesLoaded: boolean;
@@ -267,6 +267,13 @@ function AddPluginPanel({
   onInstall: () => void;
 }) {
   const { t } = useI18n();
+  // Without a folder there is no project scope to install into: global only.
+  const scopeOptions: { value: PluginScope; label: string; disabled?: boolean }[] = cwd
+    ? [
+        { value: "global", label: scopeLabel("global", t) },
+        { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
+      ]
+    : [{ value: "global", label: scopeLabel("global", t) }];
 
   return (
     <ConfigAddSourcePanel
@@ -289,10 +296,7 @@ function AddPluginPanel({
         <ConfigSaveTarget
           value={scope}
           label={t("config.saveTo")}
-          options={[
-            { value: "global", label: scopeLabel("global", t) },
-            { value: "project", label: scopeLabel("project", t), disabled: !projectResourcesLoaded },
-          ]}
+          options={scopeOptions}
           path={installLocation(scope, cwd)}
           disabledReason={t("trust.projectScopeUnavailable")}
           onChange={onScopeChange}
@@ -337,7 +341,7 @@ function PackageDetail({
   onReloadSession,
 }: {
   pkg: PluginPackageInfo;
-  cwd: string;
+  cwd: string | null;
   busyKey: string | null;
   actionError: string | null;
   actionMessage: string | null;
@@ -506,9 +510,11 @@ function PackageDetail({
         <ConfigDetailGridRow label={t("i18n.installedPath")} tone={pkg.installedPath ? "muted" : "error"} mono>
           {pkg.installedPath ? shortenPath(pkg.installedPath) : t("i18n.notFound")}
         </ConfigDetailGridRow>
-        <ConfigDetailGridRow label={t("i18n.cwd")} tone="dim" mono>
-          {shortenPath(cwd)}
-        </ConfigDetailGridRow>
+        {cwd && (
+          <ConfigDetailGridRow label={t("i18n.cwd")} tone="dim" mono>
+            {shortenPath(cwd)}
+          </ConfigDetailGridRow>
+        )}
       </ConfigDetailGrid>
 
       {!pkg.disabled && (
@@ -568,7 +574,9 @@ export function PluginsConfig({
   embedded = false,
   trust,
 }: {
-  cwd: string;
+  /** The project folder; null before a working folder is chosen, where only
+   *  global plugins are available (no project layer). */
+  cwd: string | null;
   sessionId: string | null;
   onClose: () => void;
   onReloaded?: () => void;
@@ -612,7 +620,7 @@ export function PluginsConfig({
     setError(null);
     setGroupStatus(null);
     try {
-      const res = await fetch(`/api/plugins?cwd=${encodeURIComponent(cwd)}`);
+      const res = await fetch(cwd ? `/api/plugins?cwd=${encodeURIComponent(cwd)}` : "/api/plugins");
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
       setAddMode((current) => (next.packages.length === 0 && next.standaloneExtensions.length === 0) || current);
@@ -670,7 +678,7 @@ export function PluginsConfig({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          cwd,
+          cwd: cwd ?? undefined,
           source: pkg?.source,
           scope: pkg?.scope,
         }),
@@ -704,7 +712,7 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update", cwd }),
+        body: JSON.stringify({ action: "update", cwd: cwd ?? undefined }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
@@ -730,7 +738,7 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, cwd }),
+        body: JSON.stringify({ action, source: pkg.source, scope: pkg.scope, cwd: cwd ?? undefined }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
@@ -794,7 +802,7 @@ export function PluginsConfig({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          cwd,
+          cwd: cwd ?? undefined,
           packages: targets.map(({ source }) => ({ source, scope })),
         }),
       });
@@ -837,7 +845,7 @@ export function PluginsConfig({
       const res = await fetch("/api/plugins", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "install", source, scope: installScope, cwd }),
+        body: JSON.stringify({ action: "install", source, scope: installScope, cwd: cwd ?? undefined }),
       });
       const next = await readJsonOrThrow<PluginsResponse>(res);
       setData(next);
@@ -879,7 +887,7 @@ export function PluginsConfig({
   const footerBusy = loading || busyKey !== null || checkingUpdates.size > 0 || updatingAll;
 
   return (
-    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
+    <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={cwd ? shortenPath(cwd) : t("plugins.globalOnly")} closeLabel={t("i18n.close")} onClose={onClose}>
 
         {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
 
