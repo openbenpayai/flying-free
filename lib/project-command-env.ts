@@ -42,7 +42,12 @@ function isHostRuntimeVariable(name: string, platform: NodeJS.Platform): boolean
     || comparableName.startsWith("NEXT_")
     // The browser login password guards this server; commands run on behalf of
     // a project (and the model reading their output) have no use for it.
-    || comparableName === "FLYING_FREE_PASSWORD";
+    || comparableName === "FLYING_FREE_PASSWORD"
+    // npm exports its own invocation settings to the scripts it runs. When this
+    // server was started by `npm run`, they describe the launcher, not the
+    // project: npm_config_registry overrides the registry a project's .npmrc
+    // names, so an update check or `npm install` would query the wrong one.
+    || comparableName.toLowerCase().startsWith("npm_config_");
 }
 
 export function sanitizeProjectCommandEnvironment(
