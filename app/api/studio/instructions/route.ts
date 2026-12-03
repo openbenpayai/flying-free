@@ -51,7 +51,19 @@ export async function POST(req: Request) {
       choices: {},
     });
 
+    // The engine ships beside the source tree; process.cwd() is the app root (the
+    // repo in dev, Resources/app once packaged). The SKILL.md we write tells the
+    // model to drive this engine, so a missing copy is fatal: without this guard a
+    // packaging omission would silently degrade every page to hand-written HTML.
     const genSrc = join(process.cwd(), "skills", "html-mode", "config-to-html");
+    if (!existsSync(genSrc)) {
+      return NextResponse.json(
+        {
+          error: `Generation engine missing at ${genSrc}. The app bundle must ship skills/html-mode/config-to-html.`,
+        },
+        { status: 500 },
+      );
+    }
 
     // A video project builds its page with the html skill, so it carries both: the
     // video skill only renders, and delegates the page workflow to html-mode.
@@ -59,20 +71,24 @@ export async function POST(req: Request) {
       const htmlSkillDir = join(skillsRoot, studioModeSkillDirName("html"));
       mkdirSync(htmlSkillDir, { recursive: true });
       writeFileSync(join(htmlSkillDir, "SKILL.md"), studioModeSkillDocument("html"), "utf8");
-      if (existsSync(genSrc)) {
-        cpSync(genSrc, join(htmlSkillDir, "config-to-html"), { recursive: true });
-      }
+      cpSync(genSrc, join(htmlSkillDir, "config-to-html"), { recursive: true });
       const renderSrc = join(process.cwd(), "skills", "video-mode", "html-to-mp4");
-      if (existsSync(renderSrc)) {
-        cpSync(renderSrc, join(skillsRoot, skillDirName, "html-to-mp4"), { recursive: true });
+      if (!existsSync(renderSrc)) {
+        return NextResponse.json(
+          {
+            error: `Render script missing at ${renderSrc}. The app bundle must ship skills/video-mode/html-to-mp4.`,
+          },
+          { status: 500 },
+        );
       }
+      cpSync(renderSrc, join(skillsRoot, skillDirName, "html-to-mp4"), { recursive: true });
       // An earlier layout put the generator under video-mode too; the html skill
       // owns it now, so a stale copy would only confuse which engine is current.
       const staleGen = join(skillsRoot, skillDirName, "config-to-html");
       if (existsSync(staleGen)) {
         try { rmSync(staleGen, { recursive: true, force: true }); } catch { /* best effort */ }
       }
-    } else if (existsSync(genSrc)) {
+    } else {
       // The html skill owns the generator: config JSON -> index.html.
       cpSync(genSrc, join(skillsRoot, skillDirName, "config-to-html"), { recursive: true });
     }

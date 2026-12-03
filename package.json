@@ -110,6 +110,7 @@
       "electron/**/*",
       "bin/**/*",
       "public/**/*",
+      "skills/**/*",
       ".next/**/*",
       "!.next/cache{,/**/*}",
       "!.next/dev{,/**/*}",
