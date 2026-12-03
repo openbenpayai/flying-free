@@ -28,6 +28,16 @@
 
 ## 快速开始
 
+### 直接下载桌面版
+
+不想装 Node.js，可以直接下载安装包（macOS，Apple 芯片与 Intel 各一份）：
+
+**[下载最新版](https://github.com/openbenpayai/flying-free/releases/latest)**
+
+下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。安装包暂未做代码签名，首次打开请在应用上**右键 →「打开」**，之后就能正常双击启动。
+
+### 从源码运行
+
 需要 Node.js 22.19.0 或更高版本：
 
 ```bash

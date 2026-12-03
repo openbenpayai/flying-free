@@ -29,16 +29,58 @@ npm run electron:dev
 
 ## 打包 macOS 安装包
 
+本机打包：
+
 ```bash
 npm run dist:mac
 ```
 
 产物在 `release/`（`.dmg`）。首次在 mac 上打开未签名的应用需右键「打开」，或做代码签名与公证。
 
+## 在 GitHub 上发布，让别人直接下载
+
+`.github/workflows/release.yml` 会在打 tag 时构建 `.dmg` 并挂到 GitHub Release，别人从 Releases 页面下载即可：
+
+```bash
+# 1. 改版本号（package.json 里的 version，dmg 文件名用它）
+npm version 0.19.0 --no-git-tag-version
+git commit -am "chore: release 0.19.0"
+
+# 2. 打 tag 并推送，CI 自动构建并发布
+git tag v0.19.0
+git push origin main --tags
+```
+
+也可以在 Actions 页面手动触发 `Release`（`workflow_dispatch`），只产出 artifact、不建 Release，用来试跑。
+
+流程要点：
+
+- **两个架构各跑一个 job**：`macos-15`（arm64）与 `macos-15-intel`（x64）。`node-pty` 带原生二进制，Electron 也按架构下载，两者都不能交叉构建，所以必须用对应架构的 runner。产物是 `flying-free-<版本>-arm64.dmg` 和 `flying-free-<版本>-x64.dmg`。
+- **发布 job 等两个架构都完成**，所以不会出现只挂了一个 dmg 的 Release。
+- **构建时禁用 electron-builder 自带发布**：它在 CI/打 tag 时会自动发布，会和 `action-gh-release` 抢同一个 Release，所以显式传 `--publish never`。
+- **构建前先跑 `desktop:check`**，Electron 自带 Node 不满足 `engines.node` 时直接失败，而不是打出一个一启动就退出的包。
+- **构建后验证 app 能启动**：用 `ELECTRON_RUN_AS_NODE=1` 跑一次内置 Node，正是当初发现 Electron 33 问题的那个检查。
+
+### 要不要签名
+
+不配签名也能发布，用户首次打开需要**右键 →「打开」**（或在终端 `xattr -dr com.apple.quarantine /Applications/flying-free.app`）绕过 Gatekeeper。这是免费的路径。
+
+想做成双击即装，需要 Apple Developer Program（99 美元/年）并配好这些 secrets：
+
+| Secret | 内容 |
+|---|---|
+| `MAC_CERTIFICATE_P12` | Developer ID Application 证书导出的 `.p12`，base64 编码 |
+| `MAC_CERTIFICATE_PASSWORD` | 导出 `.p12` 时设的密码 |
+| `APPLE_ID` | 你的 Apple ID |
+| `APPLE_APP_SPECIFIC_PASSWORD` | appleid.apple.com 生成的 App 专用密码 |
+| `APPLE_TEAM_ID` | Developer 账号的 Team ID |
+
+只配 `MAC_CERTIFICATE_*` 会签名但不公证，用户仍会遇到 Gatekeeper 警告（公证才是消除警告的那一步），所以建议一起配。
+
 ## 注意
 
 - **Electron 的 Node 版本必须满足 `engines.node`**：桌面版用 `ELECTRON_RUN_AS_NODE=1` 让 Electron 自带的 Node 跑 `bin/flying-free.js`，而该入口会先检查 Node ≥ 22.19.0。Electron 33 只带 Node 20.18.3，打包出来的 app 一启动就退出，界面上只看到「The local server exited (code 1)」。Electron 36 起才带 Node 22.19.0，因此 `electron` 固定在 38.x。`npm run desktop:check`（已挂在 `dist:mac` / `electron:dev` 前面）会在构建前校验这一点。
-- **未签名的 `.dmg`**：macOS Gatekeeper 会拦，右键打开或 `xattr -dr com.apple.quarantine` 或正式签名/公证。
+- **未签名的 `.dmg`**：macOS Gatekeeper 会拦，右键打开或 `xattr -dr com.apple.quarantine` 或正式签名/公证。`spctl --assess` 对未签名的包会直接拒绝（exit 1），这是预期行为，不代表包坏了。
 - **体积**：打包只带生产依赖（`scripts/prepare-desktop-deps.mjs` 用 `npm ci --omit=dev` 生成，约 300MB），并排除 `.next/cache` 与 `.next/dev`，成品 app 约 630MB、dmg 约 200MB。
 - **原生模块**：`node-pty` 自带各平台预编译（`prebuilds/`），无需从源码重编（`npmRebuild: false`）。
 - **视频导出**：仍需用户机器上有 Chrome 与 `ffmpeg`（与 Web 版一致，不在打包范围内）。

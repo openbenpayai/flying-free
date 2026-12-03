@@ -1,0 +1,114 @@
+name: Release
+
+# Builds the macOS installer and attaches it to a GitHub Release, so anyone can
+# download the .dmg from the Releases page and drag the app into Applications.
+#
+# Run it by pushing a version tag:
+#
+#   npm version 0.19.0 --no-git-tag-version   # or edit package.json by hand
+#   git commit -am "chore: release 0.19.0"
+#   git tag v0.19.0 && git push origin main --tags
+#
+# Without signing secrets the .dmg is built unsigned: it works, but macOS makes
+# the user right-click > Open the first time (see docs/desktop.md).
+
+on:
+  push:
+    tags: ["v*"]
+  # Lets a maintainer build the installer from the Actions tab without tagging.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # One job per architecture: the runner's own architecture decides which
+  # Electron and node-pty binaries end up in the bundle, and node-pty ships
+  # native code, so neither can be cross-built from the other runner.
+  build-mac:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: npm
+
+      - run: npm ci
+
+      # Fails before the long build when Electron's bundled Node is older than
+      # the app requires; a mismatched app exits on launch with "code 1".
+      - run: npm run desktop:check
+
+      - name: Build the installer
+        # --publish never: electron-builder publishes by itself when it detects CI
+        # or a tag, and two creators of the same release collide. The publish job
+        # below is the only thing that writes to the Releases page.
+        run: npm run dist:mac -- --publish never
+        env:
+          # electron-builder downloads Electron and its dmg tooling here.
+          ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache
+          ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-builder-cache
+          # Signing is opt-in: set the MAC_CERTIFICATE_* secrets to a Developer ID
+          # Application certificate and the bundle is signed, otherwise it ships
+          # unsigned and macOS makes the user right-click > Open once.
+          # CSC_IDENTITY_AUTO_DISCOVERY is read as the literal string "false", so
+          # it must be exactly that when no certificate is configured; anything
+          # else (including "true") sends electron-builder looking for one.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12 == '' && 'false' || 'true' }}
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          # Notarization runs only when all three are set (notarytool).
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Check the app starts
+        run: |
+          APP="release/mac-arm64/flying-free.app"
+          [ -d "$APP" ] || APP="release/mac/flying-free.app"
+          BIN="$APP/Contents/MacOS/flying-free"
+          test -x "$BIN" || { echo "no executable at $BIN"; exit 1; }
+          # ELECTRON_RUN_AS_NODE runs the bundled Node, the runtime the server
+          # uses in a packaged app; this is the check that caught Electron 33.
+          ELECTRON_RUN_AS_NODE=1 "$BIN" -e 'console.log("bundled node", process.versions.node)'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  # Publishing waits for every architecture, so a release never appears with
+  # only one of them attached.
+  publish:
+    needs: build-mac
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg
+          draft: false
+          generate_release_notes: true
