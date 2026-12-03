@@ -67,10 +67,13 @@ jobs:
           # Signing is opt-in: set the MAC_CERTIFICATE_* secrets to a Developer ID
           # Application certificate and the bundle is signed, otherwise it ships
           # unsigned and macOS makes the user right-click > Open once.
-          # CSC_IDENTITY_AUTO_DISCOVERY is read as the literal string "false", so
-          # it must be exactly that when no certificate is configured; anything
-          # else (including "true") sends electron-builder looking for one.
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12 == '' && 'false' || 'true' }}
+          #
+          # Use `!= ''`, which yields the real boolean false for an unset secret.
+          # The previous `secrets.X == '' && 'false' || 'true'` short-circuit fell
+          # through to `true`, so electron-builder entered the signing path with an
+          # empty CSC_KEY_PASSWORD and failed with "empty password will be used
+          # for code signing" then "⨯ <workspace> not a file".
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12 != '' }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           # Notarization runs only when all three are set (notarytool).
