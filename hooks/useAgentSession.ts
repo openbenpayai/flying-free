@@ -242,6 +242,13 @@ export interface UseAgentSessionOptions {
   resolveNewSessionCwd?: () => Promise<string | null>;
   /** Reports the folder `resolveNewSessionCwd` created, so the page can record it. */
   onNewSessionCwdResolved?: (cwd: string) => void;
+  /**
+   * The folder model requests scope to when this composer has none of its own:
+   * the studio's chosen working directory, which exists before the lazily
+   * created project folder does. Without it a first-run studio asked
+   * `/api/models` with no cwd at all, and the route refused it.
+   */
+  modelCwd?: string | null;
   /** A run ended; `aborted` when it was stopped rather than finished (pi's `agent_settled.aborted`). */
   onAgentEnd?: (end: AgentEndInfo) => void;
   /** An extension's `ctx.shutdown()` ended this session's runtime, as pi quits. Its file may remain. */
@@ -480,6 +487,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // first send (see ensureNewSession).
   const isNew = session === null && (newSessionCwd !== null || resolveNewSessionCwd !== undefined);
   const initialChoices = isNew ? opts.initialNewSessionChoices ?? null : null;
+  // The folder model requests scope to: this composer's own once its project
+  // folder exists, else the page's chosen working directory. Never empty — a
+  // request without a cwd makes the route fall back to the server's install
+  // directory, which is not a project and answers 403 (first-run studio).
+  const modelsCwd = newSessionCwd ?? session?.cwd ?? opts.modelCwd ?? null;
 
   const [data, setData] = useState<SessionData | null>(null);
   const [loading, setLoading] = useState(!isNew);
@@ -2797,7 +2809,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const dismissCompactError = useCallback(() => setCompactError(null), []);
 
   const loadModels = useCallback(async (signal?: AbortSignal) => {
-    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
+    const modelCwd = modelsCwd ?? "";
     const modelsUrl = modelCwd ? `/api/models?cwd=${encodeURIComponent(modelCwd)}` : "/api/models";
     let d: ModelsResponse;
     let cwdGone: string | null = null;
@@ -2873,7 +2885,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         );
       }
     }
-  }, [isNew, newSessionCwd, session?.cwd]);
+  }, [isNew, modelsCwd]);
 
   // pi's /model "all" scope: names and reasoning levels of models outside
   // `enabledModels` join the maps, so a picked unscoped model shows them too.
@@ -2881,7 +2893,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (allModelsLoadRef.current) return;
     const load = {};
     allModelsLoadRef.current = load;
-    const modelCwd = newSessionCwd ?? session?.cwd ?? "";
+    const modelCwd = modelsCwd ?? "";
     fetch(`/api/models?scope=all${modelCwd ? `&cwd=${encodeURIComponent(modelCwd)}` : ""}`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`Failed to load models (HTTP ${res.status})`);
@@ -2897,7 +2909,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         allModelsLoadRef.current = null;
         addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
       });
-  }, [addNotice, newSessionCwd, session?.cwd]);
+  }, [addNotice, modelsCwd]);
 
   useEffect(() => {
     if (!isModelScopeActive || !displayModel || allModelList) return;
@@ -2911,7 +2923,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const saveDefaultPreferences = useCallback(async (
     edit: { provider: string; modelId: string } | { thinkingLevel: ConcreteThinkingLevel },
   ) => {
-    const cwd = newSessionCwd ?? session?.cwd;
+    const cwd = modelsCwd;
     const res = await fetch("/api/models/default", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -2926,7 +2938,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Non-JSON error responses fall back to the HTTP status.
     }
     throw new Error(detail || `HTTP ${res.status}`);
-  }, [newSessionCwd, session?.cwd]);
+  }, [modelsCwd]);
 
   const reloadModelsQuietly = useCallback(() => {
     // The star already updated the marker; a failed refresh keeps the old list.

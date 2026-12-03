@@ -38,7 +38,9 @@ function setup(fetchImpl) {
   const context = {
     Error, DOMException,
     controller: new AbortController(),
-    newSessionCwd: "/project", session: null, isNew: true,
+    // The hook resolves `modelsCwd` once (composer folder, session folder, then the
+    // page's chosen working folder); loadModels only reads that result.
+    modelsCwd: "/project", isNew: true,
     sessionIdRef: { current: null }, thinkingLevelOverrideRef: { current: null }, newSessionModelOverrideRef: { current: null },
     thinkingLevelPinsRef: { current: {} }, defaultThinkingLevelRef: { current: null }, allModelsLoadRef: { current: null },
     asConcreteThinkingLevel: (value) => (!value || value === "auto" ? null : value),
@@ -180,4 +182,31 @@ test("a picked model the folder offers keeps its pinned reasoning level; one it 
   started.context.newSessionModelOverrideRef.current = { provider: "other", modelId: "gone" };
   await started.run();
   assert.deepEqual(started.context.newSessionModelOverrideRef.current, { provider: "other", modelId: "gone" });
+});
+
+test("a composer without a folder of its own asks for the page's working folder", async () => {
+  // The studio creates a project folder on the first send, so its model list must
+  // be read from the working folder the person chose. Asking with no cwd at all
+  // made the route fall back to the server's install directory and answer 403
+  // "Access denied" on first run.
+  const urls = [];
+  const state = setup(async (url) => {
+    urls.push(String(url));
+    return Response.json({ models: {}, modelList: [] });
+  });
+  state.context.modelsCwd = "/chosen";
+  await state.run();
+  assert.deepEqual(urls, ["/api/models?cwd=%2Fchosen"]);
+  assert.ok(!state.writes.some(([name, value]) => name === "ModelError" && value), "no error to show");
+});
+
+test("the composer's own folder wins over the page's working folder", async () => {
+  const urls = [];
+  const state = setup(async (url) => {
+    urls.push(String(url));
+    return Response.json({ models: {}, modelList: [] });
+  });
+  state.context.modelsCwd = "/project/flying-free-1";
+  await state.run();
+  assert.deepEqual(urls, ["/api/models?cwd=%2Fproject%2Fflying-free-1"]);
 });

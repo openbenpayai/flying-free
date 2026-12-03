@@ -9,6 +9,7 @@ import {
   type DefaultPreferencesEdit,
 } from "@/lib/default-preferences";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { noProjectCwd } from "@/lib/no-project-cwd";
 import { resolveVisibleModels } from "@/lib/model-scope";
 import { withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { invalidateModelsCache } from "@/lib/models-cache";
@@ -58,19 +59,25 @@ export async function PUT(req: Request) {
     return Response.json({ error: "Expected provider and modelId, or a valid thinkingLevel" }, { status: 400 });
   }
 
-  const cwd = resolve(typeof body.cwd === "string" && body.cwd ? body.cwd : process.cwd());
-  let cwdStat;
-  try {
-    cwdStat = await stat(cwd);
-  } catch {
-    return Response.json({ error: `Directory does not exist: ${cwd}` }, { status: 400 });
-  }
-  if (!cwdStat.isDirectory()) {
-    return Response.json({ error: `Not a directory: ${cwd}` }, { status: 400 });
-  }
-  const allowedRoots = await getAllowedFileRoots();
-  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
-    return Response.json({ error: "Access denied" }, { status: 403 });
+  // A saved default is global, so no cwd is legitimate: it is checked and
+  // scoped against the project-less stand-in, never the server's own folder
+  // (the app bundle when packaged; see lib/no-project-cwd.ts).
+  const rawCwd = typeof body.cwd === "string" && body.cwd ? body.cwd : null;
+  const cwd = rawCwd ? resolve(rawCwd) : noProjectCwd();
+  if (rawCwd) {
+    let cwdStat;
+    try {
+      cwdStat = await stat(cwd);
+    } catch {
+      return Response.json({ error: `Directory does not exist: ${cwd}` }, { status: 400 });
+    }
+    if (!cwdStat.isDirectory()) {
+      return Response.json({ error: `Not a directory: ${cwd}` }, { status: 400 });
+    }
+    const allowedRoots = await getAllowedFileRoots();
+    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+      return Response.json({ error: "Access denied" }, { status: 403 });
+    }
   }
 
   try {

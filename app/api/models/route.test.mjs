@@ -166,3 +166,38 @@ test("honors ?scope=all on demand and reports isScoped accurately", async () => 
     invalidateModelsCache();
   }
 });
+
+test("a request with no cwd answers the global list instead of refusing the server's folder", async () => {
+  // A fresh composer asks before its project folder exists: the request carries
+  // no cwd. Falling back to the server's working directory made the app bundle
+  // (packaged) or this checkout (development) the "project", which the allow-list
+  // refused with 403 "Access denied" — the studio's first-run screen.
+  const response = await GET(new Request("http://localhost/api/models", { headers: { host: "localhost" } }));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  // The same global list a project with no enabledModels scope sees: the folder
+  // a cwd-less request stands in for holds no settings of its own.
+  assert.deepEqual(body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one", "acme:two"]);
+  assert.equal(body.isScoped, false);
+});
+
+test("a cwd-less request ignores the server's own folder", async () => {
+  // The route must not fall back to process.cwd(): packaged that is the app
+  // bundle, and in development this checkout. Point the process at a folder that
+  // would scope the list down to one model, and the answer must not change.
+  const own = join(root, "server-folder");
+  await mkdir(join(own, ".pi"), { recursive: true });
+  await writeFile(join(own, ".pi", "settings.json"), JSON.stringify({ enabledModels: ["acme/two"] }));
+  const before = process.cwd();
+  try {
+    process.chdir(own);
+    invalidateModelsCache();
+    const response = await GET(new Request("http://localhost/api/models", { headers: { host: "localhost" } }));
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.modelList.map((m) => `${m.provider}:${m.id}`), ["acme:one", "acme:two"]);
+  } finally {
+    process.chdir(before);
+    invalidateModelsCache();
+  }
+});

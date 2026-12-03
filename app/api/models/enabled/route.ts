@@ -26,6 +26,7 @@ import type { EnabledModelsInput } from "@/lib/enabled-models";
 import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
+import { noProjectCwd } from "@/lib/no-project-cwd";
 import { invalidateModelsCache } from "@/lib/models-cache";
 
 export const dynamic = "force-dynamic";
@@ -73,7 +74,9 @@ async function buildView(context: RequestContext): Promise<EnabledModelsView> {
  * file, so it goes through the same allow-list as `/api/files`.
  */
 async function resolveCwd(raw: string | null): Promise<{ cwd: string } | { error: Response }> {
-  if (!raw) return { cwd: process.cwd() };
+  // Without a project this reads the global settings, never the server's own
+  // folder (the app bundle when packaged; see lib/no-project-cwd.ts).
+  if (!raw) return { cwd: noProjectCwd() };
   const cwd = resolve(raw);
   let cwdStat;
   try {

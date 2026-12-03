@@ -15,6 +15,7 @@ import { projectTrustReloadOptions } from "@/lib/project-trust";
 import { llamaCppExtension } from "@/lib/pi-sdk-internals";
 import { providerDisplayNames, rememberProviderModels, withDeferredProviderModels } from "@/lib/deferred-provider-models";
 import { inferRemovedWorktree } from "@/lib/worktree";
+import { noProjectCwd } from "@/lib/no-project-cwd";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 
 export const dynamic = "force-dynamic";
@@ -112,7 +113,12 @@ const EMPTY_MODELS: ModelsData = {
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
-  const requestedCwd = resolve(url.searchParams.get("cwd") || process.cwd());
+  const rawCwd = url.searchParams.get("cwd");
+  // No cwd means "no project yet", not "the server's own folder": a fresh
+  // composer asks before its folder exists, and the server's working directory
+  // (the app bundle when packaged) is nobody's project. Answer the global list
+  // the same way Settings › Models does without a project.
+  const requestedCwd = rawCwd ? resolve(rawCwd) : noProjectCwd();
   const scopeAll = url.searchParams.get("scope") === "all";
   // A subagent run isolated in a worktree has that worktree removed when the run
   // finishes, yet its session file still records the worktree as its cwd. Fall back
@@ -124,19 +130,22 @@ export async function GET(req: Request) {
     ? requestedCwd
     : inferRemovedWorktree(requestedCwd)?.projectRoot ?? requestedCwd;
 
-  let cwdStat;
-  try {
-    cwdStat = await stat(cwd);
-  } catch {
-    // Typed: a moved project's session is not a model problem (#1422).
-    return Response.json(cwdMissingBody(cwd), { status: 400 });
-  }
-  if (!cwdStat.isDirectory()) {
-    return Response.json({ error: `Not a directory: ${cwd}` }, { status: 400 });
-  }
-  const allowedRoots = await getAllowedFileRoots();
-  if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
-    return Response.json({ error: "Access denied" }, { status: 403 });
+  // The project-less stand-in is expected not to exist; a requested folder that
+  // does not is a moved project, which is typed as such (#1422).
+  if (rawCwd) {
+    let cwdStat;
+    try {
+      cwdStat = await stat(cwd);
+    } catch {
+      return Response.json(cwdMissingBody(cwd), { status: 400 });
+    }
+    if (!cwdStat.isDirectory()) {
+      return Response.json({ error: `Not a directory: ${cwd}` }, { status: 400 });
+    }
+    const allowedRoots = await getAllowedFileRoots();
+    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
+      return Response.json({ error: "Access denied" }, { status: 403 });
+    }
   }
 
   try {

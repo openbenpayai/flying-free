@@ -419,10 +419,13 @@ export function StudioApp() {
     void loadSessions();
   }, [loadSessions, router]);
 
-  // The current project's folder only. On a new project that has not generated
-  // yet this is null — never fall back to another session's folder, which may be
-  // a since-deleted studio folder and would make the project-trust read 403.
-  const settingsCwd = activeId === NEW_PROJECT ? newCwd : (activeSession?.cwd ?? null);
+  // The current project's folder. A new project that has not generated yet has
+  // none, so the chosen working folder stands in — it is the project the new one
+  // is created in. Never fall back to another session's folder, which may be a
+  // since-deleted studio folder and would make the project-trust read 403.
+  const settingsCwd = activeId === NEW_PROJECT
+    ? newCwd ?? initialCwd
+    : (activeSession?.cwd ?? null);
 
   useEffect(() => {
     setProjectTrust(null);
@@ -634,6 +637,8 @@ export function StudioApp() {
           onNewSessionCwdResolved={setNewCwd}
           draft={draft}
           mode={mode}
+          workingCwd={initialCwd}
+          workingCwdReady={initialCwdReady}
           pendingLabel={pendingLabel}
           pendingFailed={!sessionsLoading && activeId !== NEW_PROJECT && !activeSession}
           modelsRefreshKey={modelsRefreshKey}
@@ -708,6 +713,10 @@ interface StudioWorkspaceProps {
   onNewSessionCwdResolved?: (cwd: string) => void;
   draft: string;
   mode: StudioMode;
+  /** The working folder the person chose: every project is created inside it. */
+  workingCwd: string | null;
+  /** False while the remembered working folder is still being re-registered. */
+  workingCwdReady: boolean;
   pendingLabel: string;
   pendingFailed: boolean;
   modelsRefreshKey: number;
@@ -721,7 +730,13 @@ interface StudioWorkspaceProps {
 
 function StudioWorkspace(props: StudioWorkspaceProps) {
   const { t } = useI18n();
-  const ready = props.session !== null || props.isNewProject;
+  // A new project cannot exist before a working folder does: the workspace reads
+  // the model scope and the project's own settings from that folder, so mounting
+  // one without it asked /api/models with no cwd and showed the refusal. The
+  // chosen folder is therefore a precondition, not a label — the page shows the
+  // picker until there is one. An existing session already carries its own.
+  const ready = props.session !== null
+    || (props.isNewProject && props.workingCwdReady && props.workingCwd !== null);
   if (!ready) {
     return (
       <>
@@ -754,6 +769,7 @@ function StudioSessionWorkspace({
   newSessionCwd,
   resolveNewSessionCwd,
   onNewSessionCwdResolved,
+  workingCwd,
   draft,
   mode,
   modelsRefreshKey,
@@ -776,6 +792,9 @@ function StudioSessionWorkspace({
   } = useAgentSession({
     session,
     newSessionCwd: isNewProject ? newSessionCwd : null,
+    // The project folder is created on the first send, so before that the
+    // chosen working folder is the project the model list scopes to.
+    modelCwd: workingCwd,
     newSessionDraftKey: isNewProject ? NEW_PROJECT_DRAFT_KEY : null,
     resolveNewSessionCwd: isNewProject ? resolveNewSessionCwd : undefined,
     onNewSessionCwdResolved,
