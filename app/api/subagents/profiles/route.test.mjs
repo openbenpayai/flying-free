@@ -341,13 +341,21 @@ test("profiles route toggles a built-in through settings.json without writing a 
   assert.deepEqual(await response.json(), { error: "Agent profile not found" });
 });
 
-test("profiles route rejects missing paths, malformed profiles, and unsafe names", async (t) => {
+test("profiles route rejects malformed profiles and unsafe names", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "flying-free-subagent-route-"));
   allowFileRoot(cwd);
   t.after(() => rm(cwd, { recursive: true, force: true }));
 
+  // No cwd is not an error: Settings › Agents opens before a working folder is
+  // chosen and lists the global layer (plus built-ins) alone.
   let response = await GET(new Request("http://localhost/api/subagents/profiles"));
-  assert.equal(response.status, 400);
+  assert.equal(response.status, 200);
+  const listed = (await response.json()).profiles;
+  assert.ok(listed.length > 0);
+  assert.ok(
+    listed.every((entry) => entry.scope === "global" || entry.scope === "builtin"),
+    listed.map((entry) => `${entry.scope}:${entry.name}`).join(", "),
+  );
 
   response = await PUT(jsonRequest("PUT", { cwd, scope: "project" }));
   assert.equal(response.status, 400);
