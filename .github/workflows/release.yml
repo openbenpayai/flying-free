@@ -59,27 +59,37 @@ jobs:
         # --publish never: electron-builder publishes by itself when it detects CI
         # or a tag, and two creators of the same release collide. The publish job
         # below is the only thing that writes to the Releases page.
-        run: npm run dist:mac -- --publish never
+        #
+        # Signing is opt-in: set the MAC_CERTIFICATE_* secrets to a Developer ID
+        # Application certificate and the bundle is signed, otherwise it ships
+        # unsigned and macOS makes the user right-click > Open once.
+        #
+        # The signing env vars must be entirely ABSENT when there is no
+        # certificate. Setting CSC_LINK / CSC_KEY_PASSWORD to an empty string
+        # still makes electron-builder think signing was requested, so it logs
+        # "empty <password> will be used for code signing" and then fails with
+        # "⨯ <workspace> not a file". Writing them to $GITHUB_ENV only when the
+        # certificate secret exists keeps them undefined in the unsigned case.
+        run: |
+          if [ -n "${{ secrets.MAC_CERTIFICATE_P12 }}" ]; then
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=true" >> "$GITHUB_ENV"
+            echo "CSC_LINK=${{ secrets.MAC_CERTIFICATE_P12 }}" >> "$GITHUB_ENV"
+            echo "CSC_KEY_PASSWORD=${{ secrets.MAC_CERTIFICATE_PASSWORD }}" >> "$GITHUB_ENV"
+            if [ -n "${{ secrets.APPLE_ID }}" ]; then
+              echo "APPLE_ID=${{ secrets.APPLE_ID }}" >> "$GITHUB_ENV"
+              echo "APPLE_APP_SPECIFIC_PASSWORD=${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}" >> "$GITHUB_ENV"
+              echo "APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}" >> "$GITHUB_ENV"
+            fi
+            echo "Signing enabled (Developer ID certificate present)."
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "No MAC_CERTIFICATE_P12 secret: building an unsigned installer."
+          fi
+          npm run dist:mac -- --publish never
         env:
           # electron-builder downloads Electron and its dmg tooling here.
           ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache
           ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.electron-builder-cache
-          # Signing is opt-in: set the MAC_CERTIFICATE_* secrets to a Developer ID
-          # Application certificate and the bundle is signed, otherwise it ships
-          # unsigned and macOS makes the user right-click > Open once.
-          #
-          # Use `!= ''`, which yields the real boolean false for an unset secret.
-          # The previous `secrets.X == '' && 'false' || 'true'` short-circuit fell
-          # through to `true`, so electron-builder entered the signing path with an
-          # empty CSC_KEY_PASSWORD and failed with "empty password will be used
-          # for code signing" then "⨯ <workspace> not a file".
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12 != '' }}
-          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12 }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          # Notarization runs only when all three are set (notarytool).
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
       - name: Check the app starts
         run: |
