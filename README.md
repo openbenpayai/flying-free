@@ -85,7 +85,7 @@ npm run lint                     # ESLint
 - `skills/html-mode`（出页引擎）、`skills/video-mode`（出片脚本）—— 生成流程。
 - 其余目录是 flying-free 的基础能力（会话、模型、文件、MCP 等）。
 
-架构说明、API 路由和主题笔记都在 [AGENTS.md](./AGENTS.md)。
+架构说明、API 路由和主题笔记都在 [AGENTS.md](./AGENTS.md)。想把应用打包成可双击运行的桌面安装包（macOS / Windows），见 [桌面应用](./docs/desktop.md)。
 
 ## License
 

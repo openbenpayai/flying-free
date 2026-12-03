@@ -56,3 +56,8 @@ Thumbs.db
 .vscode/
 *.local
 
+# electron-builder output
+/release
+/dist
+/build-desktop
+/.electron-cache

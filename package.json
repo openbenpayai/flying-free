@@ -24,6 +24,7 @@
   "bin": {
     "flying-free": "bin/flying-free.js"
   },
+  "main": "electron/main.cjs",
   "scripts": {
     "postinstall": "node bin/prepare-terminal.js",
     "dev": "next dev -H 127.0.0.1 -p 30141",
@@ -33,7 +34,13 @@
     "start:lan": "next start -H 0.0.0.0 -p 30141",
     "lint": "eslint .",
     "test": "node --experimental-strip-types --test \"app/**/*.test.mjs\" \"components/**/*.test.mjs\" \"hooks/**/*.test.mjs\" \"lib/**/*.test.mjs\" \"public/**/*.test.mjs\"",
-    "gen:skills": "node --experimental-strip-types scripts/gen-skills.mjs"
+    "gen:skills": "node --experimental-strip-types scripts/gen-skills.mjs",
+    "electron:build": "next build --webpack",
+    "electron:dev": "npm run desktop:check && npm run electron:build && electron .",
+    "electron:attach": "FLYING_FREE_ELECTRON_DEV_URL=http://127.0.0.1:30141 electron .",
+    "dist:mac": "npm run desktop:check && npm run electron:build && npm run desktop:deps && electron-builder --mac",
+    "desktop:deps": "node scripts/prepare-desktop-deps.mjs",
+    "desktop:check": "node scripts/check-desktop-runtime.mjs"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.6.0",
@@ -69,6 +76,8 @@
     "@types/semver": "7.8.0",
     "@types/web-push": "^3.6.4",
     "ansi_up": "^6.0.6",
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "jiti": "^2.7.0",
@@ -88,5 +97,39 @@
     "remark-math": "^6.0.0",
     "tailwindcss": "^4.2.2",
     "typescript": "^5"
+  },
+  "build": {
+    "appId": "com.openbenpayai.flying-free",
+    "productName": "flying-free",
+    "directories": {
+      "output": "release"
+    },
+    "npmRebuild": false,
+    "asar": false,
+    "files": [
+      "electron/**/*",
+      "bin/**/*",
+      "public/**/*",
+      ".next/**/*",
+      "!.next/cache{,/**/*}",
+      "!.next/dev{,/**/*}",
+      "!.next/trace",
+      "!**/*.map",
+      "package.json",
+      "next.config.ts"
+    ],
+    "extraResources": [
+      {
+        "from": "build-desktop/node_modules",
+        "to": "app/node_modules"
+      }
+    ],
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "electron/icon.icns"
+    }
   }
 }

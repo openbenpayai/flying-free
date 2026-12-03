@@ -72,21 +72,29 @@ function exitWhenIdle(code) {
 
 function startServer({ port, hostname, openBrowser }) {
 
-  const pkgDir = path.join(__dirname, "..");
+  // A desktop shell (Electron) keeps the writable build output (.next) outside
+  // its read-only app archive and points here, while this script itself runs
+  // from inside the archive.
+  const pkgDir = process.env.FLYING_FREE_APP_ROOT
+    ? path.resolve(process.env.FLYING_FREE_APP_ROOT)
+    : path.join(__dirname, "..");
   const nextDir = path.join(pkgDir, ".next");
 
+  // next itself is resolved from where this script lives (inside the app archive
+  // in a desktop build), not from the writable app root that only holds .next.
+  const codeDir = path.join(__dirname, "..");
   // Resolve next's CLI entry directly to avoid relying on .bin symlinks (which
   // may not exist when installed via npx).
   let nextBin;
   try {
-    nextBin = require.resolve("next/dist/bin/next", { paths: [pkgDir] });
+    nextBin = require.resolve("next/dist/bin/next", { paths: [codeDir] });
   } catch {
     // Fallback: locate next package root and derive the bin path manually.
     try {
-      const nextPkg = require.resolve("next/package.json", { paths: [pkgDir] });
+      const nextPkg = require.resolve("next/package.json", { paths: [codeDir] });
       nextBin = path.join(path.dirname(nextPkg), "dist", "bin", "next");
     } catch {
-      nextBin = path.join(pkgDir, "node_modules", "next", "dist", "bin", "next");
+      nextBin = path.join(codeDir, "node_modules", "next", "dist", "bin", "next");
     }
   }
 
