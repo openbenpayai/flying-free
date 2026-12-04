@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { FileViewer } from "@/components/FileViewer";
 import { encodeFilePathForApi, joinFilePath } from "@/lib/file-paths";
@@ -88,17 +88,18 @@ export function StudioResultCard({ cwd, sessionId, title, isRunning, onAskAboutF
     }
   }, [cwd, sessionId]);
 
-  useEffect(() => { void refreshFiles(); }, [refreshFiles]);
-
-  // The card only listed the folder when it mounted, so a page produced while the
-  // card stayed mounted (the usual case) never showed up until an unrelated re-mount
-  // (e.g. switching tabs). Refresh when the agent finishes — isRunning true -> false —
-  // so the freshly written index.html / .mp4 appears on the canvas immediately.
-  const wasRunning = useRef(isRunning);
+  // List the folder once on mount, keep polling while the agent is working (the
+  // page / mp4 often lands mid-run), and refresh once more when it stops. The
+  // single "isRunning true -> false" refresh was not enough: the file can hit disk
+  // a moment after the agent's end event, so that refresh raced the write and read
+  // an empty folder — the page only appeared after an unrelated re-mount (switching
+  // tabs). Polling like StudioFilesPanel does avoids depending on exact timing.
   useEffect(() => {
-    if (wasRunning.current && isRunning === false) void refreshFiles();
-    wasRunning.current = isRunning;
-  }, [isRunning, refreshFiles]);
+    void refreshFiles();
+    if (!isRunning) return;
+    const timer = window.setInterval(() => { void refreshFiles(); }, 3000);
+    return () => window.clearInterval(timer);
+  }, [refreshFiles, isRunning]);
 
   const runExport = useCallback(async () => {
     if (!cwd || exporting) return;
