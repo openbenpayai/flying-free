@@ -26,6 +26,21 @@ const FFPROBE = process.env.FFPROBE || '/opt/homebrew/bin/ffprobe';
 const CHROME =
   process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
+// Ask the OS for an unused localhost port. binding :0 then closing releases it;
+// on macOS the ephemeral port is not instantly reused, so Chrome can claim it.
+async function getFreePort() {
+  const net = await import('node:net');
+  return await new Promise((res, rej) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', rej);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => res(port));
+    });
+  });
+}
+
 const [htmlInput, outDirArg, fadeArg] = process.argv.slice(2);
 if (!htmlInput) {
   console.error('用法: node render.mjs <video.html> [outdir] [fade]');
@@ -68,19 +83,30 @@ try {
 } catch { /* 没有可用音频就出无声片 */ }
 if (!FRAMES) { console.error('✗ 找不到 data-duration, 不是 Hyperframes 产物'); process.exit(1); }
 
-const PORT = 9394;
+// Each render grabs its own free TCP port and its own throwaway Chrome profile.
+// A fixed port (the old 9394) collides when two exports overlap or a previous
+// Chrome has not exited; a reused --user-data-dir then hands back a stale
+// SingletonLock so the new Chrome refuses to start. Either way waitForTarget()
+// never sees a live CDP endpoint and the render dies with "no CDP target"
+// (surfacing to the UI as "render 退出码 1"). Allocating per run removes both.
+const PROFILE = mkdtempSync(join(tmpdir(), `hf-chrome-${ID}-`));
+const PORT = await getFreePort();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, id = 0;
 const pending = new Map();
 const exceptions = [];
 
+let chromeStderr = '';
 const chrome = spawn(CHROME, [
   '--headless=new', '--disable-gpu', '--no-sandbox', '--force-device-scale-factor=1',
   `--remote-debugging-port=${PORT}`,
-  `--user-data-dir=/tmp/hf-render-${ID}`,
+  `--user-data-dir=${PROFILE}`,
   '--window-size=1920,1080',
   'about:blank',
-], { stdio: ['ignore', 'ignore', 'ignore'] });
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+// Keep the tail of Chrome's own stderr: if it dies on launch (bad flag, missing
+// binary, profile lock) we want the reason instead of a bare "no CDP target".
+chrome.stderr.on('data', (b) => { chromeStderr = (chromeStderr + b.toString()).slice(-2000); });
 
 function send(method, params = {}) {
   return new Promise((resolve_, reject) => {
@@ -96,6 +122,10 @@ async function evaluate(expr) {
 }
 async function waitForTarget() {
   for (let i = 0; i < 60; i++) {
+    // If Chrome has already exited there is no point waiting the full ~12s.
+    if (chrome.exitCode !== null) {
+      throw new Error(`Chrome 启动即退出 (code ${chrome.exitCode})` + (chromeStderr ? `: ${chromeStderr.trim()}` : ''));
+    }
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
       const page = list.find((t) => t.type === 'page' && !t.url.startsWith('devtools'));
@@ -103,7 +133,7 @@ async function waitForTarget() {
     } catch { /* retry */ }
     await sleep(200);
   }
-  throw new Error('no CDP target');
+  throw new Error('no CDP target (端口 ' + PORT + ' 未就绪)' + (chromeStderr ? `: ${chromeStderr.trim()}` : ''));
 }
 async function waitActive(f) {
   for (let i = 0; i < 80; i++) {
@@ -236,8 +266,16 @@ async function main() {
   console.log('scenes: ' + durs.map((d) => d.toFixed(2) + 's').join(' / '));
   console.log('DONE -> ' + finalFile + '  (~' + total.toFixed(1) + 's)');
   if (exceptions.length) console.log('⚠ 捕获期间 JS 异常: ' + exceptions.join(' | '));
-  chrome.kill();
+  cleanup();
   process.exit(0);
 }
 
-main().catch((e) => { console.error('FAIL', e); chrome.kill(); process.exit(1); });
+// Kill Chrome and delete this run's throwaway profile so no SingletonLock is
+// left behind for the next export to trip over.
+function cleanup() {
+  try { chrome.kill('SIGKILL'); } catch { /* already gone */ }
+  try { rmSync(PROFILE, { recursive: true, force: true }); } catch { /* best effort */ }
+  try { rmSync(OUT, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+main().catch((e) => { console.error('FAIL', e); cleanup(); process.exit(1); });
