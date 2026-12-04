@@ -138,15 +138,14 @@ jobs:
           body: |
             ## macOS 安装说明
 
-            这是 Apple Silicon（arm64）版本。
+            这是 Apple Silicon（arm64）版本。下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。
 
-            首次打开时，若出现「macOS 无法验证开发者」的提示，请任选一种方式放行：
+            **首次运行前必须先执行一次下面的命令**解除隔离，否则系统会拦截（提示「无法验证开发者」或「Apple 无法检查是否包含恶意软件」，且可能没有「打开」按钮）：
 
-            1. 在「应用程序」里 **右键 flying-free → 打开**，再在弹窗里点「打开」。
-            2. 或打开「终端」执行：
-               ```bash
-               xattr -dr com.apple.quarantine /Applications/flying-free.app
-               open /Applications/flying-free.app
-               ```
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/flying-free.app
+            ```
 
-            放行一次后即可正常双击启动。
+            然后正常双击启动即可。执行一次就够——应用启动后会自动清除自身的隔离标记，之后一般不必再手动处理。
+
+            > 不方便用终端时：双击被拦后去「系统设置 → 隐私与安全性」拉到最底部点「仍要打开」，或在「应用程序」里右键 flying-free →「打开」再点「打开」。但部分 macOS 版本对未公证应用不一定给入口，命令行最稳。
