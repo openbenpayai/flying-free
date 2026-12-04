@@ -335,6 +335,16 @@ export function hasUnsettledSubagentRun(sessionId: string): boolean {
   return subagentFamily(sessionId, unsettledSubagentRuns()).size > 1;
 }
 
+/**
+ * Every subagent id still running under this session, at any depth, excluding the
+ * session itself. Stop on the main session aborts these too — otherwise the run
+ * halts but its parallel children keep working (and keep the strip lit) until they
+ * finish on their own. Callers abort each id with the controller.
+ */
+export function runningSubagentIdsUnder(sessionId: string): string[] {
+  return [...subagentFamily(sessionId, unsettledSubagentRuns())].filter((id) => id !== sessionId);
+}
+
 /** `sessionId` and every session under it, at any depth, by the rows' direct parents. */
 function subagentFamily(sessionId: string, runs: readonly Pick<SubagentRunInfo, "sessionId" | "parentSessionId">[]): Set<string> {
   const family = new Set([sessionId]);

@@ -61,7 +61,7 @@ import {
   sideToolNames,
 } from "./side-session";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
-import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
+import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun, runningSubagentIdsUnder } from "./subagent-runtime";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { resolveShellTools } from "./powershell-settings";
 import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
@@ -1608,8 +1608,20 @@ export class AgentSessionWrapper {
         // compaction, whose end would send them.
         const cleared = this.inner.clearQueue();
         const recalled = this.recallParkedPrompts();
+        // Subagents run in their own sessions, untouched by the main run's abort.
+        // Capture and stop them here too, or the main run ends but its parallel
+        // children keep working (the strip stays lit) until they finish on their own.
+        const subagentIds = runningSubagentIdsUnder(this.sessionId);
         try {
           await this.withFinalIdleReset(() => this.inner.abort());
+          for (const id of subagentIds) {
+            try {
+              await abortSubagent(id);
+            } catch (error) {
+              // Already stopped between the snapshot and here: fine to skip.
+              console.error("[flying-free] failed to abort subagent", id, error instanceof Error ? error.message : error);
+            }
+          }
           const steering = [...cleared.steering, ...recalled.steering];
           const followUp = [...cleared.followUp, ...recalled.followUp];
           if (!steering.length && !followUp.length) return null;
