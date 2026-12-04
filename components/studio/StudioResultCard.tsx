@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { FileViewer } from "@/components/FileViewer";
 import { encodeFilePathForApi, joinFilePath } from "@/lib/file-paths";
@@ -10,6 +10,8 @@ interface StudioResultCardProps {
   sessionId?: string;
   /** The project folder's own name, used as the download filename. */
   title: string;
+  /** True while the agent is still working; flipping to false means generation finished. */
+  isRunning?: boolean;
   /** The page preview asked to edit frame N: put "关于第 N 帧：" in the composer. */
   onAskAboutFrame?: (index: number) => void;
 }
@@ -49,7 +51,7 @@ async function listDir(cwd: string, sessionId: string | undefined): Promise<DirE
  * previewed in an iframe and the MP4 plays inline, so nobody has to hunt the file
  * list on the right to see what was produced.
  */
-export function StudioResultCard({ cwd, sessionId, title, onAskAboutFrame }: StudioResultCardProps) {
+export function StudioResultCard({ cwd, sessionId, title, isRunning, onAskAboutFrame }: StudioResultCardProps) {
   const { t } = useI18n();
   const [files, setFiles] = useState<FoundFile[]>([]);
   const [open, setOpen] = useState<"page" | "video" | null>(null);
@@ -87,6 +89,16 @@ export function StudioResultCard({ cwd, sessionId, title, onAskAboutFrame }: Stu
   }, [cwd, sessionId]);
 
   useEffect(() => { void refreshFiles(); }, [refreshFiles]);
+
+  // The card only listed the folder when it mounted, so a page produced while the
+  // card stayed mounted (the usual case) never showed up until an unrelated re-mount
+  // (e.g. switching tabs). Refresh when the agent finishes — isRunning true -> false —
+  // so the freshly written index.html / .mp4 appears on the canvas immediately.
+  const wasRunning = useRef(isRunning);
+  useEffect(() => {
+    if (wasRunning.current && isRunning === false) void refreshFiles();
+    wasRunning.current = isRunning;
+  }, [isRunning, refreshFiles]);
 
   const runExport = useCallback(async () => {
     if (!cwd || exporting) return;

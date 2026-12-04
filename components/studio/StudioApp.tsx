@@ -1389,6 +1389,7 @@ function StudioSessionWorkspace({
               cwd={cwd ?? null}
               sessionId={sessionId}
               title={title}
+              isRunning={isRunning}
               onAskAboutFrame={(index) => {
                 const prefix = t("studio.editFramePrefix", { index });
                 const current = composerDraft.trim();
