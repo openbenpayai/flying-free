@@ -30,11 +30,16 @@
 
 ### 直接下载桌面版
 
-不想装 Node.js，可以直接下载安装包（macOS，Apple 芯片与 Intel 各一份）：
+不想装 Node.js，可以直接下载安装包（macOS，Apple 芯片 / arm64）：
 
 **[下载最新版](https://github.com/openbenpayai/flying-free/releases/latest)**
 
-下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。安装包暂未做代码签名，首次打开请在应用上**右键 →「打开」**，之后就能正常双击启动。
+下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。安装包暂未做 Apple 公证，首次打开系统会提示「无法验证开发者」，任选其一放行一次即可：
+
+- 在「应用程序」里 **右键 flying-free →「打开」**，再点「打开」；
+- 或在终端执行 `xattr -dr com.apple.quarantine /Applications/flying-free.app`。
+
+之后就能正常双击启动。Intel（x64）机型可通过 Rosetta 运行，但不再单独提供安装包。
 
 ### 从源码运行
 

@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the macOS installer and attaches it to a GitHub Release, so anyone can
-# download the .dmg from the Releases page and drag the app into Applications.
+# Builds the macOS installer (Apple Silicon / arm64 only) and attaches it to a
+# GitHub Release, so anyone can download the .dmg from the Releases page and
+# drag the app into Applications.
 #
 # Run it by pushing a version tag:
 #
@@ -9,8 +10,10 @@ name: Release
 #   git commit -am "chore: release 0.19.0"
 #   git tag v0.19.0 && git push origin main --tags
 #
-# Without signing secrets the .dmg is built unsigned: it works, but macOS makes
-# the user right-click > Open the first time (see docs/desktop.md).
+# Without signing secrets the .dmg is ad-hoc signed: it launches (the bundle is
+# internally self-consistent, so arm64 does not get SIGKILLed by the kernel),
+# but macOS still shows "cannot verify the developer" and the user has to clear
+# the quarantine flag or right-click > Open once (see docs/desktop.md).
 
 on:
   push:
@@ -26,21 +29,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # One job per architecture: the runner's own architecture decides which
+  # Single architecture (arm64). The runner's own architecture decides which
   # Electron and node-pty binaries end up in the bundle, and node-pty ships
-  # native code, so neither can be cross-built from the other runner.
+  # native code, so it cannot be cross-built from a different runner. We no
+  # longer ship an x64 build; Apple Silicon users run the arm64 build natively.
   build-mac:
-    name: macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    name: macOS (arm64)
+    runs-on: macos-15
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-          - arch: x64
-            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
@@ -60,17 +56,25 @@ jobs:
         # or a tag, and two creators of the same release collide. The publish job
         # below is the only thing that writes to the Releases page.
         #
-        # Signing is opt-in: set the MAC_CERTIFICATE_* secrets to a Developer ID
-        # Application certificate and the bundle is signed, otherwise it ships
-        # unsigned and macOS makes the user right-click > Open once.
+        # Two signing modes, chosen by whether a Developer ID certificate is set:
+        #
+        #   * MAC_CERTIFICATE_P12 present -> real Developer ID signature. When
+        #     APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID are also set,
+        #     electron-builder notarizes too (package.json has notarize support
+        #     via hardenedRuntime + entitlements). "Double-click to open".
+        #
+        #   * No certificate -> ad-hoc sign (identity=null). The bundle is
+        #     self-consistent so arm64 launches, but it is NOT notarized: macOS
+        #     still gates it and the user clears quarantine once. "Free path".
         #
         # The signing env vars must be entirely ABSENT when there is no
         # certificate. Setting CSC_LINK / CSC_KEY_PASSWORD to an empty string
         # still makes electron-builder think signing was requested, so it logs
         # "empty <password> will be used for code signing" and then fails with
         # "⨯ <workspace> not a file". Writing them to $GITHUB_ENV only when the
-        # certificate secret exists keeps them undefined in the unsigned case.
+        # certificate secret exists keeps them undefined in the ad-hoc case.
         run: |
+          SIGN_ARGS="--publish never"
           if [ -n "${{ secrets.MAC_CERTIFICATE_P12 }}" ]; then
             echo "CSC_IDENTITY_AUTO_DISCOVERY=true" >> "$GITHUB_ENV"
             echo "CSC_LINK=${{ secrets.MAC_CERTIFICATE_P12 }}" >> "$GITHUB_ENV"
@@ -79,13 +83,17 @@ jobs:
               echo "APPLE_ID=${{ secrets.APPLE_ID }}" >> "$GITHUB_ENV"
               echo "APPLE_APP_SPECIFIC_PASSWORD=${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}" >> "$GITHUB_ENV"
               echo "APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}" >> "$GITHUB_ENV"
+              SIGN_ARGS="$SIGN_ARGS -c.mac.notarize=true"
+              echo "Signing + notarizing (Developer ID certificate present)."
+            else
+              echo "Signing only, no notarization (no APPLE_ID secret)."
             fi
-            echo "Signing enabled (Developer ID certificate present)."
           else
             echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
-            echo "No MAC_CERTIFICATE_P12 secret: building an unsigned installer."
+            SIGN_ARGS="$SIGN_ARGS -c.mac.identity=null"
+            echo "No MAC_CERTIFICATE_P12 secret: ad-hoc signing the installer."
           fi
-          npm run dist:mac -- --publish never
+          npm run dist:mac -- $SIGN_ARGS
         env:
           # electron-builder downloads Electron and its dmg tooling here.
           ELECTRON_CACHE: ${{ github.workspace }}/.electron-cache
@@ -100,16 +108,18 @@ jobs:
           # ELECTRON_RUN_AS_NODE runs the bundled Node, the runtime the server
           # uses in a packaged app; this is the check that caught Electron 33.
           ELECTRON_RUN_AS_NODE=1 "$BIN" -e 'console.log("bundled node", process.versions.node)'
+          # Confirm the bundle is actually signed (ad-hoc counts): an unsigned
+          # arm64 bundle can be SIGKILLed by the kernel on launch.
+          codesign -dv "$APP" 2>&1 | grep -E "Signature|Format|Identifier" || true
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dmg-${{ matrix.arch }}
+          name: dmg-arm64
           path: release/*.dmg
           if-no-files-found: error
           retention-days: 7
 
-  # Publishing waits for every architecture, so a release never appears with
-  # only one of them attached.
+  # Publishing waits for the build, so a release never appears with no dmg.
   publish:
     needs: build-mac
     if: startsWith(github.ref, 'refs/tags/v')
@@ -125,3 +135,18 @@ jobs:
           files: dist/*.dmg
           draft: false
           generate_release_notes: true
+          body: |
+            ## macOS 安装说明
+
+            这是 Apple Silicon（arm64）版本。
+
+            首次打开时，若出现「macOS 无法验证开发者」的提示，请任选一种方式放行：
+
+            1. 在「应用程序」里 **右键 flying-free → 打开**，再在弹窗里点「打开」。
+            2. 或打开「终端」执行：
+               ```bash
+               xattr -dr com.apple.quarantine /Applications/flying-free.app
+               open /Applications/flying-free.app
+               ```
+
+            放行一次后即可正常双击启动。

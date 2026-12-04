@@ -35,7 +35,7 @@ npm run electron:dev
 npm run dist:mac
 ```
 
-产物在 `release/`（`.dmg`）。首次在 mac 上打开未签名的应用需右键「打开」，或做代码签名与公证。
+产物在 `release/`（`.dmg`，只有 arm64）。默认对包做 **ad-hoc 签名**（`identity=null`）：包内部签名自洽，arm64 不会被内核直接 SIGKILL，但**没有公证**，首次打开仍会被 Gatekeeper 拦「无法验证开发者」——右键「打开」，或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次即可。要彻底消除提示，见下文「要不要签名」。
 
 ## 在 GitHub 上发布，让别人直接下载
 
@@ -55,17 +55,18 @@ git push origin main --tags
 
 流程要点：
 
-- **两个架构各跑一个 job**：`macos-15`（arm64）与 `macos-15-intel`（x64）。`node-pty` 带原生二进制，Electron 也按架构下载，两者都不能交叉构建，所以必须用对应架构的 runner。产物是 `flying-free-<版本>-arm64.dmg` 和 `flying-free-<版本>-x64.dmg`。
-- **发布 job 等两个架构都完成**，所以不会出现只挂了一个 dmg 的 Release。
+- **只构建 arm64**：runner 固定 `macos-15`（Apple Silicon）。`node-pty` 带原生二进制、Electron 也按架构下载，都必须用对应架构的 runner 构建，不能交叉。产物是 `flying-free-<版本>-arm64.dmg`。不再出 x64 包。
+- **发布 job 等构建完成**，所以不会出现只挂了一个 dmg 的 Release。
 - **构建时禁用 electron-builder 自带发布**：它在 CI/打 tag 时会自动发布，会和 `action-gh-release` 抢同一个 Release，所以显式传 `--publish never`。
 - **构建前先跑 `desktop:check`**，Electron 自带 Node 不满足 `engines.node` 时直接失败，而不是打出一个一启动就退出的包。
-- **构建后验证 app 能启动**：用 `ELECTRON_RUN_AS_NODE=1` 跑一次内置 Node，正是当初发现 Electron 33 问题的那个检查。
+- **构建后验证 app 能启动**：用 `ELECTRON_RUN_AS_NODE=1` 跑一次内置 Node，并打印 `codesign -dv` 确认包确实被签名（ad-hoc 也算）。正是当初发现 Electron 33 问题的那个检查。
 
 ### 要不要签名
 
-不配签名也能发布，用户首次打开需要**右键 →「打开」**（或在终端 `xattr -dr com.apple.quarantine /Applications/flying-free.app`）绕过 Gatekeeper。这是免费的路径。
+**两种模式，CI 自动选：**
 
-想做成双击即装，需要 Apple Developer Program（99 美元/年）并配好这些 secrets：
+- **没有证书 → ad-hoc 签名（免费路径）。** 包内部签名自洽，arm64 能启动、不会闪退，但**不公证**，用户首次打开会遇到 Gatekeeper「无法验证开发者」提示，需右键「打开」或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次。这是不花钱能做到的最好状态。
+- **配了证书 → Developer ID 正式签名 + 公证（双击即开）。** 需要 Apple Developer Program（99 美元/年）并配好这些 secrets，配置后 CI 自动转成正式签名，用户下载双击即开、无任何提示：
 
 | Secret | 内容 |
 |---|---|
@@ -75,7 +76,7 @@ git push origin main --tags
 | `APPLE_APP_SPECIFIC_PASSWORD` | appleid.apple.com 生成的 App 专用密码 |
 | `APPLE_TEAM_ID` | Developer 账号的 Team ID |
 
-只配 `MAC_CERTIFICATE_*` 会签名但不公证，用户仍会遇到 Gatekeeper 警告（公证才是消除警告的那一步），所以建议一起配。
+只配 `MAC_CERTIFICATE_*` 会签名但不公证，用户仍会遇到 Gatekeeper 警告（公证才是消除警告的那一步），所以建议一起配。`package.json` 的 `build.mac` 已开 `hardenedRuntime` 并指向 `electron/entitlements.mac.plist`，两类签名都用它。
 
 ## 注意
 

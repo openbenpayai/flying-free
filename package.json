@@ -106,6 +106,7 @@
     },
     "npmRebuild": false,
     "asar": false,
+    "afterSign": "scripts/after-sign-adhoc.cjs",
     "files": [
       "electron/**/*",
       "bin/**/*",
@@ -130,7 +131,12 @@
         "dmg"
       ],
       "category": "public.app-category.productivity",
-      "icon": "electron/icon.icns"
+      "icon": "electron/icon.icns",
+      "artifactName": "flying-free-arm64.dmg",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "electron/entitlements.mac.plist",
+      "entitlementsInherit": "electron/entitlements.mac.plist"
     }
   }
 }
