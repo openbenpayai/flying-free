@@ -35,7 +35,7 @@ npm run electron:dev
 npm run dist:mac
 ```
 
-产物在 `release/`（`.dmg`，只有 arm64）。默认对包做 **ad-hoc 签名**（`identity=null`）：包内部签名自洽，arm64 不会被内核直接 SIGKILL，但**没有公证**，首次打开仍会被 Gatekeeper 拦「无法验证开发者 / Apple 无法检查是否包含恶意软件」——右键「打开」、去「系统设置 → 隐私与安全性 → 仍要打开」，或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次即可。放行一次后，`electron/main.cjs` 在启动时会自动清除自身的隔离标记（`clearSelfQuarantine()`），之后不必再手动处理；但**首次**仍需手动放行（Gatekeeper 拦下时应用还没机会运行）。要彻底消除提示，见下文「要不要签名」。
+产物在 `release/`（`.dmg`，只有 arm64）。默认对包做 **ad-hoc 签名**（`identity=null`）：包内部签名自洽，arm64 不会被内核直接 SIGKILL，但**没有公证**，所以**首次运行前必须先执行一次** `xattr -dr com.apple.quarantine /Applications/flying-free.app` 解除隔离，否则 Gatekeeper 会拦「无法验证开发者 / Apple 无法检查是否包含恶意软件」（部分版本连「打开」按钮都不给）。执行一次后即可双击启动；`electron/main.cjs` 启动时会自动清除自身隔离标记（`clearSelfQuarantine()`），之后不必再手动处理——但**首次**仍需这一步（Gatekeeper 拦下时应用还没机会运行）。要彻底消除这一步，只能正式签名 + 公证，见下文「要不要签名」。
 
 ## 在 GitHub 上发布，让别人直接下载
 
@@ -65,7 +65,7 @@ git push origin main --tags
 
 **两种模式，CI 自动选：**
 
-- **没有证书 → ad-hoc 签名（免费路径）。** 包内部签名自洽，arm64 能启动、不会闪退，但**不公证**，用户首次打开会遇到 Gatekeeper「无法验证开发者」提示，需右键「打开」或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次。这是不花钱能做到的最好状态。
+- **没有证书 → ad-hoc 签名（免费路径）。** 包内部签名自洽，arm64 能启动、不会闪退，但**不公证**，用户**首次运行前**必须执行一次 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 解除隔离（否则 Gatekeeper 拦「无法验证开发者」，部分版本连「打开」按钮都没有）。这是不花钱能做到的最好状态。
 - **配了证书 → Developer ID 正式签名 + 公证（双击即开）。** 需要 Apple Developer Program（99 美元/年）并配好这些 secrets，配置后 CI 自动转成正式签名，用户下载双击即开、无任何提示：
 
 | Secret | 内容 |
