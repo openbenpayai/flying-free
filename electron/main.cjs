@@ -7,7 +7,7 @@
 // window. Keeps the web app and its CLI the single source of truth.
 
 const { app, BrowserWindow, shell, dialog } = require("electron");
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
 const path = require("node:path");
 const http = require("node:http");
 
@@ -36,6 +36,39 @@ let serverExit = null;
 /** Resolve the app root: in dev it is the repo; packaged, it sits under resources. */
 function appRoot() {
   return app.isPackaged ? path.join(process.resourcesPath, "app") : path.join(__dirname, "..");
+}
+
+// macOS quarantines everything downloaded from the network. Without notarization
+// Gatekeeper then refuses to launch the app ("cannot verify the developer" /
+// "Apple cannot check it for malicious software") until the user clears the
+// flag by hand. Since this build is ad-hoc signed (see scripts/after-sign-adhoc
+// / release.yml), do that first launch step for the user: strip the quarantine
+// attribute from our own .app bundle. It is a metadata-only change — it does
+// not touch the binary, the signature or the saved data — and it is exactly
+// what `xattr -dr com.apple.quarantine` or "System Settings > Open Anyway" do.
+// Best-effort: any failure just leaves the user to open it manually once.
+function clearSelfQuarantine() {
+  if (process.platform !== "darwin" || !app.isPackaged) return;
+
+  // execPath: /Applications/flying-free.app/Contents/MacOS/flying-free
+  // The bundle root (.app) is three levels up.
+  let bundle = path.dirname(path.dirname(path.dirname(app.getPath("exe"))));
+  if (!bundle.endsWith(".app")) {
+    const idx = bundle.indexOf(".app/");
+    if (idx === -1) return;
+    bundle = bundle.slice(0, idx + 4);
+  }
+
+  try {
+    // -d delete, -r recursive: clear the flag across the whole bundle.
+    // Non-zero exit is fine (no attribute present = nothing to do).
+    execFileSync("/usr/bin/xattr", ["-dr", "com.apple.quarantine", bundle], {
+      stdio: "ignore",
+    });
+    console.log("[main] cleared quarantine on", bundle);
+  } catch {
+    // No attribute, permission denied, etc. User can still open manually.
+  }
 }
 
 /** Start `flying-free start --no-open` and resolve once its port answers. */
@@ -160,6 +193,10 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Do this before spawning the server / opening the window: if the bundle was
+  // quarantined (e.g. re-downloaded, or moved after first launch), drop the flag
+  // so later launches are not blocked by Gatekeeper.
+  clearSelfQuarantine();
   try {
     if (DEV_URL) {
       // Connect to the developer's existing `npm run dev`; do not spawn a server.

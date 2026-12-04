@@ -34,12 +34,13 @@
 
 **[下载最新版](https://github.com/openbenpayai/flying-free/releases/latest)**
 
-下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。安装包暂未做 Apple 公证，首次打开系统会提示「无法验证开发者」，任选其一放行一次即可：
+下载后打开 `.dmg`，把 flying-free 拖进「应用程序」。安装包暂未做 Apple 公证，首次打开可能被 Gatekeeper 拦住（提示「无法验证开发者」或「Apple 无法检查是否包含恶意软件」），任选其一放行一次即可：
 
-- 在「应用程序」里 **右键 flying-free →「打开」**，再点「打开」；
+- 双击后若没有「打开」按钮，去「系统设置 → 隐私与安全性」，拉到最底部点「仍要打开」；
+- 或在「应用程序」里 **右键 flying-free →「打开」**，再点「打开」；
 - 或在终端执行 `xattr -dr com.apple.quarantine /Applications/flying-free.app`。
 
-之后就能正常双击启动。Intel（x64）机型可通过 Rosetta 运行，但不再单独提供安装包。
+放行一次后即可正常双击启动。应用之后启动时会自动清除自身的隔离标记，不必每次手动处理；但**首次**仍需上述任一步放行。Intel（x64）机型可通过 Rosetta 运行，但不再单独提供安装包。
 
 ### 从源码运行
 

@@ -35,7 +35,7 @@ npm run electron:dev
 npm run dist:mac
 ```
 
-产物在 `release/`（`.dmg`，只有 arm64）。默认对包做 **ad-hoc 签名**（`identity=null`）：包内部签名自洽，arm64 不会被内核直接 SIGKILL，但**没有公证**，首次打开仍会被 Gatekeeper 拦「无法验证开发者」——右键「打开」，或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次即可。要彻底消除提示，见下文「要不要签名」。
+产物在 `release/`（`.dmg`，只有 arm64）。默认对包做 **ad-hoc 签名**（`identity=null`）：包内部签名自洽，arm64 不会被内核直接 SIGKILL，但**没有公证**，首次打开仍会被 Gatekeeper 拦「无法验证开发者 / Apple 无法检查是否包含恶意软件」——右键「打开」、去「系统设置 → 隐私与安全性 → 仍要打开」，或 `xattr -dr com.apple.quarantine /Applications/flying-free.app` 放行一次即可。放行一次后，`electron/main.cjs` 在启动时会自动清除自身的隔离标记（`clearSelfQuarantine()`），之后不必再手动处理；但**首次**仍需手动放行（Gatekeeper 拦下时应用还没机会运行）。要彻底消除提示，见下文「要不要签名」。
 
 ## 在 GitHub 上发布，让别人直接下载
 
@@ -82,6 +82,7 @@ git push origin main --tags
 
 - **Electron 的 Node 版本必须满足 `engines.node`**：桌面版用 `ELECTRON_RUN_AS_NODE=1` 让 Electron 自带的 Node 跑 `bin/flying-free.js`，而该入口会先检查 Node ≥ 22.19.0。Electron 33 只带 Node 20.18.3，打包出来的 app 一启动就退出，界面上只看到「The local server exited (code 1)」。Electron 36 起才带 Node 22.19.0，因此 `electron` 固定在 38.x。`npm run desktop:check`（已挂在 `dist:mac` / `electron:dev` 前面）会在构建前校验这一点。
 - **未签名的 `.dmg`**：macOS Gatekeeper 会拦，右键打开或 `xattr -dr com.apple.quarantine` 或正式签名/公证。`spctl --assess` 对未签名的包会直接拒绝（exit 1），这是预期行为，不代表包坏了。
+- **`.next` 运行时会写入，导致签名封印失效**：`next start` 会往 `Resources/app/.next`（route-cache、`prerender-manifest.json` 等）写东西，而 `.next` 在代码签名封印区内，写一次后 `codesign --verify --deep --strict` 会报 `a sealed resource is missing or invalid`、`spctl` 也会拒。这不影响使用（`xattr -dr` 去掉隔离后 arm64 仍能正常启动），但意味着即便将来做了公证，运行一次后签名封印也会失效——要彻底解决需把 `.next` 移出签名封印区（可写到用户数据目录），属于后续工作。当前做法：首次手动放行一次 + 启动时自动清 quarantine。
 - **体积**：打包只带生产依赖（`scripts/prepare-desktop-deps.mjs` 用 `npm ci --omit=dev` 生成，约 300MB），并排除 `.next/cache` 与 `.next/dev`，成品 app 约 630MB、dmg 约 200MB。
 - **原生模块**：`node-pty` 自带各平台预编译（`prebuilds/`），无需从源码重编（`npmRebuild: false`）。
 - **视频导出**：仍需用户机器上有 Chrome 与 `ffmpeg`（与 Web 版一致，不在打包范围内）。
