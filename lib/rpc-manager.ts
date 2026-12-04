@@ -3677,6 +3677,10 @@ export async function startRpcSession(
     }) : undefined;
     const subagentExtensionFactories = [
       llamaCppExtension,
+      // A resumed studio subagent carries web_search / web_fetch in its snapshot's
+      // tools, but the tools only exist if this extension registers them — mirror
+      // the parent session so a re-run research child keeps its read-only web access.
+      ...(subagentResources && studioProjectDisablesSkills(sessionCwd) ? [createWebResearchExtension()] : []),
       ...(subagentCodemode ? [subagentCodemode] : []),
       ...(subagentMcp && subagentResources
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]

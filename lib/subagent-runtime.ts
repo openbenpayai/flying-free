@@ -36,6 +36,8 @@ import type { SessionEntry } from "./types";
 import type { DebugParentNotification, DebugSubagentRun } from "./debug-types";
 import { buildSubagentPromptPlan } from "./subagent-prompt";
 import { createSubagentSkillsBinding } from "./subagent-skills";
+import { createWebResearchExtension } from "./web-research-extension";
+import { studioProjectDisablesSkills } from "./studio-cwd";
 import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits } from "./subagent-input";
 import { getProjectTrustStatus } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
@@ -683,7 +685,14 @@ export function createSubagentController(
             codemode: codemodeEnabled,
           })
         : undefined;
+      // A studio project's own sessions get read-only web research (web_search /
+      // web_fetch) from rpc-manager; its subagents must get it too — the studio
+      // instructions tell a delegated research child to use those tools, and
+      // without them the child falls back to curl. Register the same extension here
+      // so the tools exist in the child's registry.
+      const studioResearch = studioProjectDisablesSkills(childCwd);
       const extensionFactories = [
+        ...(studioResearch ? [createWebResearchExtension()] : []),
         ...(codemodeExtension ? [codemodeExtension] : []),
         ...(mcp ? [...mcp.extensions, createSubagentMcpPolicyExtension(() => mcpScope)] : []),
         ...(skillsBinding.loaderOptions.extensionFactories ?? []),
@@ -727,7 +736,13 @@ export function createSubagentController(
           : services.resourceLoader.getExtensions().extensions.flatMap((extension) => [...extension.tools.keys()])
         : [];
       const activeTools = resolveShellTools(
-        withSubagentExtensionTools(profile.tools, extensionToolNames),
+        // A studio research child also gets the read-only web tools its instruction
+        // tells it to use. They register from the extension above under plain names,
+        // so they are not in the profile's ext:-derived list — admit them here.
+        withSubagentExtensionTools(
+          studioResearch ? [...new Set([...profile.tools, "web_search", "web_fetch"])] : profile.tools,
+          extensionToolNames,
+        ),
         settingsManager.getDefaultTools(),
       );
       if (codemodeEnabled && !activeTools.includes("codemode")) activeTools.push("codemode");

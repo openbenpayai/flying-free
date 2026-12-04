@@ -143,6 +143,10 @@ const DEFAULT_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 // resolveShellTools() picks the platform's shell for either name at spawn.
 const BUILTIN_TOOLS = new Set([...DEFAULT_TOOLS, "powershell"]);
 const SUBAGENT_CONTROL_TOOLS = new Set<string>(SUBAGENT_CONTROL_TOOL_NAMES);
+// Read-only web research tools a studio project's child gets from
+// createWebResearchExtension(). They are not builtins and carry no `ext:` selector,
+// so a persisted snapshot that names them must be accepted on reopen.
+const WEB_RESEARCH_TOOLS = new Set(["web_search", "web_fetch"]);
 const THINKING_LEVELS = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /**
@@ -702,7 +706,7 @@ export function readSubagentSessionResources(
       typeof item === "string"
       && item.length > 0
       && !SUBAGENT_CONTROL_TOOLS.has(item)
-      && ((item === "codemode" && codemode) || BUILTIN_TOOLS.has(item) || loadExtensions)
+      && ((item === "codemode" && codemode) || BUILTIN_TOOLS.has(item) || WEB_RESEARCH_TOOLS.has(item) || loadExtensions)
     )
   ) {
     return {
