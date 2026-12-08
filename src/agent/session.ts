@@ -1,0 +1,447 @@
+/**
+ * Session：拥有 run 的生命周期——Agent、JSONL、事件总线、seq/revision、
+ * 回合级重试与溢出恢复（agent-design-v1 §7.4、§10、§11.4）。
+ *
+ * 时序铁律：重试 / 溢出恢复 / 压缩都要在 run **落定之后**发起；
+ * 运行中调 `prompt()` / `continue()` 会抛 "Agent is already processing"。
+ */
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { planSummary, shouldCompact, summarize } from "./compaction.ts";
+import { SessionBus, toSessionEvent } from "./events.ts";
+import { createKernel, type Kernel, type KernelCompaction, type ToolGuard } from "./kernel.ts";
+import { buildStablePrefix, stageSectionMessage, type ProjectState } from "./prompt.ts";
+import { DEFAULT_TURN_RETRY, planRecovery, retryDelayMs, sleep, type RecoveryPlan } from "./retry.ts";
+import type { SkillIndex } from "./skills/index.ts";
+import { createStreamFn, type StreamDefaults } from "./stream.ts";
+import { dropFailedTail, repairTranscript, SessionStore } from "./store.ts";
+import { ChoiceRegistry } from "./tools/choice.ts";
+import { createTools, type SessionView, type StudioTool } from "./tools/index.ts";
+import {
+  addUsage,
+  convertToLlm,
+  emptyUsageTotals,
+  noteMessage,
+  summaryMessage,
+  type AgentEvent,
+  type AgentMessage,
+  type Api,
+  type ClientIdentity,
+  type Model,
+  type Models,
+  type RetryPolicy,
+  type StopReason,
+  type StreamFn,
+  type SummaryMessage,
+  type ThinkingLevel,
+} from "./types.ts";
+
+export const defaultSessionsDir = (projectId: string): string =>
+  join(homedir(), ".flying-free", "projects", projectId, "sessions");
+
+export interface SessionOptions {
+  sessionId: string;
+  projectId: string;
+  projectDir: string;
+  /** 默认 `~/.flying-free/projects/<projectId>/sessions` */
+  sessionsDir?: string;
+  model: Model<Api>;
+  /** 摘要调用用；摘要模型默认与主模型相同，建议给便宜的 */
+  models: Models;
+  summaryModel?: Model<Api>;
+  streamFn?: StreamFn;
+  streamDefaults?: StreamDefaults;
+  /** 不给就用 createTools()（fs 四个 + ask_choice + read_skill） */
+  tools?: StudioTool<any>[];
+  skills?: SkillIndex;
+  /** 不给就用 buildStablePrefix({ skills }) */
+  systemPrompt?: string;
+  thinkingLevel?: ThinkingLevel;
+  identity?: ClientIdentity;
+  maxTurns?: number;
+  maxToolOutputChars?: number;
+  /** 回合级重试预算；默认 3 次、base 1s、上限 60s */
+  retry?: Partial<RetryPolicy>;
+  /** 每轮渲染 `<project_state>`；默认只带阶段名 */
+  projectState?: () => ProjectState;
+  guard?: ToolGuard;
+  busCapacity?: number;
+}
+
+export type SendPolicy = "steer" | "followUp";
+
+export class Session {
+  readonly bus: SessionBus;
+  readonly choices: ChoiceRegistry;
+  private readonly kernel: Kernel;
+  private readonly options: SessionOptions;
+  private readonly store: SessionStore;
+  private readonly readFiles = new Set<string>();
+  private readonly seqOf = new WeakMap<AgentMessage, number>();
+  private readonly retryPolicy: RetryPolicy;
+  private turn = 0;
+  private busy = false;
+  private postRunAbort: AbortController | undefined;
+  private recovery: RecoveryPlan | undefined;
+  private retryAttempt = 0;
+  private overflowRetried = false;
+
+  private constructor(options: SessionOptions, store: SessionStore) {
+    this.options = options;
+    this.store = store;
+    this.bus = new SessionBus(options.sessionId, options.busCapacity ?? 2000);
+    this.choices = new ChoiceRegistry(this.bus);
+    this.retryPolicy = { ...DEFAULT_TURN_RETRY, ...options.retry };
+    this.kernel = createKernel({
+      sessionId: options.sessionId,
+      model: options.model,
+      tools: options.tools ?? createTools(this.toolDeps()),
+      systemPrompt: options.systemPrompt ?? buildStablePrefix({ skills: options.skills?.list() ?? [] }),
+      streamFn: options.streamFn ?? createStreamFn(options.models, { providerRetries: 1, ...options.streamDefaults }),
+      bus: this.bus,
+      projectState: options.projectState ?? (() => ({ stage: "brief" })),
+      ...(options.guard === undefined ? {} : { guard: options.guard }),
+      ...(options.skills === undefined ? {} : { skills: options.skills }),
+      compaction: this.compaction,
+      ...(options.maxTurns === undefined ? {} : { maxTurns: options.maxTurns }),
+      ...(options.maxToolOutputChars === undefined ? {} : { maxToolOutputChars: options.maxToolOutputChars }),
+      ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
+      ...(options.identity === undefined ? {} : { identity: options.identity }),
+    });
+    // 只有一个订阅者：先落盘，再推 UI
+    this.agent.subscribe(this.onAgentEvent);
+  }
+
+  static async open(options: SessionOptions): Promise<Session> {
+    const dir = options.sessionsDir ?? defaultSessionsDir(options.projectId);
+    const store = await SessionStore.open(join(dir, `${options.sessionId}.jsonl`), {
+      sessionId: options.sessionId,
+      projectId: options.projectId,
+    });
+    const session = new Session(options, store);
+    await session.restore();
+    return session;
+  }
+
+  get agent() {
+    return this.kernel.agent;
+  }
+
+  get sessionId(): string {
+    return this.options.sessionId;
+  }
+
+  get projectDir(): string {
+    return this.options.projectDir;
+  }
+
+  get revision(): number {
+    return this.store.revision;
+  }
+
+  /** run 进行中（含落定后的重试 / 溢出恢复） */
+  get isRunning(): boolean {
+    return this.busy;
+  }
+
+  get messages(): readonly AgentMessage[] {
+    return this.agent.state.messages;
+  }
+
+  private toolDeps() {
+    const view: SessionView = {
+      projectDir: this.options.projectDir,
+      markRead: (absolutePath) => this.readFiles.add(absolutePath),
+      hasRead: (absolutePath) => this.readFiles.has(absolutePath),
+    };
+    return {
+      projectDir: this.options.projectDir,
+      session: view,
+      bus: this.bus,
+      choices: this.choices,
+      skills: this.options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    };
+  }
+
+  private readonly compaction: KernelCompaction = {
+    shouldCompact: (turn) =>
+      shouldCompact({
+        messages: turn.context.messages,
+        contextWindow: this.agent.state.model.contextWindow,
+        ...(turn.message.role === "assistant" ? { lastAssistant: turn.message } : {}),
+      }),
+    createSummary: (messages, signal) => this.createSummary(messages, signal),
+  };
+
+  private async restore(): Promise<void> {
+    for (const record of this.store.records) {
+      if (record.type === "message") this.seqOf.set(record.message, record.seq);
+    }
+    // 构造 Agent 时生成的 leading system message（稳定前缀 + 初始工具声明）。
+    // 循环不会为它发事件，所以新会话要自己落盘一次，文件才自描述。
+    const current = this.agent.state.messages;
+    const leading = current[0]?.role === "system" ? current[0] : undefined;
+
+    const { messages, synthesized } = repairTranscript(this.store.messages());
+    for (const message of synthesized) await this.persist(message);
+    // 尾部是失败 / 被中断的 assistant：只在内存里弹出，磁盘保留（Q15）
+    const restored = dropFailedTail(messages);
+
+    if (restored.length === 0) {
+      if (leading) await this.persist(leading);
+      return;
+    }
+    // 盘上缺 leading system（异常情况）：在内存里补，不改写历史；下次加载同样处理，幂等
+    this.agent.state.messages = restored[0]?.role === "system" || !leading ? restored : [leading, ...restored];
+  }
+
+  private async persist(message: AgentMessage): Promise<number | undefined> {
+    const seq = await this.store.appendMessage(message);
+    if (seq !== undefined) this.seqOf.set(message, seq);
+    return seq;
+  }
+
+  private publishMessageEnd(message: AgentMessage, seq: number | undefined): void {
+    this.bus.publish({ type: "message_end", message, seq: seq ?? -1 });
+    if (message.role === "summary") {
+      this.bus.publish({ type: "summary", covers: message.covers, keepTail: message.keepTail });
+    }
+  }
+
+  private readonly onAgentEvent = async (event: AgentEvent): Promise<void> => {
+    switch (event.type) {
+      case "agent_start":
+        this.turn = 0;
+        break;
+      case "turn_start":
+        this.turn++;
+        break;
+      case "message_end": {
+        const message = event.message;
+        const seq = await this.persist(message); // ① 先落盘并 flush
+        if (message.role === "assistant" && message.stopReason === "error") {
+          // 只做标记；真正的重试在 run 落定之后
+          this.recovery = planRecovery(message, this.agent.state.model.contextWindow);
+        }
+        this.publishMessageEnd(message, seq); // ② 再推 UI
+        return;
+      }
+      case "agent_end": {
+        let usage = emptyUsageTotals();
+        let stopReason: StopReason = "stop";
+        for (const message of event.messages) {
+          if (message.role !== "assistant") continue;
+          usage = addUsage(usage, message.usage);
+          stopReason = message.stopReason;
+        }
+        this.bus.publish({ type: "run_end", stopReason, usage });
+        return;
+      }
+      default:
+        break;
+    }
+    const mapped = toSessionEvent(event, {
+      sessionId: this.options.sessionId,
+      model: this.agent.state.model.id,
+      turn: this.turn,
+    });
+    if (mapped) this.bus.publish(mapped);
+  };
+
+  /** 空闲时追加一条消息：push + 落盘 + 发事件。运行中请用 send(..., "steer")。 */
+  async append(message: AgentMessage): Promise<void> {
+    if (this.agent.state.isStreaming) throw new Error("运行中不能直接追加消息，请用 send(…, \"steer\")");
+    this.agent.state.messages = [...this.agent.state.messages, message];
+    const seq = await this.persist(message);
+    this.publishMessageEnd(message, seq);
+  }
+
+  /** 阶段切换：按名替换 system section；运行中排进 steer 队列（带正常事件 → 自动落盘）。 */
+  async setStageSection(text: string, stage?: string): Promise<void> {
+    const message = stageSectionMessage(text);
+    if (this.agent.state.isStreaming) this.agent.steer(message);
+    else await this.append(message);
+    if (stage !== undefined) this.bus.publish({ type: "stage_changed", stage });
+  }
+
+  async send(input: string | AgentMessage[], policy: SendPolicy = "followUp"): Promise<void> {
+    const messages: AgentMessage[] =
+      typeof input === "string" ? [{ role: "user", content: input, timestamp: Date.now() }] : input;
+    if (this.busy) {
+      // 运行中：prompt() 会抛错，只能排队
+      for (const message of messages) {
+        if (policy === "steer") this.agent.steer(message);
+        else this.agent.followUp(message);
+      }
+      return;
+    }
+    await this.run(() => this.agent.prompt(messages));
+  }
+
+  /** 手动压缩（UI 动作 `compact`）：与自动压缩走同一条 summarize 路径。 */
+  async compact(signal?: AbortSignal): Promise<SummaryMessage | undefined> {
+    if (this.busy) throw new Error("运行中不能手动压缩");
+    const summary = await this.createSummary(this.agent.state.messages, signal);
+    if (summary) await this.append(summary);
+    return summary;
+  }
+
+  abort(): void {
+    this.agent.abort();
+    this.postRunAbort?.abort();
+    this.choices.cancelAll();
+  }
+
+  async waitForIdle(): Promise<void> {
+    await this.agent.waitForIdle();
+  }
+
+  async close(): Promise<void> {
+    await this.store.close();
+  }
+
+  private async run(start: () => Promise<void>): Promise<void> {
+    this.busy = true;
+    this.recovery = undefined;
+    this.retryAttempt = 0;
+    this.overflowRetried = false;
+    const controller = new AbortController();
+    this.postRunAbort = controller;
+    try {
+      this.kernel.beginRun();
+      await start();
+      await this.agent.waitForIdle();
+      for (;;) {
+        const plan = this.recovery;
+        this.recovery = undefined;
+        if (!plan || controller.signal.aborted) break;
+        if (!(await this.recover(plan, controller.signal))) break;
+        await this.agent.waitForIdle();
+      }
+      if (!controller.signal.aborted) await this.compactAfterRun(controller.signal);
+    } finally {
+      this.busy = false;
+      this.postRunAbort = undefined;
+    }
+  }
+
+  /** 返回 true 表示又起了一次 run，需要继续等它落定。 */
+  private async recover(plan: RecoveryPlan, signal: AbortSignal): Promise<boolean> {
+    if (plan.kind === "fatal") {
+      this.bus.publish({ type: "error", code: "provider_error", message: plan.errorMessage });
+      return false;
+    }
+
+    if (plan.kind === "overflow") {
+      if (this.overflowRetried) {
+        this.bus.publish({ type: "error", code: "context_overflow", message: "压缩后仍然溢出，停止重试" });
+        return false;
+      }
+      this.overflowRetried = true;
+      this.dropFailedAssistant();
+      try {
+        const summary = await this.createSummary(this.agent.state.messages, signal);
+        if (summary) await this.append(summary);
+      } catch (error) {
+        this.bus.publish({
+          type: "error",
+          code: "compaction_failed",
+          message: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+      await this.append(noteMessage("上一次请求因上下文溢出失败，已压缩"));
+      return this.continueRun(signal);
+    }
+
+    if (this.retryAttempt >= this.retryPolicy.maxRetries) {
+      this.bus.publish({
+        type: "error",
+        code: "retry_exhausted",
+        message: `重试 ${this.retryAttempt} 次后仍然失败：${plan.errorMessage}`,
+      });
+      return false;
+    }
+    this.retryAttempt++;
+    const delayMs = retryDelayMs(this.retryPolicy, this.retryAttempt);
+    this.bus.publish({ type: "retry_scheduled", attempt: this.retryAttempt, delayMs, errorMessage: plan.errorMessage });
+    if (!(await sleep(delayMs, signal))) return false;
+    this.dropFailedAssistant();
+    this.bus.publish({ type: "retry_started", attempt: this.retryAttempt });
+    return this.continueRun(signal);
+  }
+
+  private async continueRun(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false;
+    if (!this.canContinue()) {
+      this.bus.publish({ type: "error", code: "cannot_continue", message: "transcript 尾部不是 user / toolResult，无法续跑" });
+      return false;
+    }
+    try {
+      await this.agent.continue();
+      return true;
+    } catch (error) {
+      this.bus.publish({
+        type: "error",
+        code: "continue_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    }
+  }
+
+  /** `continue()` 要求 transcript 尾部转成 LLM 消息后是 user / toolResult。 */
+  private canContinue(): boolean {
+    const tail = convertToLlm(this.agent.state.messages).at(-1);
+    return tail?.role === "user" || tail?.role === "toolResult";
+  }
+
+  /** 失败的 assistant 消息留盘、只在内存里弹出。 */
+  private dropFailedAssistant(): void {
+    const messages = this.agent.state.messages;
+    const tail = messages[messages.length - 1];
+    if (tail?.role === "assistant" && (tail.stopReason === "error" || tail.stopReason === "aborted")) {
+      this.agent.state.messages = messages.slice(0, -1);
+    }
+  }
+
+  private async createSummary(
+    messages: readonly AgentMessage[],
+    signal?: AbortSignal,
+  ): Promise<SummaryMessage | undefined> {
+    const plan = planSummary(messages, this.agent.state.model.contextWindow);
+    if (!plan) return undefined;
+    const text = await summarize(
+      { models: this.options.models, model: this.options.summaryModel ?? this.options.model },
+      plan.toSummarize,
+      signal,
+    );
+    const first = plan.toSummarize[0];
+    const last = plan.toSummarize[plan.toSummarize.length - 1];
+    const fromSeq = (first && this.seqOf.get(first)) ?? 0;
+    const toSeq = (last && this.seqOf.get(last)) ?? fromSeq;
+    return summaryMessage(text, { fromSeq, toSeq }, plan.keepTail);
+  }
+
+  /** run 结束时超阈值不会触发 prepareNextTurn，这里补一次检查。 */
+  private async compactAfterRun(signal: AbortSignal): Promise<void> {
+    const messages = this.agent.state.messages;
+    const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
+    const over = shouldCompact({
+      messages,
+      contextWindow: this.agent.state.model.contextWindow,
+      ...(lastAssistant?.role === "assistant" ? { lastAssistant } : {}),
+    });
+    if (!over) return;
+    try {
+      const summary = await this.createSummary(messages, signal);
+      if (summary) await this.append(summary);
+    } catch (error) {
+      this.bus.publish({
+        type: "error",
+        code: "compaction_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}
