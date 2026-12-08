@@ -47,6 +47,7 @@ export type {
   ClientIdentity,
   Credential,
   CredentialStore,
+  FetchFunction,
   ImageContent,
   Message,
   Model,

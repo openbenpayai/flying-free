@@ -25,6 +25,7 @@ import type {
   FinishTurn,
   Model,
   PrepareNextTurnContext,
+  SimpleStreamOptions,
   StreamFn,
   SummaryMessage,
   ThinkingLevel,
@@ -62,6 +63,10 @@ export interface KernelDeps {
   thinkingLevel?: ThinkingLevel;
   /** 不传就不发任何归因 header（pi 默认会归因于 pi） */
   identity?: ClientIdentity;
+  /** 录制 fixture / 排障用：请求体、响应头、厂商原始流事件（agent-design-v1 §16） */
+  onPayload?: SimpleStreamOptions["onPayload"];
+  onResponse?: SimpleStreamOptions["onResponse"];
+  onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
 }
 
 export interface Kernel {
@@ -203,6 +208,9 @@ export const createKernel = (deps: KernelDeps): Kernel => {
     followUpMode: "all",
     sessionId: deps.sessionId,
     identity: deps.identity ?? { attribution: null },
+    ...(deps.onPayload === undefined ? {} : { onPayload: deps.onPayload }),
+    ...(deps.onResponse === undefined ? {} : { onResponse: deps.onResponse }),
+    ...(deps.onProviderStreamEvent === undefined ? {} : { onProviderStreamEvent: deps.onProviderStreamEvent }),
   });
 
   return {

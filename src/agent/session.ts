@@ -30,6 +30,7 @@ import {
   type Model,
   type Models,
   type RetryPolicy,
+  type SimpleStreamOptions,
   type StopReason,
   type StreamFn,
   type SummaryMessage,
@@ -66,6 +67,10 @@ export interface SessionOptions {
   projectState?: () => ProjectState;
   guard?: ToolGuard;
   busCapacity?: number;
+  /** 录制 fixture / 排障用：请求体、响应头、厂商原始流事件 */
+  onPayload?: SimpleStreamOptions["onPayload"];
+  onResponse?: SimpleStreamOptions["onResponse"];
+  onProviderStreamEvent?: SimpleStreamOptions["onProviderStreamEvent"];
 }
 
 export type SendPolicy = "steer" | "followUp";
@@ -107,6 +112,11 @@ export class Session {
       ...(options.maxToolOutputChars === undefined ? {} : { maxToolOutputChars: options.maxToolOutputChars }),
       ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
       ...(options.identity === undefined ? {} : { identity: options.identity }),
+      ...(options.onPayload === undefined ? {} : { onPayload: options.onPayload }),
+      ...(options.onResponse === undefined ? {} : { onResponse: options.onResponse }),
+      ...(options.onProviderStreamEvent === undefined
+        ? {}
+        : { onProviderStreamEvent: options.onProviderStreamEvent }),
     });
     // 只有一个订阅者：先落盘，再推 UI
     this.agent.subscribe(this.onAgentEvent);

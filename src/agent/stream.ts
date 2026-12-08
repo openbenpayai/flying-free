@@ -11,6 +11,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
   CacheRetention,
+  FetchFunction,
   Model,
   Models,
   ProviderHeaders,
@@ -29,6 +30,8 @@ export interface StreamDefaults {
   maxRetryDelayMs?: number;
   headers?: ProviderHeaders;
   metadata?: Record<string, unknown>;
+  /** 换掉 provider 的 fetch 实现：抓请求头、走代理、跑本地假端点 */
+  fetch?: FetchFunction;
 }
 
 export const emptyUsage = (): Usage => ({
@@ -71,6 +74,7 @@ export const createStreamFn = (models: Models, defaults: StreamDefaults = {}): S
         maxRetryDelayMs: options?.maxRetryDelayMs ?? defaults.maxRetryDelayMs ?? 60_000,
         ...(defaults.headers === undefined ? {} : { headers: defaults.headers }),
         ...(defaults.metadata === undefined ? {} : { metadata: defaults.metadata }),
+        ...(defaults.fetch === undefined ? {} : { fetch: defaults.fetch }),
       };
       return await models.streamSimple(model, context, streamOptions);
     } catch (error) {
