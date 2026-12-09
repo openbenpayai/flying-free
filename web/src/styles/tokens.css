@@ -1,0 +1,334 @@
+/* Flying Free · Studio — 静态原型的主题 token。
+   取值与 app/globals.css 的 14 套主题保持一致，另补几个原型自用的派生 token
+   （阴影、圆角、状态色、点阵画布），让静态页脱离构建也能直接打开。 */
+
+/* ───────── 字体 ───────── */
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Fira Code", Menlo,
+    Consolas, "PingFang SC", monospace;
+}
+
+/* ───────── 浅色主题 ───────── */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-panel: #f4f6f9;
+  --bg-hover: #eef1f6;
+  --bg-selected: #e7eeff;
+  --border: #e1e5ee;
+  --text: #1a1f2b;
+  --text-muted: #4d5b6e;
+  --text-dim: #66738a;
+  --accent: #2f6bff;
+  --accent-hover: #2457e4;
+  --accent-contrast: #ffffff;
+  --user-bg: #eaf1ff;
+  --assistant-bg: #ffffff;
+  --tool-bg: #f7f9fd;
+  --bg-subtle: rgba(0, 0, 0, 0.03);
+}
+
+[data-theme="mist"] {
+  color-scheme: light;
+  --bg: #f4f8f7;
+  --bg-panel: #e9f0ee;
+  --bg-hover: #e0eae7;
+  --bg-selected: #d7e4df;
+  --border: #afc4ba;
+  --text: #202e2b;
+  --text-muted: #455f56;
+  --text-dim: #52685f;
+  --accent: #1e6559;
+  --accent-hover: #174f46;
+  --accent-contrast: #ffffff;
+  --user-bg: #e0efeb;
+  --assistant-bg: #f4f8f7;
+  --tool-bg: #ecf3f0;
+  --bg-subtle: rgba(24, 65, 50, 0.04);
+}
+
+[data-theme="rose"] {
+  color-scheme: light;
+  --bg: #fcf7f8;
+  --bg-panel: #f3edef;
+  --bg-hover: #eee3e7;
+  --bg-selected: #e8dce1;
+  --border: #cdb5bf;
+  --text: #34282e;
+  --text-muted: #65505a;
+  --text-dim: #705b65;
+  --accent: #914360;
+  --accent-hover: #76324d;
+  --accent-contrast: #ffffff;
+  --user-bg: #f3e4eb;
+  --assistant-bg: #fcf7f8;
+  --tool-bg: #f7eef2;
+  --bg-subtle: rgba(89, 39, 62, 0.04);
+}
+
+[data-theme="sand"] {
+  color-scheme: light;
+  --bg: #faf6ee;
+  --bg-panel: #f1ebdf;
+  --bg-hover: #ebe3d4;
+  --bg-selected: #e4dac8;
+  --border: #cdbfa6;
+  --text: #2e2a22;
+  --text-muted: #5c5243;
+  --text-dim: #665b4b;
+  --accent: #7a4f10;
+  --accent-hover: #613f0b;
+  --accent-contrast: #ffffff;
+  --user-bg: #f2e8d5;
+  --assistant-bg: #faf6ee;
+  --tool-bg: #f5efe4;
+  --bg-subtle: rgba(92, 70, 30, 0.04);
+}
+
+[data-theme="lilac"] {
+  color-scheme: light;
+  --bg: #f8f6fc;
+  --bg-panel: #efebf6;
+  --bg-hover: #e8e2f2;
+  --bg-selected: #e0d8ed;
+  --border: #c4b8d8;
+  --text: #2b2635;
+  --text-muted: #574d68;
+  --text-dim: #625873;
+  --accent: #6a43a8;
+  --accent-hover: #56348c;
+  --accent-contrast: #ffffff;
+  --user-bg: #ece4f7;
+  --assistant-bg: #f8f6fc;
+  --tool-bg: #f3eff9;
+  --bg-subtle: rgba(60, 30, 110, 0.04);
+}
+
+[data-theme="contrast-light"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-panel: #f3f3f3;
+  --bg-hover: #e6e6e6;
+  --bg-selected: #d9d9d9;
+  --border: #5c5c5c;
+  --text: #000000;
+  --text-muted: #1f1f1f;
+  --text-dim: #2e2e2e;
+  --accent: #0034a0;
+  --accent-hover: #002678;
+  --accent-contrast: #ffffff;
+  --user-bg: #eaf0ff;
+  --assistant-bg: #ffffff;
+  --tool-bg: #f7f7f7;
+  --bg-subtle: rgba(0, 0, 0, 0.05);
+}
+
+/* ───────── 深色主题 ───────── */
+
+html.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1a1a1a;
+  --bg-panel: #242424;
+  --bg-hover: #2e2e2e;
+  --bg-selected: #383838;
+  --border: #454545;
+  --text: #e8e8e8;
+  --text-muted: #b7b7b7;
+  --text-dim: #a4a4a4;
+  --accent: #a4c2f4;
+  --accent-hover: #c3d8fa;
+  --accent-contrast: #182234;
+  --user-bg: #292929;
+  --assistant-bg: #1a1a1a;
+  --tool-bg: #222222;
+  --bg-subtle: rgba(255, 255, 255, 0.04);
+}
+
+html[data-theme="pine"],
+[data-theme="pine"] {
+  color-scheme: dark;
+  --bg: #19201f;
+  --bg-panel: #212b28;
+  --bg-hover: #2b3632;
+  --bg-selected: #35433c;
+  --border: #4a5f52;
+  --text: #e6ede8;
+  --text-muted: #c3d0c6;
+  --text-dim: #afc2b5;
+  --accent: #acccb7;
+  --accent-hover: #d0e2d3;
+  --accent-contrast: #182b20;
+  --user-bg: #25382f;
+  --assistant-bg: #19201f;
+  --tool-bg: #222d29;
+  --bg-subtle: rgba(210, 236, 219, 0.04);
+}
+
+html[data-theme="slate"],
+[data-theme="slate"] {
+  color-scheme: dark;
+  --bg: #161b26;
+  --bg-panel: #1d2331;
+  --bg-hover: #262d3d;
+  --bg-selected: #2f3749;
+  --border: #435069;
+  --text: #e3e8f2;
+  --text-muted: #bcc5d6;
+  --text-dim: #a7b1c5;
+  --accent: #8ccfe0;
+  --accent-hover: #b3e2ec;
+  --accent-contrast: #0f2229;
+  --user-bg: #232c3f;
+  --assistant-bg: #161b26;
+  --tool-bg: #1b2130;
+  --bg-subtle: rgba(200, 215, 245, 0.04);
+}
+
+html[data-theme="dusk"],
+[data-theme="dusk"] {
+  color-scheme: dark;
+  --bg: #1e1a24;
+  --bg-panel: #26212e;
+  --bg-hover: #302a39;
+  --bg-selected: #3a3345;
+  --border: #54496a;
+  --text: #ebe6f0;
+  --text-muted: #c9c0d4;
+  --text-dim: #b5abc3;
+  --accent: #cdb4f0;
+  --accent-hover: #e0d0f7;
+  --accent-contrast: #261a38;
+  --user-bg: #2e2638;
+  --assistant-bg: #1e1a24;
+  --tool-bg: #241f2b;
+  --bg-subtle: rgba(225, 210, 245, 0.04);
+}
+
+html[data-theme="ember"],
+[data-theme="ember"] {
+  color-scheme: dark;
+  --bg: #1f1a16;
+  --bg-panel: #28211c;
+  --bg-hover: #322a23;
+  --bg-selected: #3d332b;
+  --border: #5a4a3d;
+  --text: #ede4da;
+  --text-muted: #cfc0b0;
+  --text-dim: #bba996;
+  --accent: #e8b27a;
+  --accent-hover: #f2cba0;
+  --accent-contrast: #2b1a0c;
+  --user-bg: #33291f;
+  --assistant-bg: #1f1a16;
+  --tool-bg: #251f1a;
+  --bg-subtle: rgba(245, 220, 190, 0.04);
+}
+
+html[data-theme="zenburn"],
+[data-theme="zenburn"] {
+  color-scheme: dark;
+  --bg: #3f3f3f;
+  --bg-panel: #383838;
+  --bg-hover: #474747;
+  --bg-selected: #4f4f4f;
+  --border: #6f6f6f;
+  --text: #dcdccc;
+  --text-muted: #cfcfbf;
+  --text-dim: #c6c6b6;
+  --accent: #f0dfaf;
+  --accent-hover: #f8eccb;
+  --accent-contrast: #3f3f3f;
+  --user-bg: #4a4a42;
+  --assistant-bg: #3f3f3f;
+  --tool-bg: #3a3a3a;
+  --bg-subtle: rgba(220, 220, 204, 0.04);
+}
+
+html[data-theme="contrast-dark"],
+[data-theme="contrast-dark"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --bg-panel: #0f0f0f;
+  --bg-hover: #1f1f1f;
+  --bg-selected: #2e2e2e;
+  --border: #a3a3a3;
+  --text: #ffffff;
+  --text-muted: #ebebeb;
+  --text-dim: #d6d6d6;
+  --accent: #ffd60a;
+  --accent-hover: #ffe566;
+  --accent-contrast: #000000;
+  --user-bg: #1a1a1a;
+  --assistant-bg: #000000;
+  --tool-bg: #0d0d0d;
+  --bg-subtle: rgba(255, 255, 255, 0.06);
+}
+
+/* ───────── 状态色：按深浅两套给，其余主题继承 ───────── */
+
+:root,
+[data-theme="light"],
+[data-theme="mist"],
+[data-theme="rose"],
+[data-theme="sand"],
+[data-theme="lilac"],
+[data-theme="contrast-light"] {
+  --ansi-red: #cf222e;
+  --ansi-green: #116329;
+  --ansi-yellow: #7d4e00;
+  --success: #1a7f37;
+  --warn: #9a6700;
+  --danger: #cf222e;
+  --shadow-color: 16, 24, 40;
+  --shadow-strength: 1;
+  --canvas-dot: rgba(26, 31, 43, 0.07);
+  --overlay: rgba(15, 20, 32, 0.46);
+  --frame-bg: #ffffff;
+}
+
+html.dark,
+html[data-theme="pine"],
+html[data-theme="slate"],
+html[data-theme="dusk"],
+html[data-theme="ember"],
+html[data-theme="zenburn"],
+html[data-theme="contrast-dark"] {
+  --ansi-red: #f87171;
+  --ansi-green: #4ade80;
+  --ansi-yellow: #facc15;
+  --success: #4ade80;
+  --warn: #facc15;
+  --danger: #f87171;
+  --shadow-color: 0, 0, 0;
+  --shadow-strength: 2.4;
+  --canvas-dot: rgba(255, 255, 255, 0.06);
+  --overlay: rgba(0, 0, 0, 0.62);
+  --frame-bg: #0b0b0c;
+}
+
+/* ───────── 原型自用的派生 token ───────── */
+
+:root {
+  --surface-raised: var(--bg);
+  --border-soft: color-mix(in srgb, var(--border) 62%, transparent);
+  --canvas: color-mix(in srgb, var(--bg-panel) 88%, var(--border));
+  --success-soft: color-mix(in srgb, var(--success) 11%, var(--bg));
+  --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--bg));
+  --stage-tint: color-mix(in srgb, var(--accent) 7%, var(--bg));
+
+  --shadow-sm: 0 1px 2px rgba(var(--shadow-color), calc(0.05 * var(--shadow-strength)));
+  --shadow-md: 0 6px 20px -6px rgba(var(--shadow-color), calc(0.12 * var(--shadow-strength))),
+    0 2px 6px -2px rgba(var(--shadow-color), calc(0.06 * var(--shadow-strength)));
+  --shadow-lg: 0 24px 60px -18px rgba(var(--shadow-color), calc(0.22 * var(--shadow-strength))),
+    0 6px 18px -8px rgba(var(--shadow-color), calc(0.1 * var(--shadow-strength)));
+  --shadow-composer: 0 14px 40px -14px rgba(var(--shadow-color), calc(0.16 * var(--shadow-strength))),
+    0 2px 8px -3px rgba(var(--shadow-color), calc(0.06 * var(--shadow-strength)));
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}

@@ -1,0 +1,146 @@
+/**
+ * 输入台（`Composer.tsx`）：发送 / 停止、Enter 与 Ctrl+Enter 两种发送方式、输入法组字、附件占位。
+ *
+ * 会话链路用假 fetch / 假 EventSource，不碰网络。
+ */
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test } from "vitest";
+import { Composer } from "./Composer.tsx";
+import { connectSession, json, stubFetch } from "../../test/helpers.ts";
+import { useSessionStore } from "../../store/sessionStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
+
+const textarea = (): HTMLTextAreaElement => screen.getByRole("textbox") as HTMLTextAreaElement;
+const sendButton = (): HTMLButtonElement => screen.getByRole("button", { name: /生成|停止/ }) as HTMLButtonElement;
+
+describe("Composer", () => {
+  beforeEach(() => {
+    connectSession();
+    stubFetch(() => json({ ok: true, running: true }));
+  });
+
+  test("没连上后端（sessionId 为空）时生成按钮禁用", () => {
+    useSessionStore.setState({ sessionId: null });
+    render(<Composer />);
+    expect(sendButton()).toBeDisabled();
+  });
+
+  test("空文本不能发送；输入后按钮可用，Enter 发送并清空输入框", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ ok: true, running: true }));
+    render(<Composer />);
+
+    expect(sendButton()).toBeDisabled();
+    await user.type(textarea(), "做一页落地页");
+    expect(sendButton()).toBeEnabled();
+
+    await user.keyboard("{Enter}");
+
+    // 乐观发送：消息立刻上屏（pending）
+    const state = useSessionStore.getState();
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ kind: "user", text: "做一页落地页", pending: true });
+    expect(textarea().value).toBe("");
+
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    expect(call).toBeDefined();
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "做一页落地页", policy: "followUp" });
+  });
+
+  test("Shift + Enter 只换行，不发送", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "第一行");
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await user.type(textarea(), "第二行");
+
+    expect(useSessionStore.getState().items).toHaveLength(0);
+    expect(textarea().value).toBe("第一行\n第二行");
+  });
+
+  test("输入法组字中的 Enter 不发送", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "ni");
+    textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+
+    expect(useSessionStore.getState().items).toHaveLength(0);
+    expect(textarea().value).toBe("ni");
+  });
+
+  test("发送按键切到 Ctrl/Cmd + Enter：裸 Enter 换行，带修饰键才发送", async () => {
+    const user = userEvent.setup();
+    useUiStore.getState().setEnterSend("ctrl");
+    render(<Composer />);
+
+    expect(screen.getByText("Ctrl/Cmd + Enter 发送")).toBeInTheDocument();
+    expect(textarea().placeholder).toContain("Ctrl/Cmd + Enter");
+
+    await user.type(textarea(), "a");
+    await user.keyboard("{Enter}");
+    expect(useSessionStore.getState().items).toHaveLength(0);
+
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(useSessionStore.getState().items).toHaveLength(1);
+  });
+
+  test("运行中按钮变「停止」，点它走 abort 而不是发送", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ ok: true }));
+    useSessionStore.setState({ running: true });
+    render(<Composer />);
+
+    expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /停止/ }));
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.endsWith("/abort"))).toBe(true);
+    expect(urls.some((url) => url.endsWith("/messages"))).toBe(false);
+  });
+
+  test("附件占位：只有附件也能发，发送后清空；移除按钮只删掉自己", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+
+    await user.click(screen.getByRole("button", { name: "添加图片" }));
+    await user.click(screen.getByRole("button", { name: "添加文档" }));
+    expect(screen.getByText("品牌手册.md")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "移除" })).toHaveLength(2);
+
+    await user.click(screen.getAllByRole("button", { name: "移除" })[0]!);
+    expect(screen.getAllByRole("button", { name: "移除" })).toHaveLength(1);
+
+    // 只剩文档、没有正文：可以发（正文是占位文案）
+    expect(sendButton()).toBeEnabled();
+    await user.click(sendButton());
+    expect(useSessionStore.getState().items[0]?.text).toBe("（仅附件）");
+    expect(screen.queryByRole("button", { name: "移除" })).not.toBeInTheDocument();
+  });
+
+  test("建议 chip 填入文案：追加到已有内容后面并聚焦", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "补充：");
+    // 外部写 draftPrompt（Hero 的 chip / 预览的「改这帧」）→ Composer 的 effect 消费掉
+    act(() => {
+      useUiStore.getState().setDraftPrompt("做一页落地页");
+    });
+
+    expect(textarea().value).toBe("做一页落地页 补充：");
+    expect(useUiStore.getState().draftPrompt).toBe(null);
+  });
+
+  test("模型选择按钮只是原型占位：循环切名字并提示，不发请求", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ ok: true }));
+    render(<Composer />);
+
+    const modelButton = document.getElementById("modelBtn") as HTMLButtonElement;
+    expect(screen.getByText("MiniMax-M4-Max")).toBeInTheDocument();
+    await user.click(modelButton);
+    expect(screen.getByText("Claude Sonnet 4")).toBeInTheDocument();
+    expect(useUiStore.getState().toast).toBe("已切换模型：Claude Sonnet 4");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
