@@ -103,8 +103,9 @@ describe("api", () => {
     await api.patchSettings({ workCwd: "/work" });
     await api.listDirs("/work");
     await api.createDir("/work", "新目录");
-    await api.setProviderKey("anthropic", "sk-x");
-    await api.clearProviderKey("anthropic");
+    await api.createEndpoint({ baseUrl: "https://llm.example/v1", modelId: "m" });
+    await api.updateEndpoint("deepseek", { baseUrl: "https://llm.example/v2", modelId: "m" });
+    await api.deleteEndpoint("deepseek");
     await api.updateAppKeys({ ttsKey: "sk-y" });
 
     const calls = fetchMock.mock.calls.map(([url, init]) => [
@@ -123,8 +124,9 @@ describe("api", () => {
       "PATCH /api/settings",
       "GET /api/fs/dirs?path=%2Fwork",
       "POST /api/fs/dirs",
-      "PUT /api/providers/anthropic/key",
-      "DELETE /api/providers/anthropic/key",
+      "POST /api/endpoints",
+      "PUT /api/endpoints/deepseek",
+      "DELETE /api/endpoints/deepseek",
       "PUT /api/settings/keys",
     ]);
     // 有 body 的请求必须是 JSON（按方法 + 路径找，PATCH/GET 同路径不串）
@@ -132,8 +134,9 @@ describe("api", () => {
       calls.find(([u, m]) => u === url && m === method)?.[2];
     expect(bodyOf("PATCH", "/api/projects/p1")).toEqual({ title: "改名", archived: true });
     expect(bodyOf("POST", "/api/fs/dirs")).toEqual({ path: "/work", name: "新目录" });
-    expect(bodyOf("PUT", "/api/providers/anthropic/key")).toEqual({ key: "sk-x" });
-    expect(bodyOf("DELETE", "/api/providers/anthropic/key")).toBe(null);
+    expect(bodyOf("POST", "/api/endpoints")).toEqual({ baseUrl: "https://llm.example/v1", modelId: "m" });
+    expect(bodyOf("PUT", "/api/endpoints/deepseek")).toEqual({ baseUrl: "https://llm.example/v2", modelId: "m" });
+    expect(bodyOf("DELETE", "/api/endpoints/deepseek")).toBe(null);
   });
 
   test("projectFileUrl：逐段编码路径，可带下载参数", () => {

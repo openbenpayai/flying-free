@@ -9,12 +9,11 @@ import type {
   CreatedSession,
   DirListing,
   Drafts,
+  EndpointInfo,
   MaskedAppKeys,
-  MaskedSecret,
   ModelInfo,
   ProjectSnapshot,
   ProjectSummary,
-  ProviderInfo,
   SessionSnapshot,
 } from "./protocol.ts";
 
@@ -75,6 +74,19 @@ export interface CreateSessionInput {
   projectDir?: string;
   provider?: string;
   model?: string;
+}
+
+/** 端点表单：`apiKey` 省略 = 保留原密钥；`id` 只在新增时给（省略由服务端生成）。 */
+export interface EndpointInput {
+  id?: string;
+  name?: string;
+  baseUrl: string;
+  modelId: string;
+  modelName?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  apiKey?: string;
 }
 
 /** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。 */
@@ -140,16 +152,19 @@ export const api = {
 
   listModels: (): Promise<{ models: ModelInfo[] }> => request<{ models: ModelInfo[] }>("/api/models"),
 
-  listProviders: (): Promise<{ providers: ProviderInfo[] }> => request<{ providers: ProviderInfo[] }>("/api/providers"),
+  listEndpoints: (): Promise<{ endpoints: EndpointInfo[] }> => request<{ endpoints: EndpointInfo[] }>("/api/endpoints"),
 
-  getProviderKey: (id: string): Promise<MaskedSecret & { provider: string; type?: string }> =>
-    request(`/api/providers/${encodeURIComponent(id)}/key`),
+  /** 新增端点；`id` 由服务端按名字生成。密钥只发不收。 */
+  createEndpoint: (input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>
+    request("/api/endpoints", { method: "POST", body: JSON.stringify(input) }),
 
-  setProviderKey: (id: string, key: string): Promise<MaskedSecret & { provider: string }> =>
-    request(`/api/providers/${encodeURIComponent(id)}/key`, { method: "PUT", body: JSON.stringify({ key }) }),
+  /** 改端点；`apiKey` 省略 = 保留原密钥，给空串 = 清除密钥。 */
+  updateEndpoint: (id: string, input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>
+    request(`/api/endpoints/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
 
-  clearProviderKey: (id: string): Promise<MaskedSecret & { provider: string }> =>
-    request(`/api/providers/${encodeURIComponent(id)}/key`, { method: "DELETE" }),
+  /** 删端点（连 keys.json 里的密钥一起清）；返回更新后的设置。 */
+  deleteEndpoint: (id: string): Promise<AppSettings> =>
+    request(`/api/endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   getAppKeys: (): Promise<MaskedAppKeys> => request<MaskedAppKeys>("/api/settings/keys"),
 

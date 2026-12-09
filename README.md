@@ -33,8 +33,9 @@ npm run test:web:watch            # 监听模式
 
 没构建过（`web/dist` 不存在）时 `npm run server` 照常提供 API，只是不托管页面。
 
-key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key":"sk-…"}}`），
-或用环境变量 / `--base-url` 走自定义 OpenAI 兼容端点。
+key 跟着端点走：LLM 端点写在 `~/.flying-free/keys.json`（0600，`{"deepseek":{"type":"api_key","key":"sk-…"}}`，
+按端点 id 一份），TTS / 联网搜索写在 `~/.flying-free/app-keys.json`。
+模型完全由「设置 › 模型」里自己配的端点提供（地址 + 模型 id + 密钥），不预置任何厂商。
 
 ## 前端接了多少后端
 
@@ -43,7 +44,7 @@ key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key
 | 对话流（发消息 / SSE / 停止 / `ask_choice` 选择卡 / 工具卡片 / thinking / 压缩提示 / 重试与错误行） | **真实**：`sessionStore` + `sse.ts` + `eventReducer.ts` |
 | 运行状态、阶段条、模型名 | **真实**：`run_start` / `run_end` / `stage_changed` |
 | 项目列表 / 资料 / 选稿 / 文件树 / 原始数据 / 画布预览（页面 + 成片）/ 阶段条 | **真实**：读项目目录里的 `research.json` · `drafts.json` · `workflow-state.json` · 文件树（`/api/projects/*`） |
-| 设置 › 模型（厂商 / 凭据状态 / 自定义端点 / 默认模型）· 密钥（厂商 API Key + TTS / 联网搜索）· 常规 › 内置工具 | **真实**：写 `~/.flying-free/settings.json` / `keys.json` / `app-keys.json` |
+| 设置 › 模型（自配 LLM 端点：增 / 改 / 删，就地管理）· 密钥（TTS / 联网搜索）· 常规 › 内置工具 | **真实**：写 `~/.flying-free/settings.json` / `keys.json` / `app-keys.json` |
 | 工作目录选择器 / 首次引导 | **真实**：`/api/fs/dirs` 浏览本机目录 |
 | 设置 › 子代理 / 插件、导出进度 | 未接入（入口保留并明确标注；导出只提供 mp4 下载或把需求发给 agent） |
 | 主题（14 套）、发送按键 | **真实**：写 localStorage，即时生效 |
@@ -63,8 +64,8 @@ key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key
 | DELETE | `/api/sessions/:id` | 回收会话（flush JSONL） |
 | GET | `/api/sessions/:id/events` | SSE：`data: {id, sessionId, ts, event}`，`Last-Event-ID` 续传，缺口发 `reset` |
 | POST | `/api/sessions/:id/actions` | 另有 `{ type: "set_model", provider, model }`（运行中 409） |
-| GET | `/api/bootstrap` | 首屏全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 厂商 + 密钥掩码 + 工具目录 + 当前会话 id |
-| GET / PATCH | `/api/settings` | 读写全局设置（工作目录 / 当前项目 / 默认模型 / 停用工具 / 自定义端点） |
+| GET | `/api/bootstrap` | 首屏全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 端点（含密钥掩码）+ TTS / 搜索密钥掩码 + 工具目录 + 当前会话 id |
+| GET / PATCH | `/api/settings` | 读写全局设置（工作目录 / 当前项目 / 默认模型 / 停用工具） |
 | GET / POST | `/api/fs/dirs` | 目录浏览与新建（工作目录选择器） |
 | GET | `/api/projects` · `/api/projects/:id` | 项目列表（`?archived=1` 含归档）· 项目快照 |
 | POST | `/api/projects` | 新建项目（只建目录 + 元信息，会话在第一次发消息时才建） |
@@ -72,8 +73,9 @@ key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key
 | POST | `/api/projects/:id/drafts/select` | 选稿写回 `drafts.json`（agent 下一轮读它） |
 | GET | `/api/projects/:id/files/content?path=` | 项目内文本文件内容（原始数据抽屉） |
 | GET | `/api/projects/:id/raw/*` | 项目内静态资源（iframe 预览 / `<video>` / 下载），路径经守卫 |
-| GET / PUT / DELETE | `/api/providers/:id/key` | 模型厂商 API Key：只回 `set` + 末四位 |
-| GET | `/api/providers` · `/api/models` | 厂商与凭据状态 · 凭据配好的模型 |
+| GET / POST | `/api/endpoints` | LLM 端点列表（带 `set` + 末四位）· 新增（`id` 由名字生成，冲突加后缀） |
+| PUT / DELETE | `/api/endpoints/:id` | 改端点（`apiKey` 省略 = 保留，给空串 = 清除）· 删端点（连密钥一起清） |
+| GET | `/api/models` | 可用模型（每个端点一个模型） |
 | GET / PUT | `/api/settings/keys` | TTS / 联网搜索的 key + 地址（同样只回末四位） |
 
 SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_update` 服务端合并 150ms、
@@ -102,7 +104,7 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 | `src/agent/compaction.ts` | `buildView` 纯函数 + 切点选择 + 摘要调用（`retryAssistantCall`） |
 | `src/agent/prompt.ts` | 稳定前缀、`sections.stage`、`<project_state>` 渲染 |
 | `src/agent/stream.ts` | 唯一 provider 侧代码：包一层 `streamFn`（temperature / maxTokens / cacheRetention / timeout / retries / fetch），失败编码进流 |
-| `src/agent/models.ts` | `createModelRegistry`（Anthropic + OpenAI）、`keys.json` 的 `CredentialStore`、全部内置 provider 的懒注册（设置 › 模型要列真实目录）、自定义 OpenAI 兼容端点 |
+| `src/agent/models.ts` | `keys.json` 的 `CredentialStore`、用户自配 LLM 端点的注册（密钥请求时从凭据存储读）、内置 provider 的懒注册（**只给 CLI 用**） |
 | `src/agent/retry.ts` | 回合级重试 / 溢出 / 不可重试的判定与退避 |
 | `src/agent/events.ts` | pi 的 10 种事件 → 我们的 SSE 协议；`SessionBus`（单调 id、2000 条缓冲、`Last-Event-ID` 续传） |
 | `src/agent/tools/` | 路径守卫、并发闸门、fs 四个、`ask_choice`（挂起等用户）、`read_skill` |
@@ -111,6 +113,8 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 | `web/src/store/` | 三个 store：`sessionStore`（会话链路）· `studioStore`（项目 / 设置 / 模型 / 密钥，接 `/api/bootstrap`）· `uiStore`（纯界面状态 + 本机偏好）· `protocol.ts` · `api.ts` · `sse.ts` · `eventReducer.ts` |
 | `web/src/studio/` | 三栏：`sidebar` 项目栏 · `stage` 阶段条 · `chat` 对话流与输入台 · `bench` 工作台（预览 / 资料 / 选稿 / 文件 / 导出 / 放大预览） |
 | `web/src/settings/` | `SettingsDialog`（常规 / 模型 / 子代理 / 插件 / 密钥；后两个标注未接入）· `CwdPicker`（真实目录浏览 + 首次引导） |
+
+设置 › 模型只有用户自己配的端点（不列内置厂商）；密钥分区只有 TTS / 联网搜索。
 | `web/src/styles/` | 原型的 `tokens.css` / `studio.css` / `panels.css` 原样搬入，末尾追加会话接线新增的样式 |
 | `web/src/test/` | 前端测试环境：`setup.ts`（jsdom 补丁 + store 复位）· `helpers.ts`（构造器、假 `EventSource` / `fetch`） |
 

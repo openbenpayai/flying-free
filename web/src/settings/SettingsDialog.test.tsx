@@ -1,13 +1,13 @@
 /**
- * 设置面板（`SettingsDialog.tsx`）：五个分区、主题、发送按键、工具开关、模型（无能力 / 费用）、
- * 密钥只回末四位、子代理 / 插件标注未接入。
+ * 设置面板（`SettingsDialog.tsx`）：五个分区、主题、发送按键、工具开关、
+ * 模型（用户自配 LLM 端点，就地管理）、密钥只回末四位、子代理 / 插件标注未接入。
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { THEMES } from "../data/themes.ts";
-import { bootstrapBody, json, stubFetch } from "../test/helpers.ts";
+import { bootstrapBody, endpoint, json, stubFetch } from "../test/helpers.ts";
 import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore } from "../store/uiStore.ts";
 
@@ -31,7 +31,7 @@ const seedStudio = (patch: Record<string, unknown> = {}): void => {
   act(() => {
     useStudioStore.setState({
       settings: body.settings as never,
-      providers: body.providers as never,
+      endpoints: [endpoint()] as never,
       models: body.models as never,
       appKeys: body.appKeys as never,
       tools: body.tools as never,
@@ -43,9 +43,8 @@ const seedStudio = (patch: Record<string, unknown> = {}): void => {
 describe("SettingsDialog", () => {
   beforeEach(() => {
     stubFetch((url) => {
-      if (String(url).includes("/key")) return json({ provider: "anthropic", set: true, hint: "abcd" });
       if (String(url) === "/api/models") return json({ models: [] });
-      if (String(url) === "/api/providers") return json({ providers: [] });
+      if (String(url) === "/api/endpoints") return json({ endpoints: [] });
       return json({});
     });
   });
@@ -141,18 +140,19 @@ describe("SettingsDialog", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ disabledTools: ["write_file"] });
   });
 
-  test("模型页：列厂商与凭据状态，**没有**能力 / 费用字段", async () => {
+  test("模型页：列出用户自配的端点，没有内置厂商，也**没有**能力 / 费用字段", async () => {
     const user = userEvent.setup();
     seedStudio();
     renderDialog();
     open();
     await user.click(settingsTab("models"));
 
-    expect(screen.getByText("Anthropic")).toBeInTheDocument();
-    expect(screen.getByText(/18 个模型/)).toBeInTheDocument();
-    expect(screen.getByText("已配置（stored credential）")).toBeInTheDocument();
+    expect(screen.getByText("DeepSeek")).toBeInTheDocument();
+    expect(screen.getByText(/deepseek-chat · https:\/\/api\.deepseek\.com\/v1/)).toBeInTheDocument();
+    expect(screen.getByText("已保存（abcd）")).toBeInTheDocument();
 
     const text = page().textContent ?? "";
+    expect(text).not.toMatch(/Anthropic|OpenAI|Bedrock|Ant Ling|Cerebras/);
     expect(text).not.toMatch(/能力/);
     expect(text).not.toMatch(/费用/);
     expect(text).not.toMatch(/每百万 token/);
@@ -160,32 +160,114 @@ describe("SettingsDialog", () => {
     expect(document.querySelector(".cap-row")).toBeNull();
   });
 
-  test("模型页：自定义端点保存走 PATCH，密钥只发不收", async () => {
+  test("模型页：点「管理」就地展开编辑，不跳到密钥分区", async () => {
     const user = userEvent.setup();
     seedStudio();
     renderDialog();
     open();
     await user.click(settingsTab("models"));
 
-    const fetchMock = stubFetch((url) => {
-      if (String(url) === "/api/models") return json({ models: [] });
-      if (String(url) === "/api/providers") return json({ providers: [] });
-      return json({ ...bootstrapBody().settings, customEndpoint: { baseUrl: "https://llm.example/v1", modelId: "m", contextWindow: 128000, maxTokens: 8192, reasoning: false } });
+    await user.click(document.querySelector('[data-endpoint-manage="deepseek"]') as HTMLElement);
+    // 仍停在模型页
+    expect(page()).toHaveAttribute("data-settings-page", "models");
+    expect(useUiStore.getState().settingsTab).toBe("models");
+
+    const url = document.getElementById("endpoint-deepseek-url") as HTMLInputElement;
+    expect(url.value).toBe("https://api.deepseek.com/v1");
+    const key = document.getElementById("endpoint-deepseek-key") as HTMLInputElement;
+    expect(key).toHaveAttribute("type", "password");
+    expect(key.placeholder).toContain("已保存（abcd）");
+
+    const fetchMock = stubFetch((requestUrl) => {
+      if (String(requestUrl) === "/api/models") return json({ models: [] });
+      if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint()] });
+      return json({ endpoint: endpoint({ modelId: "deepseek-reasoner" }) });
     });
+    await user.clear(url);
+    await user.type(url, "https://api.deepseek.com/v2");
+    await user.click(document.querySelector("[data-endpoint-save]") as HTMLElement);
 
-    await user.type(document.getElementById("customBaseUrl") as HTMLInputElement, "https://llm.example/v1");
-    await user.type(document.getElementById("customModelId") as HTMLInputElement, "m");
-    await user.type(document.getElementById("customApiKey") as HTMLInputElement, "sk-secret-1234");
-    await user.click(document.getElementById("customSave") as HTMLElement);
-
-    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/settings" && init?.method === "PATCH");
+    const call = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "PUT");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
-      customEndpoint: { baseUrl: "https://llm.example/v1", modelId: "m", apiKey: "sk-secret-1234" },
+      baseUrl: "https://api.deepseek.com/v2",
+      modelId: "deepseek-chat",
+      name: "DeepSeek",
     });
-    await waitFor(() => expect(useStudioStore.getState().toast).toBe("自定义端点已保存"));
-    // 保存后密钥框清空，页面不回显密钥
-    expect((document.getElementById("customApiKey") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(useStudioStore.getState().toast).toBe("端点已保存"));
+    // 保存后收起，页面不回显密钥
     expect(page().textContent).not.toContain("sk-secret-1234");
+  });
+
+  test("模型页：管理里勾「清除密钥」→ PUT 带空串 apiKey", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+    await user.click(document.querySelector('[data-endpoint-manage="deepseek"]') as HTMLElement);
+
+    const fetchMock = stubFetch((requestUrl) => {
+      if (String(requestUrl) === "/api/models") return json({ models: [] });
+      if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint({ key: { set: false } })] });
+      return json({ endpoint: endpoint({ key: { set: false } }) });
+    });
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(document.querySelector("[data-endpoint-save]") as HTMLElement);
+
+    const call = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "PUT");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      baseUrl: "https://api.deepseek.com/v1",
+      modelId: "deepseek-chat",
+      name: "DeepSeek",
+      apiKey: "",
+    });
+  });
+
+  test("模型页：添加端点走 POST，密钥只发不收；删除走 DELETE", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+
+    const fetchMock = stubFetch((requestUrl) => {
+      if (String(requestUrl) === "/api/models") return json({ models: [] });
+      if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint()] });
+      return json({ endpoint: endpoint({ id: "custom" }) });
+    });
+
+    await user.click(document.getElementById("endpointAdd") as HTMLElement);
+    await user.type(document.getElementById("endpoint-new-name") as HTMLInputElement, "我的端点");
+    await user.type(document.getElementById("endpoint-new-url") as HTMLInputElement, "https://llm.example/v1");
+    await user.type(document.getElementById("endpoint-new-model") as HTMLInputElement, "m");
+    await user.type(document.getElementById("endpoint-new-key") as HTMLInputElement, "sk-secret-1234");
+    await user.click(document.querySelector("[data-endpoint-save]") as HTMLElement);
+
+    const created = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints" && init?.method === "POST");
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({
+      baseUrl: "https://llm.example/v1",
+      modelId: "m",
+      name: "我的端点",
+      apiKey: "sk-secret-1234",
+    });
+    await waitFor(() => expect(useStudioStore.getState().toast).toBe("端点已添加"));
+
+    await user.click(document.querySelector('[data-endpoint-remove="deepseek"]') as HTMLElement);
+    const removed = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "DELETE");
+    expect(removed).toBeDefined();
+  });
+
+  test("模型页：没有端点时提示去添加", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    act(() => {
+      useStudioStore.setState({ endpoints: [] });
+    });
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+
+    expect(document.querySelector("[data-endpoint-empty]")).toHaveTextContent("还没有端点");
   });
 
   test("子代理 / 插件：保留分区并明确标注未接入", async () => {
@@ -201,34 +283,17 @@ describe("SettingsDialog", () => {
     expect(document.getElementById("pluginsNote")).toHaveTextContent("未接入");
   });
 
-  test("密钥页：厂商密钥只显示末四位，保存后清空输入框", async () => {
+  test("密钥页：只有 TTS / 联网搜索，没有模型厂商密钥", async () => {
     const user = userEvent.setup();
     seedStudio();
     renderDialog();
     open();
     await user.click(settingsTab("keys"));
 
-    const secret = document.querySelector('[data-key-secret="anthropic"]') as HTMLInputElement;
-    expect(secret).toHaveAttribute("type", "password");
-    const card = secret.closest(".key-card") as HTMLElement;
-    await waitFor(() => expect(card).toHaveTextContent("已保存（abcd）"));
-
-    const fetchMock = stubFetch((url) => {
-      if (String(url).endsWith("/key")) return json({ provider: "anthropic", set: true, hint: "wxyz" });
-      // 保存后 store 会重拉模型与厂商列表；厂商不能消失，否则卡片被卸载
-      if (String(url) === "/api/providers") return json({ providers: bootstrapBody().providers });
-      return json({ models: [] });
-    });
-    await user.type(secret, "sk-new-wxyz");
-    const save = [...card.querySelectorAll("button")].find((node) => node.textContent?.trim() === "保存") as HTMLElement;
-    await user.click(save);
-
-    const call = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/key") && init?.method === "PUT");
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ key: "sk-new-wxyz" });
-    await waitFor(() => expect(useStudioStore.getState().toast).toBe("密钥已保存"));
-    await waitFor(() => expect(card).toHaveTextContent("已保存（wxyz）"));
-    expect(card).not.toHaveTextContent("sk-new");
-    expect(secret.value).toBe("");
+    expect(screen.getByText("TTS（视频朗读）")).toBeInTheDocument();
+    expect(screen.getByText("联网搜索")).toBeInTheDocument();
+    expect(document.getElementById("providerKeysGrid")).toBeNull();
+    expect(page().textContent).toMatch(/LLM 的密钥跟着端点走/);
   });
 
   test("密钥页：TTS / 联网搜索保存与清除", async () => {

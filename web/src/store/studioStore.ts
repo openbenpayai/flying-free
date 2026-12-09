@@ -10,17 +10,16 @@
  * 刷新时机：会话流推来 `project_changed`（agent 写了文件）、run 结束、标签页重新可见。
  */
 import { create } from "zustand";
-import { api, ApiError } from "./api.ts";
+import { api, ApiError, type EndpointInput } from "./api.ts";
 import type {
   AppSettings,
   DirListing,
   Drafts,
+  EndpointInfo,
   MaskedAppKeys,
-  MaskedSecret,
   ModelInfo,
   ProjectSnapshot,
   ProjectSummary,
-  ProviderInfo,
 } from "./protocol.ts";
 
 export interface ToolInfo {
@@ -39,7 +38,8 @@ export interface StudioState {
   /** 当前项目快照（右侧四面板 + 画布的数据源） */
   project: ProjectSnapshot | null;
   models: ModelInfo[];
-  providers: ProviderInfo[];
+  /** 用户自己配的 LLM 端点（设置 › 模型），带密钥掩码 */
+  endpoints: EndpointInfo[];
   appKeys: MaskedAppKeys | null;
   tools: ToolInfo[];
 
@@ -57,10 +57,11 @@ export interface StudioState {
   selectDraft: (selected: string) => Promise<void>;
   setDefaultModel: (provider: string, model: string) => Promise<void>;
   toggleTool: (name: string, on: boolean) => Promise<void>;
-  /** 设置 › 模型 改了自定义端点 / 密钥之后重拉目录 */
+  /** 设置 › 模型 改了端点之后重拉模型目录 */
   reloadModels: () => Promise<void>;
-  setProviderKey: (id: string, key: string) => Promise<MaskedSecret & { provider: string }>;
-  clearProviderKey: (id: string) => Promise<void>;
+  createEndpoint: (input: EndpointInput) => Promise<EndpointInfo>;
+  updateEndpoint: (id: string, input: EndpointInput) => Promise<EndpointInfo>;
+  deleteEndpoint: (id: string) => Promise<void>;
   updateAppKeys: (patch: Record<string, unknown>) => Promise<void>;
   listDirs: (path?: string) => Promise<DirListing>;
   createDir: (path: string, name: string) => Promise<string>;
@@ -83,14 +84,14 @@ const initialState = {
   projects: [],
   project: null,
   models: [],
-  providers: [],
+  endpoints: [],
   appKeys: null,
   tools: [],
   refreshing: false,
   toast: null,
 } satisfies Pick<
   StudioState,
-  "loading" | "error" | "settings" | "projects" | "project" | "models" | "providers" | "appKeys" | "tools" | "refreshing" | "toast"
+  "loading" | "error" | "settings" | "projects" | "project" | "models" | "endpoints" | "appKeys" | "tools" | "refreshing" | "toast"
 >;
 
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -105,7 +106,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         projects: data.projects,
         project: data.project,
         models: data.models,
-        providers: data.providers,
+        endpoints: data.endpoints,
         appKeys: data.appKeys,
         tools: data.tools,
         loading: false,
@@ -210,21 +211,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   reloadModels: async () => {
     try {
-      const [{ models }, { providers }] = await Promise.all([api.listModels(), api.listProviders()]);
-      set({ models, providers });
+      const [{ models }, { endpoints }] = await Promise.all([api.listModels(), api.listEndpoints()]);
+      set({ models, endpoints });
     } catch (error) {
       get().showToast(message(error));
     }
   },
 
-  setProviderKey: async (id, key) => {
-    const masked = await api.setProviderKey(id, key);
+  createEndpoint: async (input) => {
+    const { endpoint } = await api.createEndpoint(input);
     await get().reloadModels();
-    return masked;
+    return endpoint;
   },
 
-  clearProviderKey: async (id) => {
-    await api.clearProviderKey(id);
+  updateEndpoint: async (id, input) => {
+    const { endpoint } = await api.updateEndpoint(id, input);
+    await get().reloadModels();
+    return endpoint;
+  },
+
+  deleteEndpoint: async (id) => {
+    const settings = await api.deleteEndpoint(id);
+    set({ settings });
     await get().reloadModels();
   },
 

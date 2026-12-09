@@ -117,10 +117,10 @@ export const Composer = (): JSX.Element => {
                         className="btn btn-sm btn-soft"
                         onClick={() => {
                           setMenuOpen(false);
-                          openSettings("keys");
+                          openSettings("models");
                         }}
                       >
-                        去设置密钥
+                        去配置模型
                       </button>
                     </div>
                   ) : (

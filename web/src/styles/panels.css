@@ -909,8 +909,77 @@
   color: var(--success);
 }
 
-/* ───────────────────────── 设置 › 密钥 ───────────────────────── */
+/* ───────────────────────── 设置 › 模型：用户自配的 LLM 端点 ───────────────────────── */
 
+.endpoint-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.endpoint-item {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+}
+
+.endpoint-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.endpoint-main b {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.endpoint-main span {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.endpoint-editor {
+  padding: 14px;
+}
+
+.endpoint-editor .detail-foot {
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.endpoint-clear-key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.endpoint-clear-key input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+/* ───────────────────────── 设置 › 密钥 ───────────────────────── */
 .keys-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1076,6 +1145,10 @@
   .field-grid,
   .cost-table {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .endpoint-row {
+    flex-wrap: wrap;
   }
 }
 

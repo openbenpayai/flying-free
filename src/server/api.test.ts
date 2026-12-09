@@ -25,6 +25,7 @@ interface Harness {
 
 const startHarness = async (
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0] = [],
+  options: { withFaux?: boolean } = {},
 ): Promise<Harness> => {
   const root = await mkdtemp(join(tmpdir(), "ff-api-"));
   const workCwd = join(root, "work");
@@ -37,7 +38,8 @@ const startHarness = async (
 
   const faux = fauxProvider();
   const models = createModels();
-  models.setProvider(faux.provider);
+  // 端点测试要的是"只有用户端点"的 registry：faux 只给会话类用例
+  if (options.withFaux !== false) models.setProvider(faux.provider);
   faux.setResponses(responses);
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
   const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
@@ -212,27 +214,9 @@ test("项目重命名与归档；非法项目 id 400，不存在的项目 404", 
   }
 });
 
-test("密钥：厂商凭据只回末四位；TTS / 搜索密钥合并写入、空串清除", async () => {
+test("密钥：TTS / 搜索密钥合并写入、空串清除，只回末四位", async () => {
   const h = await startHarness();
   try {
-    // 厂商凭据
-    const saved = await call(h.base, "/api/providers/faux/key", { method: "PUT", body: { key: "sk-provider-abcd" } });
-    assert.equal(saved.status, 200);
-    assert.deepEqual(saved.body, { provider: "faux", set: true, hint: "abcd" });
-
-    const read = await call(h.base, "/api/providers/faux/key");
-    assert.deepEqual(read.body, { provider: "faux", set: true, hint: "abcd", type: "api_key" });
-    assert.equal(JSON.stringify(read.body).includes("sk-provider"), false);
-
-    const onDisk = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
-    assert.equal(onDisk.faux?.key, "sk-provider-abcd");
-
-    const removed = await call(h.base, "/api/providers/faux/key", { method: "DELETE" });
-    assert.deepEqual(removed.body, { provider: "faux", set: false });
-
-    assert.equal((await call(h.base, "/api/providers/nope/key", { method: "PUT", body: { key: "x" } })).status, 404);
-
-    // TTS / 联网搜索
     const tts = await call(h.base, "/api/settings/keys", {
       method: "PUT",
       body: { ttsKey: "sk-tts-9999", ttsUrl: "https://tts.example/v1" },
@@ -252,6 +236,80 @@ test("密钥：厂商凭据只回末四位；TTS / 搜索密钥合并写入、�
 
     const reread = await call(h.base, "/api/settings/keys");
     assert.deepEqual(reread.body.ttsKey, { set: false });
+  } finally {
+    await h.close();
+  }
+});
+
+test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，模型随端点出现与消失", async () => {
+  const h = await startHarness([], { withFaux: false });
+  // 掩码只给末四位：按真实密钥算，不写死
+  const apiKey = "sk-custom-4321";
+  const hint = apiKey.length > 4 ? apiKey.slice(-4) : "····";
+  try {
+    assert.deepEqual((await call(h.base, "/api/endpoints")).body.endpoints, []);
+    assert.deepEqual((await call(h.base, "/api/models")).body.models, [], "没配端点就没有模型");
+
+    const created = await call(h.base, "/api/endpoints", {
+      method: "POST",
+      body: { name: "DeepSeek", baseUrl: "https://llm.example/v1", modelId: "deepseek-chat", apiKey },
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.endpoint.id, "deepseek");
+    assert.equal(created.body.endpoint.name, "DeepSeek");
+    assert.deepEqual(created.body.endpoint.key, { set: true, hint });
+    assert.equal(JSON.stringify(created.body).includes(apiKey), false, "密钥不回传");
+    assert.equal((await readFile(h.settingsFile, "utf8")).includes(apiKey), false, "密钥不进 settings.json");
+
+    const keys = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
+    assert.equal(keys.deepseek?.key, apiKey);
+
+    // 模型随端点出现
+    const models = (await call(h.base, "/api/models")).body.models as { provider: string; id: string }[];
+    assert.deepEqual(models.map((model) => `${model.provider}/${model.id}`), ["deepseek/deepseek-chat"]);
+
+    // 同名再加一个：id 自动加后缀
+    const second = await call(h.base, "/api/endpoints", {
+      method: "POST",
+      body: { name: "DeepSeek", baseUrl: "https://other.example/v1", modelId: "m2" },
+    });
+    assert.equal(second.body.endpoint.id, "deepseek-2");
+    assert.deepEqual(second.body.endpoint.key, { set: false }, "不给密钥就是 keyless");
+
+    // 改端点：不给 apiKey 保留原密钥
+    const updated = await call(h.base, "/api/endpoints/deepseek", {
+      method: "PUT",
+      body: { baseUrl: "https://llm.example/v2", modelId: "deepseek-reasoner" },
+    });
+    assert.equal(updated.status, 200);
+    assert.equal(updated.body.endpoint.modelId, "deepseek-reasoner");
+    assert.deepEqual(updated.body.endpoint.key, { set: true, hint }, "改配置不动密钥");
+    assert.equal(updated.body.endpoint.contextWindow, 128_000, "没给的数值走默认");
+
+    // 非法地址被拒
+    assert.equal(
+      (await call(h.base, "/api/endpoints/deepseek", { method: "PUT", body: { baseUrl: "ftp://x", modelId: "m" } })).status,
+      400,
+    );
+    assert.equal(
+      (await call(h.base, "/api/endpoints/deepseek", { method: "PUT", body: { baseUrl: "https://x", modelId: "" } })).status,
+      400,
+    );
+    assert.equal((await call(h.base, "/api/endpoints/nope", { method: "PUT", body: { baseUrl: "https://x", modelId: "m" } })).status, 404);
+
+    // 默认模型指向被删的端点时一并清空
+    await call(h.base, "/api/settings", { method: "PATCH", body: { defaultModel: { provider: "deepseek", model: "deepseek-reasoner" } } });
+    const removed = await call(h.base, "/api/endpoints/deepseek", { method: "DELETE" });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.endpoints.length, 1);
+    assert.equal(removed.body.defaultModel, null);
+
+    const keysAfter = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
+    assert.equal(keysAfter.deepseek, undefined, "删端点连密钥一起清");
+    assert.deepEqual(
+      (await call(h.base, "/api/models")).body.models.map((model: { provider: string }) => model.provider),
+      ["deepseek-2"],
+    );
   } finally {
     await h.close();
   }
@@ -279,36 +337,23 @@ test("目录浏览与新建目录", async () => {
   }
 });
 
-test("自定义端点：写进设置后项目能用它；密钥只进 keys.json", async () => {
-  const h = await startHarness();
+test("旧版 customEndpoint：启动时迁移成端点，密钥沿用 keys.json 里的旧条目", async () => {
+  const h = await startHarness([], { withFaux: false });
   try {
-    const saved = await call(h.base, "/api/settings", {
-      method: "PATCH",
-      body: {
-        customEndpoint: {
-          baseUrl: "https://llm.example/v1",
-          modelId: "my-model",
-          apiKey: "sk-custom-4321",
-          contextWindow: 64_000,
-        },
-      },
-    });
-    assert.equal(saved.status, 200);
-    assert.equal(saved.body.customEndpoint.baseUrl, "https://llm.example/v1");
-    assert.equal(JSON.stringify(saved.body).includes("sk-custom"), false, "密钥不回传");
-    assert.equal((await readFile(h.settingsFile, "utf8")).includes("sk-custom"), false, "密钥不进 settings.json");
-
-    const keys = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
-    assert.equal(keys.custom?.key, "sk-custom-4321");
-
-    // 非法地址被拒
-    assert.equal(
-      (await call(h.base, "/api/settings", { method: "PATCH", body: { customEndpoint: { baseUrl: "ftp://x", modelId: "m" } } })).status,
-      400,
+    await writeFile(
+      h.settingsFile,
+      JSON.stringify({ customEndpoint: { baseUrl: "https://legacy.example/v1", modelId: "legacy-model" } }),
+      "utf8",
     );
-    assert.equal(
-      (await call(h.base, "/api/settings", { method: "PATCH", body: { customEndpoint: { baseUrl: "https://x", modelId: "" } } })).status,
-      400,
+    await writeFile(h.keysFile, JSON.stringify({ custom: { type: "api_key", key: "sk-legacy-abcd" } }), "utf8");
+
+    const listed = await call(h.base, "/api/endpoints");
+    assert.equal(listed.body.endpoints.length, 1);
+    assert.equal(listed.body.endpoints[0].id, "custom");
+    assert.deepEqual(listed.body.endpoints[0].key, { set: true, hint: "abcd" });
+    assert.deepEqual(
+      (await call(h.base, "/api/models")).body.models.map((model: { provider: string; id: string }) => `${model.provider}/${model.id}`),
+      ["custom/legacy-model"],
     );
   } finally {
     await h.close();

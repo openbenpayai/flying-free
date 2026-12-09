@@ -2,8 +2,8 @@
  * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 插件 / 密钥 五个分区。
  *
  * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
- * - 模型：厂商列表 + 凭据状态 + 自定义 OpenAI 兼容端点。**不展示能力 / 费用**（目录里没有可信数据）；
- * - 密钥：模型厂商 API Key（keys.json，只回末四位）+ TTS / 联网搜索（app-keys.json）；
+ * - 模型：用户自己配的 LLM 端点（地址 + 模型 id + 密钥），就地管理；**不展示能力 / 费用**；
+ * - 密钥：只管 TTS / 联网搜索（app-keys.json）——LLM 的密钥跟着端点走，在「模型」分区配；
  * - 子代理 / 插件：内核还没有对应机制，保留入口并明确标注未接入。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
@@ -14,11 +14,13 @@ import {
   IconClose,
   IconKey,
   IconPlug,
+  IconPlus,
   IconSliders,
 } from "../common/icons.tsx";
 import { THEMES } from "../data/themes.ts";
-import { api } from "../store/api.ts";
+import type { EndpointInput } from "../store/api.ts";
 import { useStudioStore } from "../store/studioStore.ts";
+import type { EndpointInfo } from "../store/protocol.ts";
 import { useUiStore, type SettingsTab } from "../store/uiStore.ts";
 
 const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
@@ -235,44 +237,62 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
   );
 };
 
-/* ───────── 模型 ───────── */
+/* ───────── 模型：用户自己配的 LLM 端点 ───────── */
 
-const ModelsPage = (): JSX.Element => {
-  const providers = useStudioStore((state) => state.providers);
-  const models = useStudioStore((state) => state.models);
-  const settings = useStudioStore((state) => state.settings);
-  const patchSettings = useStudioStore((state) => state.setDefaultModel);
-  const reloadModels = useStudioStore((state) => state.reloadModels);
+interface EndpointForm {
+  name: string;
+  baseUrl: string;
+  modelId: string;
+  apiKey: string;
+}
+
+const EMPTY_FORM: EndpointForm = { name: "", baseUrl: "", modelId: "", apiKey: "" };
+
+const formOf = (endpoint: EndpointInfo): EndpointForm => ({
+  name: endpoint.name ?? "",
+  baseUrl: endpoint.baseUrl,
+  modelId: endpoint.modelId,
+  apiKey: "",
+});
+
+/** 一个端点的表单：新增时是空表单，编辑时带上原值。密钥只发不收。 */
+const EndpointEditor = ({
+  endpoint,
+  onDone,
+}: {
+  /** null = 新增 */
+  endpoint: EndpointInfo | null;
+  onDone: () => void;
+}): JSX.Element => {
+  const createEndpoint = useStudioStore((state) => state.createEndpoint);
+  const updateEndpoint = useStudioStore((state) => state.updateEndpoint);
   const showToast = useStudioStore((state) => state.showToast);
-  const openSettings = useUiStore((state) => state.openSettings);
 
-  const custom = settings?.customEndpoint ?? null;
-  const [baseUrl, setBaseUrl] = useState(custom?.baseUrl ?? "");
-  const [modelId, setModelId] = useState(custom?.modelId ?? "");
-  const [apiKey, setApiKey] = useState("");
+  const [form, setForm] = useState<EndpointForm>(() => (endpoint ? formOf(endpoint) : EMPTY_FORM));
+  /** 编辑时勾了"清除密钥"：留空不再是保留，而是清掉（本地 keyless 端点） */
+  const [clearKey, setClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setBaseUrl(custom?.baseUrl ?? "");
-    setModelId(custom?.modelId ?? "");
-  }, [custom?.baseUrl, custom?.modelId]);
+  const patch = (key: keyof EndpointForm, value: string): void =>
+    setForm((current) => ({ ...current, [key]: value }));
 
-  const saveCustom = (): void => {
+  const submit = (): void => {
     setBusy(true);
     setError(null);
+    const input: EndpointInput = {
+      baseUrl: form.baseUrl.trim(),
+      modelId: form.modelId.trim(),
+      ...(form.name.trim() ? { name: form.name.trim() } : {}),
+      // 留空 = 保留已保存的密钥（编辑）/ 不设密钥（新增）；勾了清除才发空串
+      ...(clearKey ? { apiKey: "" } : form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+    };
     void (async () => {
       try {
-        await api.patchSettings({
-          customEndpoint: {
-            baseUrl: baseUrl.trim(),
-            modelId: modelId.trim(),
-            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-          },
-        });
-        setApiKey("");
-        await reloadModels();
-        showToast("自定义端点已保存");
+        if (endpoint) await updateEndpoint(endpoint.id, input);
+        else await createEndpoint(input);
+        showToast(endpoint ? "端点已保存" : "端点已添加");
+        onDone();
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       } finally {
@@ -281,110 +301,171 @@ const ModelsPage = (): JSX.Element => {
     })();
   };
 
-  const clearCustom = (): void => {
-    setBusy(true);
-    setError(null);
-    void (async () => {
-      try {
-        await api.patchSettings({ customEndpoint: null });
-        setBaseUrl("");
-        setModelId("");
-        setApiKey("");
-        await reloadModels();
-        showToast("自定义端点已移除");
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-      } finally {
-        setBusy(false);
-      }
-    })();
+  const id = endpoint ? `endpoint-${endpoint.id}` : "endpoint-new";
+  return (
+    <div className="endpoint-editor" data-endpoint-editor={endpoint?.id ?? "new"}>
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor={`${id}-name`}>名称（可选）</label>
+          <input
+            id={`${id}-name`}
+            value={form.name}
+            placeholder="例如 DeepSeek"
+            spellCheck={false}
+            onChange={(event) => patch("name", event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-model`}>模型 id</label>
+          <input
+            id={`${id}-model`}
+            value={form.modelId}
+            placeholder="例如 deepseek-chat"
+            spellCheck={false}
+            onChange={(event) => patch("modelId", event.target.value)}
+          />
+        </div>
+        <div className="field is-wide">
+          <label htmlFor={`${id}-url`}>接口地址（OpenAI 兼容）</label>
+          <input
+            id={`${id}-url`}
+            value={form.baseUrl}
+            placeholder="例如 https://api.deepseek.com/v1"
+            spellCheck={false}
+            onChange={(event) => patch("baseUrl", event.target.value)}
+          />
+        </div>
+        <div className="field is-wide">
+          <label htmlFor={`${id}-key`}>API 密钥</label>
+          <input
+            id={`${id}-key`}
+            type="password"
+            value={form.apiKey}
+            disabled={clearKey}
+            placeholder={
+              endpoint?.key.set ? `已保存（${endpoint.key.hint}）— 留空则保留` : "粘贴密钥；本地端点可留空"
+            }
+            spellCheck={false}
+            onChange={(event) => patch("apiKey", event.target.value)}
+          />
+          <span className="hint">密钥只写入本机 keys.json，接口不会回传。</span>
+          {endpoint?.key.set ? (
+            <label className="endpoint-clear-key">
+              <input
+                type="checkbox"
+                checked={clearKey}
+                onChange={(event) => setClearKey(event.target.checked)}
+              />
+              <span>清除已保存的密钥（本地端点不需要鉴权时用）</span>
+            </label>
+          ) : null}
+        </div>
+      </div>
+      <div className="detail-foot">
+        <button className="btn btn-sm" disabled={busy} onClick={onDone}>
+          取消
+        </button>
+        <span className="spacer" />
+        {error ? <span className="saved is-error">{error}</span> : null}
+        <button
+          className="btn btn-primary"
+          data-endpoint-save
+          disabled={busy || !form.baseUrl.trim() || !form.modelId.trim()}
+          onClick={submit}
+        >
+          {endpoint ? "保存" : "添加"}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const ModelsPage = (): JSX.Element => {
+  const endpoints = useStudioStore((state) => state.endpoints);
+  const models = useStudioStore((state) => state.models);
+  const settings = useStudioStore((state) => state.settings);
+  const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
+  const deleteEndpoint = useStudioStore((state) => state.deleteEndpoint);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  /** 正在编辑的端点 id；`"new"` = 新增；null = 都收起 */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const remove = (endpoint: EndpointInfo): void => {
+    setRemoving(endpoint.id);
+    void deleteEndpoint(endpoint.id)
+      .then(() => showToast(`已删除 ${endpoint.name ?? endpoint.modelId}`))
+      .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "删除失败"))
+      .finally(() => setRemoving(null));
   };
 
   return (
     <div className="settings-page" data-settings-page="models">
       <section className="settings-group">
-        <h3>可用模型</h3>
+        <h3>LLM 端点</h3>
         <p className="settings-note">
-          只列出凭据配好的厂商。密钥在「密钥」分区填；配好后新会话就能用，可用模型共 {models.length} 个。
+          模型完全由你自己配：填接口地址与模型 id，保存后新会话就能用。密钥只存在本机 keys.json，接口不会回传。
         </p>
-        <div className="provider-list" id="providerList">
-          {providers.map((provider) => (
-            <div className={`provider-row${provider.configured ? " is-on" : ""}`} key={provider.id}>
-              <div>
-                <b>{provider.name}</b>
-                <span>
-                  {provider.modelCount} 个模型
-                  {provider.baseUrl ? ` · ${provider.baseUrl}` : ""}
-                </span>
-              </div>
-              <span className="spacer" />
-              <span className={`key-state${provider.configured ? " is-set" : ""}`}>
-                {provider.configured ? `已配置（${provider.source ?? "凭据"}）` : "未配置"}
-              </span>
-              <button className="btn btn-sm" onClick={() => openSettings("keys")}>
-                {provider.configured ? "管理" : "配置"}
-              </button>
+        <div className="endpoint-list" id="endpointList">
+          {endpoints.map((endpoint) => (
+            <div className="endpoint-item" data-endpoint={endpoint.id} key={endpoint.id}>
+              {editing === endpoint.id ? (
+                <EndpointEditor endpoint={endpoint} onDone={() => setEditing(null)} />
+              ) : (
+                <div className="endpoint-row">
+                  <div className="endpoint-main">
+                    <b>{endpoint.name ?? endpoint.modelId}</b>
+                    <span>
+                      {endpoint.modelId} · {endpoint.baseUrl}
+                    </span>
+                  </div>
+                  <span className={`key-state${endpoint.key.set ? " is-set" : ""}`}>
+                    {endpoint.key.set ? `已保存（${endpoint.key.hint}）` : "无密钥"}
+                  </span>
+                  <button className="btn btn-sm" data-endpoint-manage={endpoint.id} onClick={() => setEditing(endpoint.id)}>
+                    管理
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    data-endpoint-remove={endpoint.id}
+                    disabled={removing === endpoint.id}
+                    onClick={() => remove(endpoint)}
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
             </div>
           ))}
-          {providers.length === 0 ? <p className="settings-note">正在读取厂商列表…</p> : null}
+          {endpoints.length === 0 ? (
+            <p className="settings-note" data-endpoint-empty>
+              还没有端点。点下面的「添加端点」配第一个。
+            </p>
+          ) : null}
         </div>
-      </section>
-
-      <section className="settings-group">
-        <h3>自定义端点（OpenAI 兼容）</h3>
-        <p className="settings-note">填接口地址与模型 id；密钥只写入本机 keys.json，接口不会回传。</p>
-        <div className="field-grid">
-          <div className="field is-wide">
-            <label>接口地址</label>
-            <input
-              id="customBaseUrl"
-              value={baseUrl}
-              placeholder="例如 https://api.example.com/v1"
-              spellCheck={false}
-              onChange={(event) => setBaseUrl(event.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>模型 id</label>
-            <input
-              id="customModelId"
-              value={modelId}
-              placeholder="例如 gpt-4o-mini"
-              spellCheck={false}
-              onChange={(event) => setModelId(event.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label>API 密钥</label>
-            <input
-              id="customApiKey"
-              type="password"
-              value={apiKey}
-              placeholder={custom ? "留空则保留已保存的密钥" : "粘贴密钥"}
-              spellCheck={false}
-              onChange={(event) => setApiKey(event.target.value)}
-            />
-          </div>
-        </div>
-        <div className="detail-foot">
-          <button className="btn btn-sm" id="customClear" disabled={busy || !custom} onClick={clearCustom}>
-            移除
+        {editing === "new" ? (
+          <EndpointEditor endpoint={null} onDone={() => setEditing(null)} />
+        ) : (
+          <button className="btn btn-sm" id="endpointAdd" onClick={() => setEditing("new")}>
+            <IconPlus size={13} />
+            <span>添加端点</span>
           </button>
-          <span className="spacer" />
-          {error ? <span className="saved is-error">{error}</span> : null}
-          <button className="btn btn-primary" id="customSave" disabled={busy || !baseUrl.trim() || !modelId.trim()} onClick={saveCustom}>
-            保存
-          </button>
-        </div>
+        )}
       </section>
 
       <section className="settings-group">
         <h3>默认模型</h3>
+        <p className="settings-note">新会话使用；可用模型共 {models.length} 个。</p>
         <div className="settings-rows">
           <div className="settings-row">
             <div>
               <b>新会话使用</b>
-              <span>{settings?.defaultModel ? `${settings.defaultModel.provider} / ${settings.defaultModel.model}` : "自动（第一个可用模型）"}</span>
+              <span>
+                {settings?.defaultModel
+                  ? `${settings.defaultModel.provider} / ${settings.defaultModel.model}`
+                  : "自动（第一个可用模型）"}
+              </span>
             </div>
             <div className="seg" id="defaultModelSeg">
               {models.slice(0, 4).map((model) => (
@@ -392,7 +473,7 @@ const ModelsPage = (): JSX.Element => {
                   key={`${model.provider}:${model.id}`}
                   className={settings?.defaultModel?.model === model.id ? "is-active" : undefined}
                   onClick={() => {
-                    void patchSettings(model.provider, model.id)
+                    void setDefaultModel(model.provider, model.id)
                       .then(() => showToast(`默认模型：${model.name}`))
                       .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "保存失败"));
                   }}
@@ -430,96 +511,7 @@ const NotWiredPage = ({ kind }: { kind: "agents" | "plugins" }): JSX.Element => 
 
 /* ───────── 密钥 ───────── */
 
-const ProviderKeyCard = ({ providerId, name }: { providerId: string; name: string }): JSX.Element => {
-  const setProviderKey = useStudioStore((state) => state.setProviderKey);
-  const clearProviderKey = useStudioStore((state) => state.clearProviderKey);
-  const showToast = useStudioStore((state) => state.showToast);
-
-  const [masked, setMasked] = useState<{ set: boolean; hint?: string }>({ set: false });
-  const [secret, setSecret] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const state = await api.getProviderKey(providerId);
-        if (!cancelled) setMasked({ set: state.set, ...(state.hint === undefined ? {} : { hint: state.hint }) });
-      } catch {
-        // 读不到就当未配置
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [providerId]);
-
-  const run = (task: () => Promise<unknown>, okText: string): void => {
-    setBusy(true);
-    setError(null);
-    void task()
-      .then(() => {
-        setSecret("");
-        showToast(okText);
-      })
-      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="key-card" data-provider-key={providerId}>
-      <div className="key-card-head">
-        <b>{name}</b>
-        <span className="spacer" />
-        {masked.set ? <span className="key-state is-set">已保存（{masked.hint}）</span> : <span className="key-state">未保存</span>}
-      </div>
-      <div className="key-field">
-        <label>API 密钥</label>
-        <input
-          data-key-secret={providerId}
-          type="password"
-          value={secret}
-          placeholder={masked.set ? `已保存（${masked.hint}）— 输入新值可替换` : "粘贴密钥"}
-          spellCheck={false}
-          onChange={(event) => setSecret(event.target.value)}
-        />
-      </div>
-      <div className="key-actions">
-        <button
-          className="btn btn-sm"
-          disabled={busy || !masked.set}
-          onClick={() =>
-            run(async () => {
-              await clearProviderKey(providerId);
-              setMasked({ set: false });
-            }, "密钥已清除")
-          }
-        >
-          清除
-        </button>
-        <span className="spacer" />
-        {error ? <span className="saved is-error">{error}</span> : null}
-        <button
-          className="btn btn-primary"
-          disabled={busy || !secret.trim()}
-          onClick={() =>
-            run(async () => {
-              const next = await setProviderKey(providerId, secret.trim());
-              // setState 在异步回调里要包 act（测试里会警告），这里直接同步设置
-              setMasked({ set: next.set, ...(next.hint === undefined ? {} : { hint: next.hint }) });
-            }, "密钥已保存")
-          }
-        >
-          保存
-        </button>
-      </div>
-    </div>
-  );
-};
-
 const KeysPage = (): JSX.Element => {
-  const providers = useStudioStore((state) => state.providers);
   const appKeys = useStudioStore((state) => state.appKeys);
   const updateAppKeys = useStudioStore((state) => state.updateAppKeys);
   const showToast = useStudioStore((state) => state.showToast);
@@ -536,18 +528,6 @@ const KeysPage = (): JSX.Element => {
     setUrls({ tts: appKeys.ttsUrl, search: appKeys.webSearchUrl });
     setHydrated(true);
   }, [appKeys, hydrated]);
-
-  const apiKeyProviders = providers.filter((provider) => provider.id !== "custom");
-  // 常用的国内厂商排前面，其余按名字
-  const preferred = ["anthropic", "openai", "minimax", "minimax-cn", "deepseek", "moonshotai", "moonshotai-cn", "zai", "qwen-token-plan-cn"];
-  apiKeyProviders.sort((a, b) => {
-    const ai = preferred.indexOf(a.id);
-    const bi = preferred.indexOf(b.id);
-    if (ai === -1 && bi === -1) return a.name.localeCompare(b.name);
-    if (ai === -1) return 1;
-    if (bi === -1) return -1;
-    return ai - bi;
-  });
 
   const saveGroup = (id: "tts" | "search"): void => {
     const keyField = id === "tts" ? "ttsKey" : "webSearchKey";
@@ -614,24 +594,14 @@ const KeysPage = (): JSX.Element => {
   return (
     <div className="settings-page" data-settings-page="keys">
       <p className="settings-intro">
-        密钥都只存在本机：模型厂商写在 <code>~/.flying-free/keys.json</code>，TTS / 联网搜索写在{" "}
-        <code>~/.flying-free/app-keys.json</code>（0600）。接口只回传"是否已保存"和末四位。
+        这里是 TTS 与联网搜索的 key + 地址，只存在本机 <code>~/.flying-free/app-keys.json</code>（0600）。
+        接口只回传"是否已保存"和末四位。LLM 的密钥跟着端点走，在「模型」分区配。
       </p>
-
-      <section className="settings-group">
-        <h3>模型厂商 API Key</h3>
-        <div className="keys-grid" id="providerKeysGrid">
-          {apiKeyProviders.slice(0, 12).map((provider) => (
-            <ProviderKeyCard key={provider.id} providerId={provider.id} name={provider.name} />
-          ))}
-          {apiKeyProviders.length === 0 ? <p className="settings-note">正在读取厂商列表…</p> : null}
-        </div>
-      </section>
 
       <section className="settings-group">
         <h3>独立服务密钥</h3>
         <p className="settings-note">
-          TTS 与联网搜索的 key + 地址。内核目前没有调用它们的工具，先按需保存，等对应工具接入后生效。
+          内核目前没有调用它们的工具，先按需保存，等对应工具接入后生效。
         </p>
         <div className="keys-grid" id="keysGrid">
           {groups.map((group) => (

@@ -26,7 +26,7 @@ const fakeFs = () =>
       return json({ path: `${body.path}/${body.name}` }, 201);
     }
     if (String(url) === "/api/settings" && init?.method === "PATCH") {
-      return json({ workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], customEndpoint: null });
+      return json({ workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], endpoints: [] });
     }
     if (String(url) === "/api/projects") return json({ projects: [] });
 
@@ -60,7 +60,7 @@ describe("CwdPicker", () => {
 
   test("打开时读当前目录，列出子目录并标出项目", async () => {
     ui(() => {
-      useStudioStore.setState({ settings: { workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], customEndpoint: null } });
+      useStudioStore.setState({ settings: { workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], endpoints: [] } });
       useUiStore.getState().openPicker("/work");
     });
     render(<CwdPicker />);

@@ -266,14 +266,24 @@ export interface AppSettings {
   projectId: string | null;
   defaultModel: { provider: string; model: string } | null;
   disabledTools: string[];
-  customEndpoint: {
-    baseUrl: string;
-    modelId: string;
-    modelName?: string;
-    contextWindow: number;
-    maxTokens: number;
-    reasoning: boolean;
-  } | null;
+  /** 用户自己配的 LLM 端点（设置 › 模型）；密钥在 keys.json 里 */
+  endpoints: LlmEndpoint[];
+}
+
+export interface LlmEndpoint {
+  id: string;
+  name?: string;
+  baseUrl: string;
+  modelId: string;
+  modelName?: string;
+  contextWindow: number;
+  maxTokens: number;
+  reasoning: boolean;
+}
+
+/** 端点 + 密钥状态（只回 `set` + 末四位）。 */
+export interface EndpointInfo extends LlmEndpoint {
+  key: MaskedSecret;
 }
 
 export interface MaskedSecret {
@@ -286,16 +296,6 @@ export interface MaskedAppKeys {
   ttsUrl: string;
   webSearchKey: MaskedSecret;
   webSearchUrl: string;
-}
-
-export interface ProviderInfo {
-  id: string;
-  name: string;
-  baseUrl?: string;
-  configured: boolean;
-  source?: string;
-  type?: string;
-  modelCount: number;
 }
 
 export interface ModelInfo {
@@ -313,7 +313,8 @@ export interface Bootstrap {
   projects: ProjectSummary[];
   project: ProjectSnapshot | null;
   models: ModelInfo[];
-  providers: ProviderInfo[];
+  /** 用户自己配的 LLM 端点 + 密钥掩码 */
+  endpoints: EndpointInfo[];
   appKeys: MaskedAppKeys;
   /** 内置工具目录（设置 › 常规 › 内置工具） */
   tools: { name: string; label: string; description: string }[];

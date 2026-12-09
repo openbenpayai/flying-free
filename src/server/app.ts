@@ -11,8 +11,10 @@
  * 创作台的数据面分三组：
  * - `/api/bootstrap`  一次性给全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 密钥掩码；
  * - `/api/projects/*` 项目快照、文件内容、选稿、重命名、归档；
- * - `/api/settings/*` 工作目录、目录浏览、模型厂商凭据、TTS / 联网搜索密钥、默认模型。
+ * - `/api/settings/*` 工作目录、目录浏览、LLM 端点、TTS / 联网搜索密钥、默认模型。
  * 密钥只写不读：接口回给前端的永远是 `set` + 末四位。
+ *
+ * 模型只来自用户自己配的 LLM 端点（设置 › 模型）：这里不注册任何内置厂商。
  */
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -27,10 +29,11 @@ import type { SessionEventEnvelope } from "../agent/events.ts";
 import {
   createModelRegistry,
   FileCredentialStore,
-  registerBuiltinProviders,
   registerCustomEndpoint,
+  registerEndpointProvider,
   toModelInfo,
   type CustomEndpointConfig,
+  type LlmEndpointConfig,
   type ModelInfo,
 } from "../agent/models.ts";
 import { loadSkills, type SkillIndex } from "../agent/skills/index.ts";
@@ -54,10 +57,11 @@ import {
 } from "./project.ts";
 import { HttpError, SessionRegistry, type SessionRegistryOptions } from "./registry.ts";
 import {
-  CUSTOM_PROVIDER_ID,
   defaultAppKeysFile,
+  isEndpointId,
   maskAppKeys,
   maskSecret,
+  nextEndpointId,
   readAppKeys,
   SettingsStore,
   updateAppKeys,
@@ -82,7 +86,7 @@ export interface ServerConfig {
   registry?: SessionRegistryOptions;
   keysFile?: string;
   skillsDir?: string;
-  /** 自定义 OpenAI 兼容端点（设置页填的那一套） */
+  /** 启动时直接注入一个端点（环境变量 / 测试）；设置里同名端点会被它覆盖 */
   customEndpoint?: CustomEndpointConfig;
   /** 测试用：注入现成的 Models */
   models?: MutableModels;
@@ -112,6 +116,56 @@ const errorResponse = (error: unknown): Response => {
   }
   if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return json({ error: message }, 404);
   return json({ error: message }, 500);
+};
+
+/** 端点请求体 → 配置（不含 id 与密钥）。字段不合法一律 400，绝不静默丢字段。 */
+const parseEndpointBody = (body: Record<string, unknown>): Omit<LlmEndpointConfig, "id"> => {
+  const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+  const modelId = typeof body.modelId === "string" ? body.modelId.trim() : "";
+  if (!baseUrl || !modelId) throw new HttpError(400, "接口地址与模型 id 不能为空");
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw new HttpError(400, "接口地址不是合法 URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new HttpError(400, "接口地址只支持 http / https");
+  }
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const modelName = typeof body.modelName === "string" ? body.modelName.trim() : "";
+  return {
+    baseUrl,
+    modelId,
+    ...(name ? { name } : {}),
+    ...(modelName ? { modelName } : {}),
+    contextWindow: Number(body.contextWindow) > 0 ? Number(body.contextWindow) : 128_000,
+    maxTokens: Number(body.maxTokens) > 0 ? Number(body.maxTokens) : 8192,
+    reasoning: body.reasoning === true,
+  };
+};
+
+/**
+ * 把设置里的端点列表同步进 models：新增 / 改动的重新注册，删掉的摘掉。
+ *
+ * 只动**自己注册过**的 provider（`owned`）：外部注入的 provider（测试的 faux、
+ * 启动时的环境变量端点）一律不碰，免得同步设置时把别人的 provider 删掉。
+ */
+export const createEndpointSync = (models: MutableModels, keepId?: string) => {
+  const owned = new Set<string>();
+  return (settings: AppSettings): void => {
+    const wanted = new Set(settings.endpoints.map((endpoint) => endpoint.id));
+    for (const id of [...owned]) {
+      if (wanted.has(id) || id === keepId) continue;
+      models.deleteProvider(id);
+      owned.delete(id);
+    }
+    for (const endpoint of settings.endpoints) {
+      if (endpoint.id === keepId) continue;
+      registerEndpointProvider(models, endpoint);
+      owned.add(endpoint.id);
+    }
+  };
 };
 
 /** tool_update 合并 + 背压：同 toolCallId 150ms 内的更新只发最后一条；队列积压时丢中间态。 */
@@ -206,50 +260,29 @@ export const createApp = (options: CreateAppOptions): Hono => {
     return { workCwd, projectDir };
   };
 
-  /** 同步设置里的自定义端点进 models（启动后改了设置就要重注册）。 */
-  const syncCustomEndpoint = async (settings: AppSettings): Promise<void> => {
-    if (!settings.customEndpoint) {
-      models.deleteProvider(CUSTOM_PROVIDER_ID);
-      return;
-    }
-    const credential = await credentials.read(CUSTOM_PROVIDER_ID);
-    registerCustomEndpoint(models, {
-      id: CUSTOM_PROVIDER_ID,
-      name: "自定义端点",
-      ...settings.customEndpoint,
-      apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "",
-    });
-  };
+  /** 启动时注入的端点（环境变量 / 测试）；设置里同 id 的端点不覆盖它。 */
+  const injectedEndpoint = options.customEndpoint;
 
-  /** 可用模型（厂商凭据配好的）。懒注册全部内置 provider，付一次 ~110ms。 */
+  /** 把设置里的端点列表同步进 models（每次读设置后调一次，保证 registry 与设置一致）。 */
+  const syncEndpoints = createEndpointSync(models, injectedEndpoint?.id);
+
+  /** 可用模型：用户端点各出一个模型。 */
   const availableModels = async (): Promise<ModelInfo[]> => {
-    await registerBuiltinProviders(models);
     const available = await models.getAvailable();
     const names = new Map(models.getProviders().map((provider) => [provider.id, provider.name]));
     return available.map((model) => toModelInfo(model, names.get(model.provider) ?? model.provider));
   };
 
-  const providerSummaries = async (): Promise<
-    { id: string; name: string; baseUrl?: string; configured: boolean; source?: string; type?: string; modelCount: number }[]
-  > => {
-    await registerBuiltinProviders(models);
-    const stored = new Map((await credentials.list()).map((item) => [item.providerId, item.type]));
-    return Promise.all(
-      models.getProviders().map(async (provider) => {
-        const check = await models.checkAuth(provider.id).catch(() => undefined);
-        const type = stored.get(provider.id);
-        return {
-          id: provider.id,
-          name: provider.name,
-          ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
-          configured: check !== undefined,
-          ...(check?.source === undefined ? {} : { source: check.source }),
-          ...(type === undefined ? {} : { type }),
-          modelCount: provider.getModels().length,
-        };
+  /** 端点列表 + 每个端点的密钥状态（只回 `set` + 末四位）。 */
+  const endpointSummaries = async (
+    settings: AppSettings,
+  ): Promise<(LlmEndpointConfig & { key: { set: boolean; hint?: string } })[]> =>
+    Promise.all(
+      settings.endpoints.map(async (endpoint) => {
+        const credential = await credentials.read(endpoint.id);
+        return { ...endpoint, key: maskSecret(credential?.type === "api_key" ? credential.key : undefined) };
       }),
     );
-  };
 
   app.onError((error) => errorResponse(error));
 
@@ -260,8 +293,9 @@ export const createApp = (options: CreateAppOptions): Hono => {
   app.get("/api/bootstrap", async (c) => {
     try {
       const settings = await settingsStore.read();
+      syncEndpoints(settings);
       const running = runningProjects();
-      const [projects, snapshot, modelsList, providers, appKeys] = await Promise.all([
+      const [projects, snapshot, modelsList, endpoints, appKeys] = await Promise.all([
         settings.workCwd
           ? listProjects(settings.workCwd, { sessionsRoot: projectsRoot, running })
           : Promise.resolve<ProjectSummary[]>([]),
@@ -269,7 +303,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
           ? readProjectSnapshot(settings.workCwd, settings.projectId, { sessionsRoot: projectsRoot, running })
           : Promise.resolve<ProjectSnapshot | null>(null),
         availableModels(),
-        providerSummaries(),
+        endpointSummaries(settings),
         readAppKeys(appKeysFile),
       ]);
       const active = snapshot?.project.id ?? settings.projectId ?? null;
@@ -283,7 +317,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         projects,
         project: snapshot,
         models: modelsList,
-        providers,
+        endpoints,
         appKeys: maskAppKeys(appKeys),
         tools: builtinToolCatalog(),
         sessionId: session?.sessionId ?? null,
@@ -331,42 +365,8 @@ export const createApp = (options: CreateAppOptions): Hono => {
       if ("disabledTools" in body && Array.isArray(body.disabledTools)) {
         patch.disabledTools = body.disabledTools.filter((item): item is string => typeof item === "string");
       }
-      if ("customEndpoint" in body) {
-        const value = body.customEndpoint;
-        if (value && typeof value === "object") {
-          const record = value as Record<string, unknown>;
-          const baseUrl = typeof record.baseUrl === "string" ? record.baseUrl.trim() : "";
-          const modelId = typeof record.modelId === "string" ? record.modelId.trim() : "";
-          if (!baseUrl || !modelId) throw new HttpError(400, "自定义端点需要接口地址与模型 id");
-          let parsed: URL;
-          try {
-            parsed = new URL(baseUrl);
-          } catch {
-            throw new HttpError(400, "接口地址不是合法 URL");
-          }
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-            throw new HttpError(400, "接口地址只支持 http / https");
-          }
-          patch.customEndpoint = {
-            baseUrl,
-            modelId,
-            ...(typeof record.modelName === "string" && record.modelName.trim()
-              ? { modelName: record.modelName.trim() }
-              : {}),
-            contextWindow: Number(record.contextWindow) > 0 ? Number(record.contextWindow) : 128_000,
-            maxTokens: Number(record.maxTokens) > 0 ? Number(record.maxTokens) : 8192,
-            reasoning: record.reasoning === true,
-          };
-          // 密钥走 keys.json（不进 settings.json）
-          if (typeof record.apiKey === "string" && record.apiKey.trim()) {
-            await credentials.setApiKey(CUSTOM_PROVIDER_ID, record.apiKey);
-          }
-        } else {
-          patch.customEndpoint = null;
-        }
-      }
       const next = await settingsStore.update(patch);
-      await syncCustomEndpoint(next);
+      syncEndpoints(next);
       return json(next);
     } catch (error) {
       return errorResponse(error);
@@ -395,51 +395,70 @@ export const createApp = (options: CreateAppOptions): Hono => {
     }
   });
 
-  /* ───────── 模型厂商凭据 ───────── */
+  /* ───────── LLM 端点（设置 › 模型）───────── */
 
-  app.get("/api/providers", async (c) => {
+  /** 端点列表 + 密钥状态（只回 `set` + 末四位）。 */
+  app.get("/api/endpoints", async (c) => {
     try {
-      return json({ providers: await providerSummaries() });
+      const settings = await settingsStore.read();
+      syncEndpoints(settings);
+      return json({ endpoints: await endpointSummaries(settings) });
     } catch (error) {
       return errorResponse(error);
     }
   });
 
-  app.get("/api/providers/:id/key", async (c) => {
+  /** 新增端点；`id` 省略时由名字生成，冲突自动加后缀。密钥只进 keys.json。 */
+  app.post("/api/endpoints", async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      const endpoint = parseEndpointBody(body);
+      const settings = await settingsStore.read();
+      const wanted = typeof body.id === "string" && body.id.trim() ? body.id.trim() : (endpoint.name ?? endpoint.modelId);
+      const id = nextEndpointId(wanted, settings.endpoints.map((item) => item.id));
+      const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+      if (apiKey) await credentials.setApiKey(id, apiKey);
+      const next = await settingsStore.update({ endpoints: [...settings.endpoints, { ...endpoint, id }] });
+      syncEndpoints(next);
+      return json({ endpoint: { ...endpoint, id, key: maskSecret(apiKey || undefined) } }, 201);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 改端点。`apiKey` 省略 = 保留原密钥；给空串 = 清除密钥（本地 keyless 端点）。 */
+  app.put("/api/endpoints/:id", async (c) => {
     try {
       const id = c.req.param("id");
+      const settings = await settingsStore.read();
+      if (!settings.endpoints.some((item) => item.id === id)) throw new HttpError(404, `没有这个端点：${id}`);
+      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      const endpoint = parseEndpointBody(body);
+      if (typeof body.apiKey === "string") await credentials.setApiKey(id, body.apiKey);
       const credential = await credentials.read(id);
-      const key = credential?.type === "api_key" ? credential.key : undefined;
-      return json({ provider: id, ...maskSecret(key), type: credential?.type });
+      const next = await settingsStore.update({
+        endpoints: settings.endpoints.map((item) => (item.id === id ? { ...endpoint, id } : item)),
+      });
+      syncEndpoints(next);
+      return json({ endpoint: { ...endpoint, id, key: maskSecret(credential?.type === "api_key" ? credential.key : undefined) } });
     } catch (error) {
       return errorResponse(error);
     }
   });
 
-  app.put("/api/providers/:id/key", async (c) => {
+  /** 删端点：设置里摘掉，keys.json 里的密钥一起清。默认模型指向它就一并清空。 */
+  app.delete("/api/endpoints/:id", async (c) => {
     try {
       const id = c.req.param("id");
-      const body = (await c.req.json().catch(() => ({}))) as { key?: unknown };
-      if (typeof body.key !== "string") return json({ error: "key 必须是字符串" }, 400);
-      if (body.key.trim()) {
-        const provider = models.getProvider(id);
-        if (!provider) throw new HttpError(404, `没有这个厂商：${id}`);
-        if (!provider.auth.apiKey) throw new HttpError(400, `${provider.name} 不支持 API Key 登录`);
-      }
-      await credentials.setApiKey(id, body.key);
-      return json({ provider: id, ...maskSecret(body.key.trim() || undefined) });
-    } catch (error) {
-      return errorResponse(error);
-    }
-  });
-
-  app.delete("/api/providers/:id/key", async (c) => {
-    try {
-      const id = c.req.param("id");
-      const credential = await credentials.read(id);
-      if (credential?.type === "oauth") throw new HttpError(409, `${id} 用的是 OAuth 登录，不是 API Key`);
+      const settings = await settingsStore.read();
+      if (!settings.endpoints.some((item) => item.id === id)) throw new HttpError(404, `没有这个端点：${id}`);
       await credentials.delete(id);
-      return json({ provider: id, set: false });
+      const next = await settingsStore.update({
+        endpoints: settings.endpoints.filter((item) => item.id !== id),
+        ...(settings.defaultModel?.provider === id ? { defaultModel: null } : {}),
+      });
+      syncEndpoints(next);
+      return json(next);
     } catch (error) {
       return errorResponse(error);
     }
@@ -447,6 +466,8 @@ export const createApp = (options: CreateAppOptions): Hono => {
 
   app.get("/api/models", async (c) => {
     try {
+      const settings = await settingsStore.read();
+      syncEndpoints(settings);
       return json({ models: await availableModels() });
     } catch (error) {
       return errorResponse(error);
@@ -739,7 +760,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         case "set_model": {
           if (!body.provider || !body.model) return json({ error: "provider 与 model 不能为空" }, 400);
           if (session.isRunning) return json({ error: "运行中不能切换模型" }, 409);
-          await registerBuiltinProviders(models);
+          syncEndpoints(await settingsStore.read());
           const model = models.getModel(body.provider, body.model);
           if (!model) return json({ error: `找不到模型 ${body.provider}/${body.model}` }, 404);
           session.setModel(model);
@@ -854,13 +875,9 @@ export const startServer = async (options: StartServerOptions = {}) => {
       const model = models.getModel(provider, modelId);
       if (model) return model;
     }
-    if (!provider) {
-      // 厂商未知时先把内置 provider 都注册上，再看谁配好了 key
-      await registerBuiltinProviders(models);
-    }
     const available = await models.getAvailable(provider);
     const model = available[0];
-    if (!model) throw new HttpError(400, `没有可用模型${provider ? `（${provider}）` : ""}；先在设置 › 密钥 里配好 key`);
+    if (!model) throw new HttpError(400, `没有可用模型${provider ? `（${provider}）` : ""}；先在设置 › 模型 里加一个 LLM 端点`);
     return model;
   };
 
@@ -875,19 +892,9 @@ export const startServer = async (options: StartServerOptions = {}) => {
     webDist: options.webDist ?? WEB_DIST,
   });
 
-  // 启动时把设置里的自定义端点注册进 models
-  const settings = await settingsStore.read();
-  if (options.customEndpoint) {
-    registerCustomEndpoint(models, options.customEndpoint);
-  } else if (settings.customEndpoint) {
-    const credential = await credentials.read(CUSTOM_PROVIDER_ID);
-    registerCustomEndpoint(models, {
-      id: CUSTOM_PROVIDER_ID,
-      name: "自定义端点",
-      ...settings.customEndpoint,
-      apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "",
-    });
-  }
+  // 启动时把设置里的端点注册进 models（createApp 内部每次读设置也会同步）
+  if (options.customEndpoint) registerCustomEndpoint(models, options.customEndpoint);
+  createEndpointSync(models, options.customEndpoint?.id)(await settingsStore.read());
 
   const server = serve({ fetch: app.fetch, port: options.port ?? 30140, hostname: options.hostname ?? "127.0.0.1" });
   return { app, server, registry, models, close: () => registry.closeAll() };

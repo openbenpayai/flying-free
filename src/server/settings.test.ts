@@ -8,10 +8,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   defaultSettings,
+  isEndpointId,
   maskAppKeys,
+  nextEndpointId,
   readAppKeys,
   readSettings,
   SettingsStore,
+  slugEndpointId,
   updateAppKeys,
 } from "./settings.ts";
 
@@ -40,7 +43,11 @@ test("解析：只认合法字段，非法值被丢掉", async () => {
       projectId: "p1",
       defaultModel: { provider: "anthropic", model: "claude" },
       disabledTools: ["bash", 42],
-      customEndpoint: { baseUrl: "https://x/v1", modelId: "m", contextWindow: -1, maxTokens: "abc" },
+      endpoints: [
+        { id: "deepseek", baseUrl: "https://x/v1", modelId: "m", contextWindow: -1, maxTokens: "abc" },
+        { id: "坏 id", baseUrl: "https://y/v1", modelId: "m" },
+        { id: "no-model", baseUrl: "https://z/v1" },
+      ],
       extra: "忽略",
     }),
     "utf8",
@@ -50,13 +57,53 @@ test("解析：只认合法字段，非法值被丢掉", async () => {
   assert.equal(settings.projectId, "p1");
   assert.deepEqual(settings.defaultModel, { provider: "anthropic", model: "claude" });
   assert.deepEqual(settings.disabledTools, ["bash"]);
-  assert.equal(settings.customEndpoint?.contextWindow, 128_000, "非法数值退回默认");
-  assert.equal(settings.customEndpoint?.maxTokens, 8192);
+  assert.equal(settings.endpoints.length, 1, "非法 id / 缺 modelId 的端点整条丢掉");
+  assert.equal(settings.endpoints[0]?.id, "deepseek");
+  assert.equal(settings.endpoints[0]?.contextWindow, 128_000, "非法数值退回默认");
+  assert.equal(settings.endpoints[0]?.maxTokens, 8192);
 
-  await writeFile(file, JSON.stringify({ defaultModel: { provider: "anthropic" }, customEndpoint: { baseUrl: "https://x" } }), "utf8");
+  await writeFile(file, JSON.stringify({ defaultModel: { provider: "anthropic" } }), "utf8");
   const partial = await readSettings(file);
   assert.equal(partial.defaultModel, null, "缺 model 就整条丢掉");
-  assert.equal(partial.customEndpoint, null, "缺 modelId 就整条丢掉");
+  assert.deepEqual(partial.endpoints, []);
+});
+
+test("迁移：旧版单个 customEndpoint 变成列表里的第一项", async () => {
+  const file = await tempFile("settings.json");
+  await writeFile(
+    file,
+    JSON.stringify({ customEndpoint: { baseUrl: "https://llm.example/v1", modelId: "my-model", contextWindow: 64_000 } }),
+    "utf8",
+  );
+  const settings = await readSettings(file);
+  assert.equal(settings.endpoints.length, 1);
+  assert.equal(settings.endpoints[0]?.id, "custom", "沿用 keys.json 里旧密钥的 provider id");
+  assert.equal(settings.endpoints[0]?.baseUrl, "https://llm.example/v1");
+  assert.equal(settings.endpoints[0]?.contextWindow, 64_000);
+
+  // 已经有 endpoints 时不再重复迁移
+  await writeFile(
+    file,
+    JSON.stringify({
+      customEndpoint: { baseUrl: "https://llm.example/v1", modelId: "my-model" },
+      endpoints: [{ id: "custom", baseUrl: "https://new.example/v1", modelId: "m2" }],
+    }),
+    "utf8",
+  );
+  const next = await readSettings(file);
+  assert.equal(next.endpoints.length, 1);
+  assert.equal(next.endpoints[0]?.baseUrl, "https://new.example/v1");
+});
+
+test("端点 id：slug 化 + 冲突加后缀", () => {
+  assert.equal(slugEndpointId("DeepSeek 官方"), "deepseek");
+  assert.equal(slugEndpointId("!!"), "llm");
+  assert.equal(nextEndpointId("DeepSeek", []), "deepseek");
+  assert.equal(nextEndpointId("DeepSeek", ["deepseek"]), "deepseek-2");
+  assert.equal(nextEndpointId("DeepSeek", ["deepseek", "deepseek-2"]), "deepseek-3");
+  assert.ok(isEndpointId("deepseek-2"));
+  assert.equal(isEndpointId("DeepSeek"), false, "大写不合法");
+  assert.equal(isEndpointId("-x"), false);
 });
 
 test("SettingsStore：合并写入、串行化、0600", async () => {

@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { SessionEventEnvelope } from "./events.ts";
-import { createModelRegistry, registerCustomEndpoint } from "./models.ts";
+import { createModelRegistry, registerBuiltinProviders, registerCustomEndpoint } from "./models.ts";
 import { Session } from "./session.ts";
 import { loadSkills } from "./skills/index.ts";
 import type { Model, MutableModels } from "./types.ts";
@@ -89,7 +89,9 @@ const main = async (): Promise<void> => {
       });
       model = models.getModel("cli-custom", flag("model") ?? "gpt-4o-mini");
     } else {
+      // 创作台只用自配端点；CLI 保留 `--provider anthropic` 这条调试路径（显式注册内置 provider）
       models = createModelRegistry();
+      await registerBuiltinProviders(models);
       const modelId = flag("model");
       model = modelId ? models.getModel(provider as string, modelId) : (await models.getAvailable(provider))[0];
     }

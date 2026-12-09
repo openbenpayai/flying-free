@@ -2,7 +2,7 @@
  * `studioStore.ts`：首屏 bootstrap、项目快照刷新（单飞 + 防过期）、工作目录、项目 CRUD、选稿、密钥。
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { bootstrapBody, json, projectSnapshot, projectSummary, stubFetch } from "../test/helpers.ts";
+import { bootstrapBody, endpoint, json, projectSnapshot, projectSummary, stubFetch } from "../test/helpers.ts";
 import { useStudioStore } from "./studioStore.ts";
 
 const store = () => useStudioStore.getState();
@@ -13,7 +13,7 @@ describe("studioStore", () => {
   });
 
   describe("bootstrap", () => {
-    test("一次性把设置 / 项目 / 模型 / 密钥 / 工具放进 store", async () => {
+    test("一次性把设置 / 项目 / 模型 / 端点 / 密钥 / 工具放进 store", async () => {
       stubFetch(() => json(bootstrapBody()));
       await store().bootstrap();
 
@@ -21,8 +21,9 @@ describe("studioStore", () => {
       expect(store().settings?.workCwd).toBe("/work");
       expect(store().projects).toHaveLength(1);
       expect(store().project?.project.id).toBe("p1");
-      expect(store().models[0]?.name).toBe("Claude");
-      expect(store().providers[0]?.configured).toBe(true);
+      expect(store().models[0]?.name).toBe("deepseek-chat");
+      expect(store().endpoints[0]?.id).toBe("deepseek");
+      expect(store().endpoints[0]?.key.set).toBe(true);
       expect(store().tools.map((tool) => tool.name)).toEqual(["read_file", "write_file"]);
     });
 
@@ -181,24 +182,32 @@ describe("studioStore", () => {
       expect(store().appKeys?.ttsKey).toEqual({ set: true, hint: "9999" });
     });
 
-    test("setProviderKey 后重拉模型与厂商列表", async () => {
+    test("增删改端点后重拉模型与端点列表", async () => {
       stubFetch(() => json(bootstrapBody()));
       await store().bootstrap();
 
-      const fetchMock = stubFetch((url) => {
-        if (String(url).endsWith("/key")) return json({ provider: "anthropic", set: true, hint: "abcd" });
+      const fetchMock = stubFetch((url, init) => {
         if (String(url) === "/api/models") return json({ models: [] });
-        if (String(url) === "/api/providers") return json({ providers: [] });
-        return json(bootstrapBody());
+        if (String(url) === "/api/endpoints" && (init?.method ?? "GET") === "GET") return json({ endpoints: [endpoint()] });
+        return json({ endpoint: endpoint({ modelId: "deepseek-reasoner" }) });
       });
 
-      const masked = await store().setProviderKey("anthropic", "sk-abcd");
-      expect(masked).toEqual({ provider: "anthropic", set: true, hint: "abcd" });
+      const created = await store().createEndpoint({ baseUrl: "https://api.deepseek.com/v1", modelId: "deepseek-chat" });
+      expect(created.modelId).toBe("deepseek-reasoner");
       expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
-        "/api/providers/anthropic/key",
+        "/api/endpoints",
         "/api/models",
-        "/api/providers",
+        "/api/endpoints",
       ]);
+      expect(store().endpoints[0]?.id).toBe("deepseek");
+
+      stubFetch((url) => {
+        if (String(url) === "/api/models") return json({ models: [] });
+        if (String(url) === "/api/endpoints") return json({ endpoints: [] });
+        return json(bootstrapBody().settings);
+      });
+      await store().deleteEndpoint("deepseek");
+      expect(store().endpoints).toHaveLength(0);
     });
   });
 

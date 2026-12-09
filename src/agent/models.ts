@@ -1,17 +1,16 @@
 /**
- * 模型目录与鉴权：整体交给 pi-ai。我们只提供凭据存储（keys.json）和自定义端点的装配。
+ * 模型目录与鉴权：整体交给 pi-ai。我们只提供凭据存储（keys.json）和用户端点的装配。
+ *
+ * **不注册任何内置厂商**：模型从哪来完全由用户在「设置 › 模型」里自己配（地址 + 模型 id + 密钥），
+ * 这里只负责把这些端点装进 registry。`registerBuiltinProviders` 只给 CLI（`--provider anthropic`）用。
  *
  * 只走子路径 import，避免把全部 provider 目录拉进 bundle（agent-design-v1 §3.3）。
- * 例外是 `registerBuiltinProviders`（设置 › 模型 要列出真实目录），它走 `providers/all`——
- * 实测全量 import + 构造 43 个 provider 约 110ms，且是懒加载（第一次列模型才付这个代价）。
  */
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
-import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
-import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import type { ClientIdentity, Credential, CredentialStore, Model, MutableModels, Provider } from "./types.ts";
 
 export const defaultKeysFile = (): string => join(homedir(), ".flying-free", "keys.json");
@@ -106,19 +105,15 @@ export interface ModelRegistryOptions {
   identity?: ClientIdentity;
 }
 
-export const createModelRegistry = (options: ModelRegistryOptions = {}): MutableModels => {
-  const models = createModels({
+export const createModelRegistry = (options: ModelRegistryOptions = {}): MutableModels =>
+  createModels({
     credentials: new FileCredentialStore(options.keysFile ?? defaultKeysFile()),
     ...(options.identity === undefined ? {} : { identity: options.identity }),
   });
-  models.setProvider(anthropicProvider());
-  models.setProvider(openaiProvider());
-  return models;
-};
 
 let builtinProvidersPromise: Promise<Provider[]> | undefined;
 
-/** pi-ai 自带的全部 provider（43 个）。懒加载：只有列模型 / 解析 provider 时才 import。 */
+/** pi-ai 自带的全部 provider（43 个）。懒加载：只有 CLI 显式 `--provider` 时才 import。 */
 export const loadBuiltinProviders = async (): Promise<Provider[]> => {
   builtinProvidersPromise ??= import("@earendil-works/pi-ai/providers/all").then((module) => module.builtinProviders());
   try {
@@ -130,8 +125,8 @@ export const loadBuiltinProviders = async (): Promise<Provider[]> => {
 };
 
 /**
- * 把 pi-ai 的全部内置 provider 注册进 registry（设置 › 模型 要按厂商列模型）。
- * 已注册的同 id provider 会被覆盖——内置定义与 CLI 保持一致，不留旧副本。
+ * 把 pi-ai 的全部内置 provider 注册进 registry。**只给 CLI 用**（`--provider anthropic`）；
+ * 服务端不调用——创作台的模型完全来自「设置 › 模型」里用户自己配的端点。
  */
 export const registerBuiltinProviders = async (models: MutableModels): Promise<Provider[]> => {
   const providers = await loadBuiltinProviders();
@@ -139,11 +134,11 @@ export const registerBuiltinProviders = async (models: MutableModels): Promise<P
   return providers;
 };
 
-export interface CustomEndpointConfig {
+/** 一个用户自己配的 LLM 端点（设置 › 模型）。密钥不在这里，在 keys.json。 */
+export interface LlmEndpointConfig {
   id: string;
   name?: string;
   baseUrl: string;
-  apiKey: string;
   modelId: string;
   modelName?: string;
   contextWindow: number;
@@ -151,7 +146,49 @@ export interface CustomEndpointConfig {
   reasoning?: boolean;
 }
 
-/** 用户在设置页填的 baseURL + 模型名：OpenAI 兼容端点。 */
+export interface CustomEndpointConfig extends LlmEndpointConfig {
+  apiKey: string;
+}
+
+const endpointModel = (config: LlmEndpointConfig) => ({
+  id: config.modelId,
+  name: config.modelName ?? config.modelId,
+  api: "openai-completions" as const,
+  provider: config.id,
+  baseUrl: config.baseUrl,
+  reasoning: config.reasoning ?? false,
+  input: ["text", "image"] as ("text" | "image")[],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: config.contextWindow,
+  maxTokens: config.maxTokens,
+});
+
+/**
+ * 端点 provider：密钥在**请求时**从凭据存储读，改密钥不用重新注册。
+ * 没存密钥也算"已配置"（本地 keyless 端点），只是请求不带鉴权头。
+ */
+export const registerEndpointProvider = (models: MutableModels, config: LlmEndpointConfig): void => {
+  models.setProvider(
+    createProvider({
+      id: config.id,
+      ...(config.name === undefined ? {} : { name: config.name }),
+      baseUrl: config.baseUrl,
+      auth: {
+        apiKey: {
+          name: "API Key",
+          resolve: async ({ credential }) => ({
+            auth: { apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "" },
+            source: "设置 › 模型",
+          }),
+        },
+      },
+      models: [endpointModel(config)],
+      api: { "openai-completions": openaiCompletions },
+    }),
+  );
+};
+
+/** 密钥直接给定的端点（CLI 的 `--base-url`、服务端的环境变量端点）。 */
 export const registerCustomEndpoint = (models: MutableModels, config: CustomEndpointConfig): void => {
   models.setProvider(
     createProvider({
@@ -164,20 +201,7 @@ export const registerCustomEndpoint = (models: MutableModels, config: CustomEndp
           resolve: async () => ({ auth: { apiKey: config.apiKey }, source: "flying-free 设置页" }),
         },
       },
-      models: [
-        {
-          id: config.modelId,
-          name: config.modelName ?? config.modelId,
-          api: "openai-completions",
-          provider: config.id,
-          baseUrl: config.baseUrl,
-          reasoning: config.reasoning ?? false,
-          input: ["text", "image"],
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          contextWindow: config.contextWindow,
-          maxTokens: config.maxTokens,
-        },
-      ],
+      models: [endpointModel(config)],
       api: { "openai-completions": openaiCompletions },
     }),
   );

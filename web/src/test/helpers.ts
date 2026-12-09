@@ -9,6 +9,7 @@ import type { ChatItem, SessionViewState, ToolCard } from "../store/eventReducer
 import type {
   AppSettings,
   AssistantBlock,
+  EndpointInfo,
   ProjectFile,
   ProjectSnapshot,
   ProjectSummary,
@@ -152,7 +153,20 @@ export const settings = (patch: Partial<AppSettings> = {}): AppSettings => ({
   projectId: "p1",
   defaultModel: null,
   disabledTools: [],
-  customEndpoint: null,
+  endpoints: [],
+  ...patch,
+});
+
+/** 一个已配好的 LLM 端点（设置 › 模型）。 */
+export const endpoint = (patch: Partial<EndpointInfo> = {}): EndpointInfo => ({
+  id: "deepseek",
+  name: "DeepSeek",
+  baseUrl: "https://api.deepseek.com/v1",
+  modelId: "deepseek-chat",
+  contextWindow: 128_000,
+  maxTokens: 8192,
+  reasoning: false,
+  key: { set: true, hint: "abcd" },
   ...patch,
 });
 
@@ -257,8 +271,8 @@ export const bootstrapBody = (patch: Record<string, unknown> = {}) => ({
   settings: settings(),
   projects: [projectSummary()],
   project: projectSnapshot(),
-  models: [{ provider: "anthropic", providerName: "Anthropic", id: "claude", name: "Claude", baseUrl: "https://api.anthropic.com", contextWindow: 200_000, maxTokens: 8192 }],
-  providers: [{ id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", configured: true, source: "stored credential", type: "api_key", modelCount: 18 }],
+  models: [{ provider: "deepseek", providerName: "DeepSeek", id: "deepseek-chat", name: "deepseek-chat", baseUrl: "https://api.deepseek.com/v1", contextWindow: 128_000, maxTokens: 8192 }],
+  endpoints: [endpoint()],
   appKeys: { ttsKey: { set: false }, ttsUrl: "", webSearchKey: { set: false }, webSearchUrl: "" },
   tools: [
     { name: "read_file", label: "读取文件", description: "读文本或图片" },

@@ -146,7 +146,7 @@ describe("Composer", () => {
     expect(useStudioStore.getState().toast).toBe("默认模型：GPT-5");
   });
 
-  test("没有可用模型：提示去设置密钥", async () => {
+  test("没有可用模型：提示去配置模型", async () => {
     const user = userEvent.setup();
     seedModels({ models: [] });
     render(<Composer />);
@@ -155,9 +155,9 @@ describe("Composer", () => {
     await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
     expect(screen.getByText("还没有可用的模型")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "去设置密钥" }));
+    await user.click(screen.getByRole("button", { name: "去配置模型" }));
     expect(useUiStore.getState().settingsOpen).toBe(true);
-    expect(useUiStore.getState().settingsTab).toBe("keys");
+    expect(useUiStore.getState().settingsTab).toBe("models");
   });
 
   test("会话换了模型后按钮跟着变", () => {

@@ -2,7 +2,7 @@
  * 全局设置：`~/.flying-free/settings.json`（不含任何密钥）。
  *
  * 密钥分两处存，都不在这个文件里：
- * - 模型厂商凭据 → `keys.json`（pi-ai 的 CredentialStore，按 provider 一份）；
+ * - LLM 端点的 API Key → `keys.json`（pi-ai 的 CredentialStore，按端点 id 一份）；
  * - TTS / 联网搜索的 key → `app-keys.json`（0600）。
  *
  * 读不到 / 坏掉一律退回默认值，绝不让服务起不来。
@@ -10,13 +10,13 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import type { CustomEndpointConfig } from "../agent/models.ts";
+import type { LlmEndpointConfig } from "../agent/models.ts";
 
 export const defaultSettingsFile = (): string => join(homedir(), ".flying-free", "settings.json");
 export const defaultAppKeysFile = (): string => join(homedir(), ".flying-free", "app-keys.json");
 
-/** 自定义 OpenAI 兼容端点在 keys.json 里的 provider id。 */
-export const CUSTOM_PROVIDER_ID = "custom";
+/** 旧版单端点在 keys.json 里的 provider id；迁移成列表后不再使用。 */
+export const LEGACY_CUSTOM_PROVIDER_ID = "custom";
 
 export interface ModelRef {
   provider: string;
@@ -32,8 +32,8 @@ export interface AppSettings {
   defaultModel: ModelRef | null;
   /** 新会话停用的工具名 */
   disabledTools: string[];
-  /** 自定义 OpenAI 兼容端点（apiKey 在 keys.json 里） */
-  customEndpoint: Omit<CustomEndpointConfig, "apiKey" | "id"> | null;
+  /** 用户自己配的 LLM 端点（设置 › 模型）；apiKey 在 keys.json 里 */
+  endpoints: LlmEndpointConfig[];
 }
 
 export const defaultSettings = (): AppSettings => ({
@@ -41,7 +41,7 @@ export const defaultSettings = (): AppSettings => ({
   projectId: null,
   defaultModel: null,
   disabledTools: [],
-  customEndpoint: null,
+  endpoints: [],
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -53,12 +53,57 @@ const str = (value: unknown): string | undefined =>
 const num = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 
+/** 端点 id 只允许 `[a-z0-9-]`：它同时是 keys.json 的键与 URL 片段。 */
+export const isEndpointId = (value: string): boolean => /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+
+/** 把任意名字压成合法端点 id（`DeepSeek 官方` → `deepseek`）；压不出就用 `llm`。 */
+export const slugEndpointId = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/g, "") || "llm";
+
+/** 在已有 id 里找一个没被占用的：冲突就加 `-2`、`-3`…… */
+export const nextEndpointId = (wanted: string, taken: Iterable<string>): string => {
+  const used = new Set(taken);
+  const base = slugEndpointId(wanted);
+  if (!used.has(base)) return base;
+  for (let index = 2; index < 1000; index++) {
+    const candidate = `${base}-${index}`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+};
+
+const parseEndpoint = (value: unknown): LlmEndpointConfig | null => {
+  if (!isRecord(value)) return null;
+  const id = str(value.id);
+  const baseUrl = str(value.baseUrl);
+  const modelId = str(value.modelId);
+  if (!id || !isEndpointId(id) || !baseUrl || !modelId) return null;
+  const modelName = str(value.modelName);
+  return {
+    id,
+    baseUrl,
+    modelId,
+    ...(modelName === undefined ? {} : { modelName }),
+    contextWindow: num(value.contextWindow, 128_000),
+    maxTokens: num(value.maxTokens, 8192),
+    reasoning: value.reasoning === true,
+  };
+};
+
 const parseSettings = (parsed: unknown): AppSettings => {
   if (!isRecord(parsed)) return defaultSettings();
   const model = isRecord(parsed.defaultModel) ? parsed.defaultModel : undefined;
-  const custom = isRecord(parsed.customEndpoint) ? parsed.customEndpoint : undefined;
-  const baseUrl = str(custom?.baseUrl);
-  const modelId = str(custom?.modelId);
+  // 旧版的单个 customEndpoint 迁移成列表里的第一项
+  const legacy = parseEndpoint({ id: LEGACY_CUSTOM_PROVIDER_ID, ...(isRecord(parsed.customEndpoint) ? parsed.customEndpoint : {}) });
+  const endpoints = (Array.isArray(parsed.endpoints) ? parsed.endpoints : [])
+    .map(parseEndpoint)
+    .filter((item): item is LlmEndpointConfig => item !== null);
+  if (legacy && !endpoints.some((item) => item.id === legacy.id)) endpoints.unshift(legacy);
   return {
     workCwd: str(parsed.workCwd) ?? null,
     projectId: str(parsed.projectId) ?? null,
@@ -69,17 +114,7 @@ const parseSettings = (parsed: unknown): AppSettings => {
     disabledTools: Array.isArray(parsed.disabledTools)
       ? parsed.disabledTools.filter((item): item is string => typeof item === "string")
       : [],
-    customEndpoint:
-      custom && baseUrl && modelId
-        ? {
-            baseUrl,
-            modelId,
-            ...(str(custom.modelName) === undefined ? {} : { modelName: str(custom.modelName) as string }),
-            contextWindow: num(custom.contextWindow, 128_000),
-            maxTokens: num(custom.maxTokens, 8192),
-            reasoning: custom.reasoning === true,
-          }
-        : null,
+    endpoints,
   };
 };
 
