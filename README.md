@@ -42,7 +42,10 @@ key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key
 | --- | --- |
 | 对话流（发消息 / SSE / 停止 / `ask_choice` 选择卡 / 工具卡片 / thinking / 压缩提示 / 重试与错误行） | **真实**：`sessionStore` + `sse.ts` + `eventReducer.ts` |
 | 运行状态、阶段条、模型名 | **真实**：`run_start` / `run_end` / `stage_changed` |
-| 资料 / 选稿 / 文件 / 原始数据 / 导出进度 / 设置 / 工作目录选择器 / 项目列表 | 仍是原型演示数据（`web/src/data/demo.ts`），顶栏「演示」可切四个状态 |
+| 项目列表 / 资料 / 选稿 / 文件树 / 原始数据 / 画布预览（页面 + 成片）/ 阶段条 | **真实**：读项目目录里的 `research.json` · `drafts.json` · `workflow-state.json` · 文件树（`/api/projects/*`） |
+| 设置 › 模型（厂商 / 凭据状态 / 自定义端点 / 默认模型）· 密钥（厂商 API Key + TTS / 联网搜索）· 常规 › 内置工具 | **真实**：写 `~/.flying-free/settings.json` / `keys.json` / `app-keys.json` |
+| 工作目录选择器 / 首次引导 | **真实**：`/api/fs/dirs` 浏览本机目录 |
+| 设置 › 子代理 / 插件、导出进度 | 未接入（入口保留并明确标注；导出只提供 mp4 下载或把需求发给 agent） |
 | 主题（14 套）、发送按键 | **真实**：写 localStorage，即时生效 |
 
 会话 id 记在 localStorage，刷新页面接着同一个会话；服务端回收（404）后自动新建。
@@ -59,9 +62,34 @@ key 放 `~/.flying-free/keys.json`（0600，`{"anthropic":{"type":"api_key","key
 | POST | `/api/sessions/:id/actions` | `{ type: "compact" }` / `{ type: "set_stage", stage, instruction }` |
 | DELETE | `/api/sessions/:id` | 回收会话（flush JSONL） |
 | GET | `/api/sessions/:id/events` | SSE：`data: {id, sessionId, ts, event}`，`Last-Event-ID` 续传，缺口发 `reset` |
+| POST | `/api/sessions/:id/actions` | 另有 `{ type: "set_model", provider, model }`（运行中 409） |
+| GET | `/api/bootstrap` | 首屏全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 厂商 + 密钥掩码 + 工具目录 + 当前会话 id |
+| GET / PATCH | `/api/settings` | 读写全局设置（工作目录 / 当前项目 / 默认模型 / 停用工具 / 自定义端点） |
+| GET / POST | `/api/fs/dirs` | 目录浏览与新建（工作目录选择器） |
+| GET | `/api/projects` · `/api/projects/:id` | 项目列表（`?archived=1` 含归档）· 项目快照 |
+| POST | `/api/projects` | 新建项目（只建目录 + 元信息，会话在第一次发消息时才建） |
+| PATCH | `/api/projects/:id` | 重命名 / 归档 |
+| POST | `/api/projects/:id/drafts/select` | 选稿写回 `drafts.json`（agent 下一轮读它） |
+| GET | `/api/projects/:id/files/content?path=` | 项目内文本文件内容（原始数据抽屉） |
+| GET | `/api/projects/:id/raw/*` | 项目内静态资源（iframe 预览 / `<video>` / 下载），路径经守卫 |
+| GET / PUT / DELETE | `/api/providers/:id/key` | 模型厂商 API Key：只回 `set` + 末四位 |
+| GET | `/api/providers` · `/api/models` | 厂商与凭据状态 · 凭据配好的模型 |
+| GET / PUT | `/api/settings/keys` | TTS / 联网搜索的 key + 地址（同样只回末四位） |
 
 SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_update` 服务端合并 150ms、
 积压时丢中间态；没有订阅者且空闲 30 分钟的会话自动回收。
+
+项目目录约定（一个项目 = 工作目录下一个文件夹）：
+
+```text
+<workCwd>/<projectId>/              产物：index.html · research.json · drafts.json · workflow-state.json · assets/ …
+<workCwd>/<projectId>/.project.json 项目元信息（标题、归档）；点开头，文件面板不显示
+~/.flying-free/projects/<projectId>/sessions/*.jsonl   会话记录（不放进项目目录，agent 看不到）
+```
+
+agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `project_changed`，前端据此重拉快照（不轮询）。
+阶段以 `workflow-state.json` 为准，但会**与磁盘产物对账**：有 `index.html` 就算到「预览」，agent 忘了改状态文件也不会停在第一步。
+密钥只写不读：接口回给前端的永远是 `set` + 末四位。
 
 ## 模块
 
@@ -74,15 +102,15 @@ SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_upd
 | `src/agent/compaction.ts` | `buildView` 纯函数 + 切点选择 + 摘要调用（`retryAssistantCall`） |
 | `src/agent/prompt.ts` | 稳定前缀、`sections.stage`、`<project_state>` 渲染 |
 | `src/agent/stream.ts` | 唯一 provider 侧代码：包一层 `streamFn`（temperature / maxTokens / cacheRetention / timeout / retries / fetch），失败编码进流 |
-| `src/agent/models.ts` | `createModelRegistry`（Anthropic + OpenAI）、`keys.json` 的 `CredentialStore`、自定义 OpenAI 兼容端点 |
+| `src/agent/models.ts` | `createModelRegistry`（Anthropic + OpenAI）、`keys.json` 的 `CredentialStore`、全部内置 provider 的懒注册（设置 › 模型要列真实目录）、自定义 OpenAI 兼容端点 |
 | `src/agent/retry.ts` | 回合级重试 / 溢出 / 不可重试的判定与退避 |
 | `src/agent/events.ts` | pi 的 10 种事件 → 我们的 SSE 协议；`SessionBus`（单调 id、2000 条缓冲、`Last-Event-ID` 续传） |
 | `src/agent/tools/` | 路径守卫、并发闸门、fs 四个、`ask_choice`（挂起等用户）、`read_skill` |
 | `src/agent/skills/` | 扫描 `SKILL.md`、frontmatter、内容 hash、技能索引 |
-| `src/server/` | Hono 壳：REST 路由、SSE（合并 / 背压 / 心跳 / 续传）、会话注册表与空闲回收、托管 `web/dist` |
-| `web/src/store/` | 前端会话层：`protocol.ts`（协议类型）· `api.ts` · `sse.ts` · `eventReducer.ts`（seq 幂等 / toolCallId 聚合 / transcript 重建）· `sessionStore.ts` · `uiStore.ts` |
+| `src/server/` | Hono 壳：`app.ts`（REST 路由 / SSE 合并 / 背压 / 心跳 / 续传 / 托管 `web/dist`）· `registry.ts`（会话注册表与空闲回收）· `project.ts`（项目目录读取、阶段对账、文件树）· `settings.ts`（全局设置 + 密钥掩码）· `dirs.ts`（目录浏览） |
+| `web/src/store/` | 三个 store：`sessionStore`（会话链路）· `studioStore`（项目 / 设置 / 模型 / 密钥，接 `/api/bootstrap`）· `uiStore`（纯界面状态 + 本机偏好）· `protocol.ts` · `api.ts` · `sse.ts` · `eventReducer.ts` |
 | `web/src/studio/` | 三栏：`sidebar` 项目栏 · `stage` 阶段条 · `chat` 对话流与输入台 · `bench` 工作台（预览 / 资料 / 选稿 / 文件 / 导出 / 放大预览） |
-| `web/src/settings/` | `SettingsDialog`（常规 / 模型 / 子代理 / 插件 / 密钥）· `CwdPicker`（工作目录选择器 + 首次引导） |
+| `web/src/settings/` | `SettingsDialog`（常规 / 模型 / 子代理 / 插件 / 密钥；后两个标注未接入）· `CwdPicker`（真实目录浏览 + 首次引导） |
 | `web/src/styles/` | 原型的 `tokens.css` / `studio.css` / `panels.css` 原样搬入，末尾追加会话接线新增的样式 |
 | `web/src/test/` | 前端测试环境：`setup.ts`（jsdom 补丁 + store 复位）· `helpers.ts`（构造器、假 `EventSource` / `fetch`） |
 
@@ -90,13 +118,16 @@ SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_upd
 
 | 命令 | 框架 | 用例 |
 | --- | --- | --- |
-| `npm run test:agent` | Node 自带 test runner（`src/**/*.test.ts`） | 58 |
-| `npm run test:web` | Vitest + jsdom + Testing Library（`web/src/**/*.test.{ts,tsx}`） | 234 |
-| `npm test` | 上面两段依次跑 | 292 |
+| `npm run test:agent` | Node 自带 test runner（`src/**/*.test.ts`） | 85 |
+| `npm run test:web` | Vitest + jsdom + Testing Library（`web/src/**/*.test.{ts,tsx}`） | 261 |
+| `npm test` | 上面两段依次跑 | 346 |
 
 前端测试覆盖：整棵树冒烟与发消息端到端、输入台 / 选择卡 / 工具卡片 / 对话流 / 阶段条 / 工作台各面板 / 设置 / 目录选择器的渲染与交互，
-以及 `sessionStore` / `sse` / `api` / `uiStore` / `eventReducer` 的边界（幂等、乱序、乐观发送不自动重发、对账单飞、断线判定）。
+以及 `sessionStore` / `studioStore` / `sse` / `api` / `uiStore` / `eventReducer` 的边界（幂等、乱序、乐观发送不自动重发、对账单飞、断线判定、快照刷新单飞）。
+服务端新增 `project.test.ts`（产物解析 / 阶段对账 / 文件树 / 项目列表）、`settings.test.ts`、`dirs.test.ts`、`api.test.ts`（真起 HTTP 跑数据面）。
 清单与测试暴露出的实现问题见 [docs/front-design.md §9](docs/front-design.md)。
+
+> 跑前端测试需要 Node 能加载 rolldown 的原生 binding（macOS 上签名不匹配时换用本机 Node 22 即可）。
 
 ## 与 agent-design-v1 的两处补全
 
@@ -107,6 +138,9 @@ SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_upd
 
 - 真实厂商请求的验证（第 7 步只跑到本地假端点；两条适配器路径、鉴权、usage / cost、429 重试都已验证，缺一次真 key 的端到端）。
 - studio / web 工具、`spawn_subagents`、阶段状态机（`guard` 与 `projectState` 已经是它的注入点）。
-- 前端的资料 / 选稿 / 文件 / 导出 / 设置 / 工作目录 / 项目列表还吃演示数据，等后端补上对应接口与事件（`research_updated`、`file_changed`、`export_*`）。
+- HTML→MP4 的**导出**没有接：内核没有无头浏览器 / ffmpeg，导出卡只提供 mp4 下载，或把需求发给 agent。
+- 设置里的「子代理」「插件」两个分区保留但未接入（内核没有 `spawn_subagents` / 插件机制）。
+- TTS / 联网搜索的密钥已能保存，但内核还没有调用它们的工具。
+- 附件上传（`/api/studio/assets`）与登录 / i18n 没做。
 - front-design-v0 里与原型冲突的几处按原型保留：页签是 画布 / 资料 / 选稿 / 文件（不是 预览 / 文件 / 版本），阶段条可点，14 套主题，设置五分区；登录与 i18n 没做。
 - 前端只有 jsdom 行为测试，**没有截图 / 视觉回归**；待补清单见 [docs/front-design.md §9.5](docs/front-design.md)。

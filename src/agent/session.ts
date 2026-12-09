@@ -44,6 +44,8 @@ export interface SessionOptions {
   sessionId: string;
   projectId: string;
   projectDir: string;
+  /** 项目所在的工作目录（创作台顶栏那个）；会话只用来把项目和列表对上 */
+  workCwd?: string | null;
   /** 默认 `~/.flying-free/projects/<projectId>/sessions` */
   sessionsDir?: string;
   model: Model<Api>;
@@ -54,6 +56,8 @@ export interface SessionOptions {
   streamDefaults?: StreamDefaults;
   /** 不给就用 createTools()（fs 四个 + ask_choice + read_skill） */
   tools?: StudioTool<any>[];
+  /** 停用的工具名（设置 › 常规 › 内置工具）；从默认工具集里剔掉 */
+  disabledTools?: readonly string[];
   skills?: SkillIndex;
   /** 不给就用 buildStablePrefix({ skills }) */
   systemPrompt?: string;
@@ -63,8 +67,8 @@ export interface SessionOptions {
   maxToolOutputChars?: number;
   /** 回合级重试预算；默认 3 次、base 1s、上限 60s */
   retry?: Partial<RetryPolicy>;
-  /** 每轮渲染 `<project_state>`；默认只带阶段名 */
-  projectState?: () => ProjectState;
+  /** 每轮渲染 `<project_state>`；默认只带阶段名。可以是异步的（读磁盘上的项目文件）。 */
+  projectState?: () => ProjectState | Promise<ProjectState>;
   guard?: ToolGuard;
   busCapacity?: number;
   /** 录制 fixture / 排障用：请求体、响应头、厂商原始流事件 */
@@ -97,10 +101,12 @@ export class Session {
     this.bus = new SessionBus(options.sessionId, options.busCapacity ?? 2000);
     this.choices = new ChoiceRegistry(this.bus);
     this.retryPolicy = { ...DEFAULT_TURN_RETRY, ...options.retry };
+    const disabled = new Set(options.disabledTools ?? []);
+    const tools = options.tools ?? createTools(this.toolDeps());
     this.kernel = createKernel({
       sessionId: options.sessionId,
       model: options.model,
-      tools: options.tools ?? createTools(this.toolDeps()),
+      tools: disabled.size === 0 ? tools : tools.filter((tool) => !disabled.has(tool.name)),
       systemPrompt: options.systemPrompt ?? buildStablePrefix({ skills: options.skills?.list() ?? [] }),
       streamFn: options.streamFn ?? createStreamFn(options.models, { providerRetries: 1, ...options.streamDefaults }),
       bus: this.bus,
@@ -143,6 +149,29 @@ export class Session {
 
   get projectDir(): string {
     return this.options.projectDir;
+  }
+
+  get projectId(): string {
+    return this.options.projectId;
+  }
+
+  get workCwd(): string | null {
+    return this.options.workCwd ?? null;
+  }
+
+  /** 当前模型（`agent.state.model` 可能被换过，options 里那份是构造时的）。 */
+  get model(): Model<Api> {
+    return this.agent.state.model;
+  }
+
+  /**
+   * 换模型。运行中不允许：正在流式的那一轮已经按旧模型发出请求了。
+   * 只改 `agent.state.model`，不改已落盘的 transcript（历史消息里的 model 字段保持原样）。
+   */
+  setModel(model: Model<Api>): void {
+    if (this.busy) throw new Error("运行中不能切换模型");
+    this.agent.state.model = model;
+    this.bus.publish({ type: "model_changed", provider: model.provider, model: model.id });
   }
 
   get revision(): number {

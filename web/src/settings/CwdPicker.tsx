@@ -1,29 +1,61 @@
 /**
  * 工作目录选择器 + 首次进入的目录引导（原型 `div#picker` / `div#cwdGate`）。
- * 假文件系统——后端还没有目录浏览接口；接上之后 `fs` 换成接口返回。
+ * 目录来自 `GET /api/fs/dirs`（真实文件系统），选定后写进设置（`PATCH /api/settings`）。
  */
-import { useEffect, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { IconChevronRight, IconChevronUp, IconClose, IconFolder, IconFolderStar } from "../common/icons.tsx";
+import type { DirListing } from "../store/protocol.ts";
+import { useStudioStore } from "../store/studioStore.ts";
 import { shortPath, useUiStore } from "../store/uiStore.ts";
+
+const segmentsOf = (path: string): string[] => (path ?? "").split("/").filter(Boolean);
 
 export const CwdPicker = (): JSX.Element => {
   const open = useUiStore((state) => state.pickerOpen);
   const closePicker = useUiStore((state) => state.closePicker);
   const pickerPath = useUiStore((state) => state.pickerPath);
-  const navigatePicker = useUiStore((state) => state.navigatePicker);
-  const selectPicker = useUiStore((state) => state.selectPicker);
-  const fs = useUiStore((state) => state.fs);
+  const setPickerPath = useUiStore((state) => state.setPickerPath);
   const createOpen = useUiStore((state) => state.pickerCreateOpen);
   const setCreateOpen = useUiStore((state) => state.setPickerCreateOpen);
-  const createDir = useUiStore((state) => state.createPickerDir);
   const gateOpen = useUiStore((state) => state.cwdGateOpen);
   const closeGate = useUiStore((state) => state.closeCwdGate);
 
+  const workCwd = useStudioStore((state) => state.settings?.workCwd ?? null);
+  const setWorkCwd = useStudioStore((state) => state.setWorkCwd);
+  const listDirs = useStudioStore((state) => state.listDirs);
+  const createDir = useStudioStore((state) => state.createDir);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  const [listing, setListing] = useState<DirListing | null>(null);
   const [typed, setTyped] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
 
-  const node = fs[pickerPath] ?? { parent: null, dirs: [] };
-  const segments = pickerPath.split("/").filter(Boolean);
+  const load = useCallback(
+    async (path: string): Promise<boolean> => {
+      setLoading(true);
+      try {
+        const next = await listDirs(path);
+        setListing(next);
+        setPickerPath(next.path);
+        setError(null);
+        return true;
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+        return false;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [listDirs, setPickerPath],
+  );
+
+  // 打开时从当前工作目录（没有就从 home）起步
+  useEffect(() => {
+    if (!open) return;
+    void load(pickerPath || workCwd || "");
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setTyped(pickerPath);
@@ -46,7 +78,25 @@ export const CwdPicker = (): JSX.Element => {
   }, [open, gateOpen, createOpen, setCreateOpen, closePicker]);
 
   const go = (path: string): void => {
-    navigatePicker(path.replace(/^~/, "/Users/wangruoxing"));
+    void load(path);
+  };
+
+  const loaded = listing && typeof listing.path === "string" ? listing : null;
+  const node = loaded ?? { path: pickerPath || "", parent: null, dirs: [] };
+  const dirs = Array.isArray(node.dirs) ? node.dirs : [];
+  const segments = segmentsOf(node.path);
+
+  const choose = (): void => {
+    void (async () => {
+      try {
+        await setWorkCwd(node.path);
+        closePicker();
+        closeGate();
+        showToast(`工作目录已保存：${shortPath(node.path)}`);
+      } catch (cause) {
+        showToast(cause instanceof Error ? cause.message : "保存失败");
+      }
+    })();
   };
 
   return (
@@ -99,7 +149,7 @@ export const CwdPicker = (): JSX.Element => {
               spellCheck={false}
               autoComplete="off"
               aria-label="目录路径"
-              placeholder="/path/to/project 或 ~/project"
+              placeholder="/path/to/projects 或 ~/projects"
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
               onKeyDown={(event) => {
@@ -117,19 +167,26 @@ export const CwdPicker = (): JSX.Element => {
           <div className="picker-current">
             <IconFolder size={13} />
             <span>当前目录</span>
-            <code id="pickerCurrent">{shortPath(pickerPath)}</code>
+            <code id="pickerCurrent">{shortPath(node.path)}</code>
+            {loading ? <span className="picker-loading">读取中…</span> : null}
           </div>
 
+          {error ? (
+            <p className="picker-error" id="pickerError">
+              {error}
+            </p>
+          ) : null}
+
           <div className="picker-list" id="pickerList" role="listbox" aria-label="子目录">
-            {node.dirs.length === 0 ? (
+            {dirs.length === 0 ? (
               <div className="picker-empty">
-                这个目录下没有子目录
+                {loading ? "正在读取…" : "这个目录下没有子目录"}
                 <br />
                 可以直接「选择此文件夹」，或点「新建目录」
               </div>
             ) : (
-              node.dirs.map((dir) => {
-                const child = pickerPath === "/" ? `/${dir.name}` : `${pickerPath}/${dir.name}`;
+              dirs.map((dir) => {
+                const child = node.path === "/" ? `/${dir.name}` : `${node.path}/${dir.name}`;
                 return (
                   <button
                     className={`picker-entry${dir.project ? " is-project" : ""}`}
@@ -156,7 +213,7 @@ export const CwdPicker = (): JSX.Element => {
             <button className="btn" data-close-sheet="picker" onClick={closePicker}>
               取消
             </button>
-            <button className="btn btn-primary" id="pickerSelect" onClick={selectPicker}>
+            <button className="btn btn-primary" id="pickerSelect" onClick={choose}>
               选择此文件夹
             </button>
           </div>
@@ -170,7 +227,16 @@ export const CwdPicker = (): JSX.Element => {
                 event.preventDefault();
                 const name = nameRef.current?.value.trim();
                 if (!name) return;
-                createDir(name);
+                void (async () => {
+                  try {
+                    const created = await createDir(node.path, name);
+                    setCreateOpen(false);
+                    await load(created);
+                    showToast(`已创建 ${name}`);
+                  } catch (cause) {
+                    showToast(cause instanceof Error ? cause.message : "创建失败");
+                  }
+                })();
               }}
             >
               <b>新建目录</b>
@@ -203,7 +269,7 @@ export const CwdPicker = (): JSX.Element => {
             id="cwdGateChoose"
             onClick={() => {
               closeGate();
-              useUiStore.getState().openPicker();
+              useUiStore.getState().openPicker("");
             }}
           >
             选择目录

@@ -1,10 +1,12 @@
 /**
- * 目录选择器（`CwdPicker.tsx`）：导航、面包屑、新建目录、选择、Esc 两级关闭、首次进入的引导。
+ * 目录选择器（`CwdPicker.tsx`）：真实目录浏览（`/api/fs/dirs`）、面包屑、新建目录、选择、Esc 两级关闭、首次引导。
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { CwdPicker } from "./CwdPicker.tsx";
+import { json, stubFetch } from "../test/helpers.ts";
+import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore } from "../store/uiStore.ts";
 
 const entry = (path: string): HTMLElement => document.querySelector(`[data-dir="${path}"]`) as HTMLElement;
@@ -12,93 +14,107 @@ const crumb = (path: string): HTMLElement => document.querySelector(`[data-crumb
 const pathInput = (): HTMLInputElement => document.getElementById("pickerPath") as HTMLInputElement;
 const current = (): HTMLElement => document.getElementById("pickerCurrent") as HTMLElement;
 
-/** 外部改 uiStore（openPicker / openCwdGate）也要走 act。 */
 const ui = (fn: () => void): void => {
   act(fn);
 };
 
+/** 假文件系统：只有 /work 下有东西。 */
+const fakeFs = () =>
+  stubFetch((url, init) => {
+    if (String(url) === "/api/fs/dirs" && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { path: string; name: string };
+      return json({ path: `${body.path}/${body.name}` }, 201);
+    }
+    if (String(url) === "/api/settings" && init?.method === "PATCH") {
+      return json({ workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], customEndpoint: null });
+    }
+    if (String(url) === "/api/projects") return json({ projects: [] });
+
+    const path = decodeURIComponent(String(url).split("path=")[1] ?? "");
+    if (path === "/work") {
+      return json({
+        path: "/work",
+        parent: "/",
+        dirs: [
+          { name: "p1", note: "3 项", project: true },
+          { name: "notes", note: "2 项" },
+        ],
+      });
+    }
+    if (path === "/work/p1") return json({ path: "/work/p1", parent: "/work", dirs: [] });
+    if (path === "/work/新项目") return json({ path: "/work/新项目", parent: "/work", dirs: [] });
+    if (path === "/") return json({ path: "/", parent: null, dirs: [{ name: "work", note: "2 项" }] });
+    return json({ error: `目录不存在：${path}` }, 404);
+  });
+
 describe("CwdPicker", () => {
+  beforeEach(() => {
+    fakeFs();
+  });
+
   test("默认关闭", () => {
     render(<CwdPicker />);
     expect(document.getElementById("picker")).not.toHaveClass("is-open");
     expect(document.getElementById("cwdGate")).not.toHaveClass("is-open");
   });
 
-  test("打开时从当前工作目录起步，列表是它的子目录", () => {
-    ui(() => useUiStore.getState().openPicker());
+  test("打开时读当前目录，列出子目录并标出项目", async () => {
+    ui(() => {
+      useStudioStore.setState({ settings: { workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], customEndpoint: null } });
+      useUiStore.getState().openPicker("/work");
+    });
     render(<CwdPicker />);
 
     expect(document.getElementById("picker")).toHaveClass("is-open");
-    expect(pathInput().value).toBe("/Users/wangruoxing/code/flying-free-projects");
-    expect(current()).toHaveTextContent("~/code/flying-free-projects");
-    expect(document.querySelectorAll(".picker-entry")).toHaveLength(5);
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
+    expect(pathInput().value).toBe("/work");
+    expect(current()).toHaveTextContent("/work");
+    expect(entry("/work/p1")).toHaveClass("is-project");
+    expect(entry("/work/p1")).toHaveTextContent("3 项");
   });
 
   test("点子目录进入；面包屑可跳回上级", async () => {
     const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
+    ui(() => useUiStore.getState().openPicker("/work"));
     render(<CwdPicker />);
+    await waitFor(() => expect(entry("/work/p1")).toBeInTheDocument());
 
-    // 当前在 flying-free-projects，用面包屑回到 code
-    await user.click(crumb("/Users/wangruoxing/code"));
-    expect(current()).toHaveTextContent("~/code");
-    expect(document.querySelectorAll(".picker-entry")).toHaveLength(4);
+    await user.click(entry("/work/p1"));
+    await waitFor(() => expect(current()).toHaveTextContent("/work/p1"));
+    expect(screen.getByText(/这个目录下没有子目录/)).toBeInTheDocument();
 
-    // 再点子目录进去
-    await user.click(entry("/Users/wangruoxing/code/flying-free-projects"));
-    expect(current()).toHaveTextContent("~/code/flying-free-projects");
-    expect(pathInput().value).toBe("/Users/wangruoxing/code/flying-free-projects");
-
-    await user.click(crumb("/Users/wangruoxing"));
-    expect(current()).toHaveTextContent("~");
+    await user.click(crumb("/work"));
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
   });
 
   test("上级按钮：根目录禁用", async () => {
     const user = userEvent.setup();
-    ui(() => {
-      useUiStore.getState().openPicker();
-      useUiStore.setState({ pickerPath: "/" });
-    });
+    ui(() => useUiStore.getState().openPicker("/"));
     render(<CwdPicker />);
+    await waitFor(() => expect(entry("/work")).toBeInTheDocument());
 
-    const up = document.getElementById("pickerUp") as HTMLElement;
-    expect(up).toBeDisabled();
-    expect(document.querySelectorAll(".picker-entry")).toHaveLength(8);
-
-    await user.click(entry("/Users"));
-    expect(document.getElementById("pickerUp")).toBeEnabled();
+    expect(document.getElementById("pickerUp")).toBeDisabled();
+    await user.click(entry("/work"));
+    await waitFor(() => expect(document.getElementById("pickerUp")).toBeEnabled());
   });
 
-  test("输入路径回车跳转；不存在的路径只提示，不跳转", async () => {
+  test("输入路径回车跳转；不存在的路径显示错误且不跳转", async () => {
     const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
+    ui(() => useUiStore.getState().openPicker("/work"));
     render(<CwdPicker />);
-
-    await user.clear(pathInput());
-    await user.type(pathInput(), "/Users/wangruoxing/Documents{Enter}");
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/Documents");
-    expect(screen.getByText(/这个目录下没有子目录/)).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
 
     await user.clear(pathInput());
     await user.type(pathInput(), "/nope{Enter}");
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/Documents");
-    expect(useUiStore.getState().toast).toBe("原型演示：找不到 /nope");
+    await waitFor(() => expect(document.getElementById("pickerError")).toHaveTextContent("目录不存在：/nope"));
+    expect(useUiStore.getState().pickerPath).toBe("/work");
   });
 
-  test("输入 ~ 开头会展开成绝对路径", async () => {
+  test("新建目录：POST 之后进入新目录并提示", async () => {
     const user = userEvent.setup();
-    useUiStore.getState().openPicker();
+    ui(() => useUiStore.getState().openPicker("/work"));
     render(<CwdPicker />);
-
-    await user.clear(pathInput());
-    await user.type(pathInput(), "~/code{Enter}");
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/code");
-  });
-
-  test("新建目录：出现在列表里并成为当前目录", async () => {
-    const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
-    render(<CwdPicker />);
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
 
     await user.click(document.getElementById("pickerNew") as HTMLElement);
     expect(document.getElementById("pickerCreate")).not.toHaveAttribute("hidden");
@@ -106,50 +122,44 @@ describe("CwdPicker", () => {
     await user.type(document.getElementById("pickerCreateName") as HTMLInputElement, "新项目");
     await user.click(document.getElementById("pickerCreateOk") as HTMLElement);
 
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/code/flying-free-projects/新项目");
-    expect(current()).toHaveTextContent("~/code/flying-free-projects/新项目");
+    await waitFor(() => expect(useUiStore.getState().pickerPath).toBe("/work/新项目"));
     expect(document.getElementById("pickerCreate")).toHaveAttribute("hidden");
-    expect(useUiStore.getState().toast).toBe("已创建 新项目");
+    expect(useStudioStore.getState().toast).toBe("已创建 新项目");
   });
 
   test("新建目录：空名字不创建", async () => {
     const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
+    ui(() => useUiStore.getState().openPicker("/work"));
     render(<CwdPicker />);
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
 
     await user.click(document.getElementById("pickerNew") as HTMLElement);
     await user.click(document.getElementById("pickerCreateOk") as HTMLElement);
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/code/flying-free-projects");
+    expect(document.getElementById("pickerCreate")).not.toHaveAttribute("hidden");
   });
 
-  test("选择此文件夹：写进工作目录并关闭", async () => {
+  test("选择此文件夹：写进设置并关闭选择器与引导", async () => {
     const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
+    ui(() => {
+      useUiStore.getState().openCwdGate();
+      useUiStore.getState().openPicker("/work");
+    });
     render(<CwdPicker />);
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
 
-    await user.click(crumb("/Users/wangruoxing"));
-    await user.click(entry("/Users/wangruoxing/Documents"));
     await user.click(document.getElementById("pickerSelect") as HTMLElement);
 
-    expect(useUiStore.getState().workCwd).toBe("/Users/wangruoxing/Documents");
+    await waitFor(() => expect(useStudioStore.getState().settings?.workCwd).toBe("/work"));
     expect(useUiStore.getState().pickerOpen).toBe(false);
-    expect(useUiStore.getState().toast).toBe("工作目录已保存：~/Documents");
-  });
-
-  test("假文件系统只到 projects 这一层：再往下的目录只提示，进不去", async () => {
-    const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
-    render(<CwdPicker />);
-
-    await user.click(entry("/Users/wangruoxing/code/flying-free-projects/flying-free-0312-4f2a"));
-    expect(useUiStore.getState().pickerPath).toBe("/Users/wangruoxing/code/flying-free-projects");
-    expect(useUiStore.getState().toast).toBe("原型演示：找不到 ~/code/flying-free-projects/flying-free-0312-4f2a");
+    expect(useUiStore.getState().cwdGateOpen).toBe(false);
+    expect(useStudioStore.getState().toast).toBe("工作目录已保存：/work");
   });
 
   test("Esc：先关新建目录小框，再关选择器", async () => {
     const user = userEvent.setup();
-    ui(() => useUiStore.getState().openPicker());
+    ui(() => useUiStore.getState().openPicker("/work"));
     render(<CwdPicker />);
+    await waitFor(() => expect(document.querySelectorAll(".picker-entry")).toHaveLength(2));
 
     await user.click(document.getElementById("pickerNew") as HTMLElement);
     await user.keyboard("{Escape}");

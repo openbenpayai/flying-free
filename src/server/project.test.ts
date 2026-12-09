@@ -1,0 +1,227 @@
+/**
+ * 项目数据层（`project.ts`）：产物文件解析、阶段对账、文件树、选稿写回、项目列表。
+ * 全是临时目录里的真文件，不 mock fs。
+ */
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  ensureProject,
+  isProjectId,
+  listProjectFiles,
+  listProjects,
+  newProjectId,
+  readDrafts,
+  readProjectSnapshot,
+  readResearch,
+  readTextFile,
+  readWorkflowEffective,
+  selectDraft,
+  writeProjectMeta,
+  writeWorkflow,
+} from "./project.ts";
+
+const makeProject = async () => {
+  const root = await mkdtemp(join(tmpdir(), "ff-project-"));
+  const workCwd = join(root, "work");
+  const sessionsRoot = join(root, "sessions");
+  const dir = join(workCwd, "p1");
+  await mkdir(dir, { recursive: true });
+  await mkdir(join(sessionsRoot, "p1", "sessions"), { recursive: true });
+  return { root, workCwd, sessionsRoot, dir };
+};
+
+const write = (dir: string, name: string, content: string): Promise<void> => writeFile(join(dir, name), content, "utf8");
+
+test("research.json：正常解析；缺文件 / 坏 JSON / 空 lanes 都返回 null", async () => {
+  const { dir } = await makeProject();
+  assert.equal(await readResearch(dir), null);
+
+  await write(dir, "research.json", "{ 不是 JSON");
+  assert.equal(await readResearch(dir), null);
+
+  await write(dir, "research.json", JSON.stringify({ lanes: [] }));
+  assert.equal(await readResearch(dir), null);
+
+  await write(
+    dir,
+    "research.json",
+    JSON.stringify({
+      lanes: [
+        {
+          id: "l1",
+          title: "竞品结构",
+          status: "done",
+          summary: "三段式",
+          facts: [{ claim: "8/10 把价格放首屏", source: "https://example.com/a" }, { claim: "" }, "不是对象"],
+        },
+        { title: "没有 id" },
+      ],
+      cautions: ["价格待确认", 42],
+    }),
+  );
+  const research = await readResearch(dir);
+  assert.ok(research);
+  assert.equal(research.lanes.length, 2);
+  assert.equal(research.lanes[0]?.id, "l1");
+  assert.equal(research.lanes[0]?.facts?.length, 1, "空 claim 与非对象要被丢掉");
+  assert.equal(research.lanes[1]?.id, "lane-2");
+  assert.equal(research.lanes[1]?.status, undefined);
+  assert.deepEqual(research.cautions, ["价格待确认"]);
+});
+
+test("drafts.json：解析 + 选稿写回", async () => {
+  const { dir } = await makeProject();
+  assert.equal(await readDrafts(dir), null);
+  assert.equal(await selectDraft(dir, "a"), null, "没有草稿时选稿返回 null");
+
+  await write(
+    dir,
+    "drafts.json",
+    JSON.stringify({
+      comparisonDimensions: ["首屏", "适配"],
+      versions: [
+        { id: "a", name: "暖调", recommended: true, recommendReason: "贴主题", tags: ["暖色"], highlights: { 首屏: "一屏可见" } },
+        { name: "深色" },
+      ],
+    }),
+  );
+  const drafts = await readDrafts(dir);
+  assert.ok(drafts);
+  assert.equal(drafts.versions.length, 2);
+  assert.equal(drafts.versions[1]?.id, "b", "没写 id 就按序号给字母");
+  assert.deepEqual(drafts.comparisonDimensions, ["首屏", "适配"]);
+
+  const selected = await selectDraft(dir, "a");
+  assert.equal(selected?.selected, "a");
+  assert.equal((await readDrafts(dir))?.selected, "a", "选中要落盘");
+});
+
+test("阶段对账：有产物就算完成，阶段不会早于产物", async () => {
+  const { dir } = await makeProject();
+  const empty = await readWorkflowEffective(dir);
+  assert.equal(empty.stage, "brief");
+  assert.deepEqual(empty.completed, []);
+
+  // agent 写了 index.html 却没更新 workflow-state.json
+  await write(dir, "index.html", "<!doctype html><title>x</title>");
+  const inferred = await readWorkflowEffective(dir);
+  assert.equal(inferred.stage, "revise");
+  assert.deepEqual(inferred.completed, ["brief", "research", "directions"]);
+
+  // 状态文件比产物更靠后时以文件为准
+  await writeWorkflow(dir, { stage: "deliver", completed: ["brief", "research", "directions", "revise"] });
+  const ahead = await readWorkflowEffective(dir);
+  assert.equal(ahead.stage, "deliver");
+  assert.deepEqual(ahead.completed, ["brief", "research", "directions", "revise"]);
+
+  // 非法阶段被忽略：stage 退回产物证明的进度，completed 只保留合法的 + 产物推出来的
+  await write(dir, "workflow-state.json", JSON.stringify({ stage: "nope", completed: ["brief", "bogus"] }));
+  const bad = await readWorkflowEffective(dir);
+  assert.equal(bad.stage, "revise");
+  assert.deepEqual(bad.completed, ["brief", "research", "directions"]);
+});
+
+test("文件树：隐藏项 / node_modules / 符号链接不进列表，超过上限截断", async () => {
+  const { dir, root } = await makeProject();
+  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, ".project.json", "{}");
+  await mkdir(join(dir, "assets"));
+  await write(dir, "assets/hero.png", "x");
+  await mkdir(join(dir, "node_modules"));
+  await write(dir, "node_modules/pkg.js", "x");
+  await symlink(join(root, "outside"), join(dir, "link")).catch(() => undefined);
+
+  const { files, truncated } = await listProjectFiles(dir);
+  assert.equal(truncated, false);
+  const paths = files.map((file) => file.path).sort();
+  assert.deepEqual(paths, ["assets", "assets/hero.png", "index.html"]);
+  assert.equal(files.find((file) => file.path === "index.html")?.type, "file");
+  assert.equal(files.find((file) => file.path === "assets")?.type, "dir");
+});
+
+test("readTextFile：只读文本，越界与二进制都拒绝", async () => {
+  const { dir } = await makeProject();
+  await write(dir, "brief.json", '{"goal":"x"}');
+  const text = await readTextFile(dir, "brief.json");
+  assert.equal(text.content, '{"goal":"x"}');
+  assert.equal(text.truncated, false);
+
+  await write(dir, "index.mp4", "binary");
+  await assert.rejects(() => readTextFile(dir, "index.mp4"), /不是文本文件/);
+  await assert.rejects(() => readTextFile(dir, "../../etc/passwd"), /越出项目目录/);
+});
+
+test("项目列表：按更新时间倒序，标题取会话首条用户消息，归档默认不列", async () => {
+  const { workCwd, sessionsRoot, dir } = await makeProject();
+  await ensureProject(dir, "p1");
+  await writeFile(
+    join(sessionsRoot, "p1", "sessions", "s1.jsonl"),
+    [
+      JSON.stringify({ type: "meta", version: 1, sessionId: "s1", projectId: "p1", createdAt: 1 }),
+      JSON.stringify({ type: "message", seq: 1, ts: 1, message: { role: "system", content: "前缀", timestamp: 0 } }),
+      JSON.stringify({ type: "message", seq: 2, ts: 2, message: { role: "user", content: "做一页咖啡上市页\n第二行", timestamp: 1 } }),
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  const second = join(workCwd, "p2");
+  await ensureProject(second, "p2");
+  await writeProjectMeta(second, { title: "自定义标题" });
+  await write(second, "index.html", "<!doctype html>");
+  await write(second, "index.mp4", "x");
+
+  const third = join(workCwd, "p3");
+  await ensureProject(third, "p3");
+  await writeProjectMeta(third, { archived: true });
+
+  const list = await listProjects(workCwd, { sessionsRoot, running: new Set(["p2"]) });
+  assert.deepEqual(list.map((project) => project.id).sort(), ["p1", "p2"], "归档项目不列");
+  assert.equal(list.find((project) => project.id === "p1")?.title, "做一页咖啡上市页");
+  assert.equal(list.find((project) => project.id === "p2")?.title, "自定义标题");
+  assert.equal(list.find((project) => project.id === "p2")?.running, true);
+  assert.equal(list.find((project) => project.id === "p2")?.stage, "deliver");
+  assert.equal(list.find((project) => project.id === "p2")?.hasVideo, true);
+
+  const withArchived = await listProjects(workCwd, { sessionsRoot, includeArchived: true });
+  assert.equal(withArchived.length, 3);
+});
+
+test("项目快照：一次性给齐面板要的东西；不存在的项目返回 null", async () => {
+  const { workCwd, sessionsRoot, dir } = await makeProject();
+  await ensureProject(dir, "p1");
+  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, "research.json", JSON.stringify({ lanes: [{ id: "l1", title: "资料", facts: [{ claim: "a" }] }] }));
+  await write(dir, "drafts.json", JSON.stringify({ versions: [{ id: "a", name: "A" }] }));
+
+  const snapshot = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
+  assert.ok(snapshot);
+  assert.equal(snapshot.page, "index.html");
+  assert.equal(snapshot.video, null);
+  assert.equal(snapshot.workflow.stage, "revise", "index.html 存在 → 阶段到「预览」");
+  assert.deepEqual(snapshot.workflow.completed, ["brief", "research", "directions"]);
+  assert.equal(snapshot.research?.lanes.length, 1);
+  assert.equal(snapshot.drafts?.versions.length, 1);
+  assert.ok(snapshot.files.some((file) => file.path === "index.html"));
+
+  assert.equal(await readProjectSnapshot(workCwd, "nope", { sessionsRoot }), null);
+});
+
+test("项目 id 校验：挡住斜杠、点开头与超长名字", () => {
+  assert.equal(isProjectId("flying-free-20250101-120000-1234"), true);
+  assert.equal(isProjectId("p1"), true);
+  assert.equal(isProjectId("../etc"), false);
+  assert.equal(isProjectId(".hidden"), false);
+  assert.equal(isProjectId("a/b"), false);
+  assert.equal(isProjectId(""), false);
+  assert.equal(isProjectId("x".repeat(65)), false);
+});
+
+test("newProjectId：格式稳定，同秒不同随机后缀", () => {
+  const now = new Date("2025-03-12T09:41:22");
+  assert.match(newProjectId(now, 0.1234), /^flying-free-20250312-094122-1234$/);
+  assert.match(newProjectId(now, 0.5), /^flying-free-20250312-094122-5000$/);
+});

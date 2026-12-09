@@ -197,6 +197,8 @@ export const writeFileTool = (deps: ToolDeps): StudioTool<typeof writeFileParams
     await writeFileAtomic(absolute, params.content);
     deps.session.markRead(absolute);
     const bytes = Buffer.byteLength(params.content, "utf8");
+    // 项目文件变了：前端据此重拉项目快照（右侧面板 / 画布）
+    deps.bus.publish({ type: "project_changed" });
     return {
       content: [{ type: "text", text: `已写入 ${params.path}（${bytes} 字节）` }],
       details: {
@@ -242,6 +244,7 @@ export const editFileTool = (deps: ToolDeps): StudioTool<typeof editFileParams> 
     await writeFileAtomic(absolute, next);
     deps.session.markRead(absolute);
     const replacements = params.replaceAll === true ? matches : 1;
+    deps.bus.publish({ type: "project_changed" });
     return {
       content: [{ type: "text", text: `已修改 ${params.path}（${replacements} 处）` }],
       details: { path: params.path, replacements, diff: diffSummary(existing, next) },

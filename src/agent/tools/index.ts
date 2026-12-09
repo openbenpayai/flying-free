@@ -3,11 +3,12 @@
  *
  * 本轮（§20 第 3 步）只有 fs 四个 + ask_choice + read_skill；studio / web / 子 agent 工具后续接进来。
  */
-import { askChoiceTool } from "./choice.ts";
+import { askChoiceTool, ChoiceRegistry } from "./choice.ts";
 import type { StudioTool, ToolDeps } from "./deps.ts";
 import { editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts";
 import { createSemaphore, type Semaphore } from "./gate.ts";
 import { readSkillTool } from "./skill.ts";
+import { SessionBus } from "../events.ts";
 
 export type { SessionView, StudioTool, ToolDeps } from "./deps.ts";
 export { ChoiceRegistry, askChoiceTool } from "./choice.ts";
@@ -42,4 +43,27 @@ export const createTools = (deps: ToolDeps): StudioTool<any>[] => {
     readSkillTool(deps),
   ];
   return tools.map((tool) => withGate(tool, gate));
+};
+
+export interface ToolInfo {
+  name: string;
+  label: string;
+  description: string;
+}
+
+/** 默认工具集的目录（设置 › 常规 › 内置工具）。只读名字与说明，不执行任何工具。 */
+export const builtinToolCatalog = (): ToolInfo[] => {
+  const bus = new SessionBus("catalog");
+  const tools = createTools({
+    projectDir: "",
+    session: { projectDir: "", markRead: () => undefined, hasRead: () => false },
+    bus,
+    choices: new ChoiceRegistry(bus),
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+  });
+  return tools.map((tool) => ({
+    name: tool.name,
+    label: tool.label ?? tool.name,
+    description: tool.description,
+  }));
 };

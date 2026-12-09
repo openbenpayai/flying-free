@@ -6,7 +6,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
-import { resetSessionStore, resetUiStore } from "./helpers.ts";
+import { resetSessionStore, resetStudioStore, resetUiStore } from "./helpers.ts";
 
 /* ───────── jsdom 缺的浏览器 API ───────── */
 
@@ -40,12 +40,13 @@ globalThis.fetch = vi.fn(async () => new Response("{}", { status: 200 })) as unk
 /* ───────── 每个用例前后 ───────── */
 
 afterEach(() => {
-  // 先卸载组件，再把两个 store 的残留定时器跑完，最后复位
+  // 先卸载组件，再把 store 的残留定时器跑完，最后复位
   cleanup();
   vi.useFakeTimers();
   vi.runOnlyPendingTimers(); // showToast 的 2200ms 定时器别漏到下一个用例
   vi.useRealTimers();
   resetSessionStore();
+  resetStudioStore();
   resetUiStore();
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-theme");

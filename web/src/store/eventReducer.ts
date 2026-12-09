@@ -91,6 +91,8 @@ export interface SessionViewState {
   lastSeq: number;
   /** 压缩提示：最早一条 */
   summary: { fromSeq: number; toSeq: number; keepTail: number } | null;
+  /** 项目目录变了（`project_changed` / run 结束 / 阶段变了）：外层据此重拉项目快照 */
+  projectVersion: number;
 }
 
 export const initialViewState = (): SessionViewState => ({
@@ -111,6 +113,7 @@ export const initialViewState = (): SessionViewState => ({
   usage: null,
   lastSeq: 0,
   summary: null,
+  projectVersion: 0,
 });
 
 const textOf = (message: AgentMessage): string => {
@@ -227,6 +230,8 @@ export const applyEvent = (state: SessionViewState, envelope: SessionEventEnvelo
       next.streamingKey = null;
       next.streamingBlocks = {};
       next.streamingArgsText = "";
+      // run 收尾时 agent 可能刚写完最后一个文件：再要一次项目快照（service 侧合并成一次拉取）
+      next.projectVersion += 1;
       // 收尾时把还在排队的工具标成结束（abort 会留下没有 tool_end 的卡片）
       for (const [id, card] of Object.entries(next.tools)) {
         if (card.state === "queued" || card.state === "running") {
@@ -419,6 +424,15 @@ export const applyEvent = (state: SessionViewState, envelope: SessionEventEnvelo
 
     case "stage_changed":
       next.stage = event.stage;
+      next.projectVersion += 1;
+      return next;
+
+    case "model_changed":
+      next.model = event.model;
+      return next;
+
+    case "project_changed":
+      next.projectVersion += 1;
       return next;
 
     case "choice_requested": {
@@ -473,11 +487,12 @@ const orderedBlocks = (blocks: Record<number, AssistantBlockView>): AssistantBlo
 /** 从 transcript 快照重建视图（首屏加载 / `reset` 对账 / visibilitychange 对账）。 */
 export const fromTranscript = (
   messages: readonly AgentMessage[],
-  options: { pendingChoices?: string[]; running?: boolean } = {},
+  options: { pendingChoices?: string[]; running?: boolean; stage?: string } = {},
 ): SessionViewState => {
   const state = initialViewState();
   state.running = options.running ?? false;
   state.runStartedAt = options.running ? Date.now() : null;
+  if (options.stage !== undefined) state.stage = options.stage;
   for (const message of messages) {
     if (message.role === "user") {
       state.items.push({ key: nextKey("user"), kind: "user", text: textOf(message), message, timestamp: message.timestamp });

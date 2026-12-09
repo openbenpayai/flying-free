@@ -7,22 +7,64 @@
  *   `id:` 行给 Last-Event-ID；断线重连从缓冲续传，缓冲有缺口就发 `reset`（前端从 JSONL 重建）。
  * - `tool_update` 服务端合并 150ms、背压丢中间态；heartbeat 30s。
  * - 构建过的前端（`web/dist`）由这里托管，单端口即可访问；开发时走 Vite dev + 代理。
+ *
+ * 创作台的数据面分三组：
+ * - `/api/bootstrap`  一次性给全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 密钥掩码；
+ * - `/api/projects/*` 项目快照、文件内容、选稿、重命名、归档；
+ * - `/api/settings/*` 工作目录、目录浏览、模型厂商凭据、TTS / 联网搜索密钥、默认模型。
+ * 密钥只写不读：接口回给前端的永远是 `set` + 末四位。
  */
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionEventEnvelope } from "../agent/events.ts";
-import { createModelRegistry, registerCustomEndpoint, type CustomEndpointConfig } from "../agent/models.ts";
+import {
+  createModelRegistry,
+  FileCredentialStore,
+  registerBuiltinProviders,
+  registerCustomEndpoint,
+  toModelInfo,
+  type CustomEndpointConfig,
+  type ModelInfo,
+} from "../agent/models.ts";
 import { loadSkills, type SkillIndex } from "../agent/skills/index.ts";
+import { builtinToolCatalog } from "../agent/tools/index.ts";
+import { createDirectory, DirError, listDirectories } from "./dirs.ts";
+import {
+  ensureProject,
+  isProjectId,
+  listProjects,
+  newProjectId,
+  projectDirOf,
+  projectStateOf,
+  readProjectSnapshot,
+  readTextFile,
+  resolveProjectFile,
+  selectDraft,
+  writeProjectMeta,
+  contentTypeOf,
+  type ProjectSnapshot,
+  type ProjectSummary,
+} from "./project.ts";
 import { HttpError, SessionRegistry, type SessionRegistryOptions } from "./registry.ts";
+import {
+  CUSTOM_PROVIDER_ID,
+  defaultAppKeysFile,
+  maskAppKeys,
+  maskSecret,
+  readAppKeys,
+  SettingsStore,
+  updateAppKeys,
+  type AppSettings,
+} from "./settings.ts";
 import type { Session } from "../agent/session.ts";
-import type { Model, Models, MutableModels } from "../agent/types.ts";
+import type { Api, Model, Models, MutableModels } from "../agent/types.ts";
 
 const HEARTBEAT_MS = 30_000;
 const TOOL_UPDATE_COALESCE_MS = 150;
@@ -33,8 +75,10 @@ const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web"
 export interface ServerConfig {
   /** 会话文件的根目录，默认 `~/.flying-free/projects` */
   projectsRoot?: string;
-  /** 新会话默认工作目录（项目目录）；不给就在 projectsRoot 下建一个 */
-  defaultProjectDir?: string;
+  /** 设置文件；默认 `~/.flying-free/settings.json` */
+  settingsFile?: string;
+  /** TTS / 联网搜索密钥文件；默认 `~/.flying-free/app-keys.json` */
+  appKeysFile?: string;
   registry?: SessionRegistryOptions;
   keysFile?: string;
   skillsDir?: string;
@@ -42,13 +86,15 @@ export interface ServerConfig {
   customEndpoint?: CustomEndpointConfig;
   /** 测试用：注入现成的 Models */
   models?: MutableModels;
+  /** 测试用：注入凭据存储（默认读写 keys.json） */
+  credentials?: FileCredentialStore;
 }
 
 export interface CreateAppOptions extends Omit<ServerConfig, "registry"> {
   registry: SessionRegistry;
   models: MutableModels;
   skills: SkillIndex;
-  resolveModel: (provider?: string, modelId?: string) => Promise<Model<any>>;
+  resolveModel: (provider?: string, modelId?: string) => Promise<Model<Api>>;
   /** 前端构建产物目录；默认 `web/dist`；`null` 表示不托管静态资源（测试用） */
   webDist?: string | null;
 }
@@ -58,7 +104,13 @@ const json = (body: unknown, status = 200): Response =>
 
 const errorResponse = (error: unknown): Response => {
   if (error instanceof HttpError) return json({ error: error.message }, error.status);
+  if (error instanceof DirError) return json({ error: error.message }, error.status);
   const message = error instanceof Error ? error.message : String(error);
+  // 路径守卫与类型校验抛的是普通 Error：越界 / 非法路径是客户端问题，不该是 500
+  if (/越出项目目录|必须是项目内相对路径|路径不能为空|不是文本文件/.test(message)) {
+    return json({ error: message }, 400);
+  }
+  if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return json({ error: message }, 404);
   return json({ error: message }, 500);
 };
 
@@ -120,15 +172,442 @@ class EventPump {
   }
 }
 
+/** 服务端持有的"当前项目"上下文：会话与项目目录绑定在一起。 */
 export const createApp = (options: CreateAppOptions): Hono => {
   const app = new Hono();
   const { registry, models, skills } = options;
+  const projectsRoot = options.projectsRoot ?? join(homedir(), ".flying-free", "projects");
+  const settingsStore = new SettingsStore(options.settingsFile);
+  const appKeysFile = options.appKeysFile ?? defaultAppKeysFile();
+  const credentials = options.credentials ?? new FileCredentialStore(options.keysFile ?? join(homedir(), ".flying-free", "keys.json"));
+
+  /** 正在跑的项目 id（项目列表上的"运行中"标记）。 */
+  const runningProjects = (): Set<string> => {
+    const ids = new Set<string>();
+    for (const id of registry.ids()) {
+      const session = registry.get(id);
+      if (session?.isRunning) ids.add(session.projectId);
+    }
+    return ids;
+  };
+
+  /** 当前设置里的工作目录；没选过就 400（前端会引导先选）。 */
+  const requireWorkCwd = async (): Promise<string> => {
+    const settings = await settingsStore.read();
+    if (!settings.workCwd) throw new HttpError(400, "还没有选择创作工作目录");
+    return settings.workCwd;
+  };
+
+  const requireProject = async (projectId: string): Promise<{ workCwd: string; projectDir: string }> => {
+    if (!isProjectId(projectId)) throw new HttpError(400, `项目 id 不合法：${projectId}`);
+    const workCwd = await requireWorkCwd();
+    const projectDir = projectDirOf(workCwd, projectId);
+    if (!existsSync(projectDir)) throw new HttpError(404, `项目不存在：${projectId}`);
+    return { workCwd, projectDir };
+  };
+
+  /** 同步设置里的自定义端点进 models（启动后改了设置就要重注册）。 */
+  const syncCustomEndpoint = async (settings: AppSettings): Promise<void> => {
+    if (!settings.customEndpoint) {
+      models.deleteProvider(CUSTOM_PROVIDER_ID);
+      return;
+    }
+    const credential = await credentials.read(CUSTOM_PROVIDER_ID);
+    registerCustomEndpoint(models, {
+      id: CUSTOM_PROVIDER_ID,
+      name: "自定义端点",
+      ...settings.customEndpoint,
+      apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "",
+    });
+  };
+
+  /** 可用模型（厂商凭据配好的）。懒注册全部内置 provider，付一次 ~110ms。 */
+  const availableModels = async (): Promise<ModelInfo[]> => {
+    await registerBuiltinProviders(models);
+    const available = await models.getAvailable();
+    const names = new Map(models.getProviders().map((provider) => [provider.id, provider.name]));
+    return available.map((model) => toModelInfo(model, names.get(model.provider) ?? model.provider));
+  };
+
+  const providerSummaries = async (): Promise<
+    { id: string; name: string; baseUrl?: string; configured: boolean; source?: string; type?: string; modelCount: number }[]
+  > => {
+    await registerBuiltinProviders(models);
+    const stored = new Map((await credentials.list()).map((item) => [item.providerId, item.type]));
+    return Promise.all(
+      models.getProviders().map(async (provider) => {
+        const check = await models.checkAuth(provider.id).catch(() => undefined);
+        const type = stored.get(provider.id);
+        return {
+          id: provider.id,
+          name: provider.name,
+          ...(provider.baseUrl === undefined ? {} : { baseUrl: provider.baseUrl }),
+          configured: check !== undefined,
+          ...(check?.source === undefined ? {} : { source: check.source }),
+          ...(type === undefined ? {} : { type }),
+          modelCount: provider.getModels().length,
+        };
+      }),
+    );
+  };
 
   app.onError((error) => errorResponse(error));
 
   app.get("/api/health", (c) => c.json({ ok: true, sessions: registry.ids() }));
 
-  /** 新建会话（只建，不发消息）。 */
+  /* ───────── 首屏：一次性给全量 ───────── */
+
+  app.get("/api/bootstrap", async (c) => {
+    try {
+      const settings = await settingsStore.read();
+      const running = runningProjects();
+      const [projects, snapshot, modelsList, providers, appKeys] = await Promise.all([
+        settings.workCwd
+          ? listProjects(settings.workCwd, { sessionsRoot: projectsRoot, running })
+          : Promise.resolve<ProjectSummary[]>([]),
+        settings.workCwd && settings.projectId && isProjectId(settings.projectId)
+          ? readProjectSnapshot(settings.workCwd, settings.projectId, { sessionsRoot: projectsRoot, running })
+          : Promise.resolve<ProjectSnapshot | null>(null),
+        availableModels(),
+        providerSummaries(),
+        readAppKeys(appKeysFile),
+      ]);
+      const active = snapshot?.project.id ?? settings.projectId ?? null;
+      const session = active
+        ? [...registry.ids()]
+            .map((id) => registry.get(id))
+            .find((candidate) => candidate?.projectId === active)
+        : undefined;
+      return json({
+        settings,
+        projects,
+        project: snapshot,
+        models: modelsList,
+        providers,
+        appKeys: maskAppKeys(appKeys),
+        tools: builtinToolCatalog(),
+        sessionId: session?.sessionId ?? null,
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /* ───────── 设置 ───────── */
+
+  app.get("/api/settings", async (c) => {
+    try {
+      return json(await settingsStore.read());
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.patch("/api/settings", async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      const patch: Partial<AppSettings> = {};
+      if ("workCwd" in body) {
+        const value = typeof body.workCwd === "string" ? body.workCwd.trim() : "";
+        if (value) {
+          const listing = await listDirectories(value);
+          patch.workCwd = listing.path;
+        } else {
+          patch.workCwd = null;
+        }
+      }
+      if ("projectId" in body) {
+        const value = typeof body.projectId === "string" ? body.projectId.trim() : "";
+        patch.projectId = value && isProjectId(value) ? value : null;
+      }
+      if ("defaultModel" in body) {
+        const value = body.defaultModel;
+        if (value && typeof value === "object" && typeof (value as { provider?: unknown }).provider === "string" && typeof (value as { model?: unknown }).model === "string") {
+          patch.defaultModel = { provider: (value as { provider: string }).provider, model: (value as { model: string }).model };
+        } else {
+          patch.defaultModel = null;
+        }
+      }
+      if ("disabledTools" in body && Array.isArray(body.disabledTools)) {
+        patch.disabledTools = body.disabledTools.filter((item): item is string => typeof item === "string");
+      }
+      if ("customEndpoint" in body) {
+        const value = body.customEndpoint;
+        if (value && typeof value === "object") {
+          const record = value as Record<string, unknown>;
+          const baseUrl = typeof record.baseUrl === "string" ? record.baseUrl.trim() : "";
+          const modelId = typeof record.modelId === "string" ? record.modelId.trim() : "";
+          if (!baseUrl || !modelId) throw new HttpError(400, "自定义端点需要接口地址与模型 id");
+          let parsed: URL;
+          try {
+            parsed = new URL(baseUrl);
+          } catch {
+            throw new HttpError(400, "接口地址不是合法 URL");
+          }
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new HttpError(400, "接口地址只支持 http / https");
+          }
+          patch.customEndpoint = {
+            baseUrl,
+            modelId,
+            ...(typeof record.modelName === "string" && record.modelName.trim()
+              ? { modelName: record.modelName.trim() }
+              : {}),
+            contextWindow: Number(record.contextWindow) > 0 ? Number(record.contextWindow) : 128_000,
+            maxTokens: Number(record.maxTokens) > 0 ? Number(record.maxTokens) : 8192,
+            reasoning: record.reasoning === true,
+          };
+          // 密钥走 keys.json（不进 settings.json）
+          if (typeof record.apiKey === "string" && record.apiKey.trim()) {
+            await credentials.setApiKey(CUSTOM_PROVIDER_ID, record.apiKey);
+          }
+        } else {
+          patch.customEndpoint = null;
+        }
+      }
+      const next = await settingsStore.update(patch);
+      await syncCustomEndpoint(next);
+      return json(next);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 目录浏览（工作目录选择器）。 */
+  app.get("/api/fs/dirs", async (c) => {
+    try {
+      return json(await listDirectories(c.req.query("path")));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.post("/api/fs/dirs", async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as { path?: unknown; name?: unknown };
+      const created = await createDirectory(
+        typeof body.path === "string" ? body.path : "",
+        typeof body.name === "string" ? body.name : "",
+      );
+      return json({ path: created }, 201);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /* ───────── 模型厂商凭据 ───────── */
+
+  app.get("/api/providers", async (c) => {
+    try {
+      return json({ providers: await providerSummaries() });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.get("/api/providers/:id/key", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const credential = await credentials.read(id);
+      const key = credential?.type === "api_key" ? credential.key : undefined;
+      return json({ provider: id, ...maskSecret(key), type: credential?.type });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.put("/api/providers/:id/key", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const body = (await c.req.json().catch(() => ({}))) as { key?: unknown };
+      if (typeof body.key !== "string") return json({ error: "key 必须是字符串" }, 400);
+      if (body.key.trim()) {
+        const provider = models.getProvider(id);
+        if (!provider) throw new HttpError(404, `没有这个厂商：${id}`);
+        if (!provider.auth.apiKey) throw new HttpError(400, `${provider.name} 不支持 API Key 登录`);
+      }
+      await credentials.setApiKey(id, body.key);
+      return json({ provider: id, ...maskSecret(body.key.trim() || undefined) });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.delete("/api/providers/:id/key", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const credential = await credentials.read(id);
+      if (credential?.type === "oauth") throw new HttpError(409, `${id} 用的是 OAuth 登录，不是 API Key`);
+      await credentials.delete(id);
+      return json({ provider: id, set: false });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.get("/api/models", async (c) => {
+    try {
+      return json({ models: await availableModels() });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /* ───────── TTS / 联网搜索密钥 ───────── */
+
+  app.get("/api/settings/keys", async (c) => {
+    try {
+      return json(maskAppKeys(await readAppKeys(appKeysFile)));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.put("/api/settings/keys", async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+      const patch: Record<string, unknown> = {};
+      for (const field of ["ttsKey", "ttsUrl", "webSearchKey", "webSearchUrl"]) {
+        if (field in body) patch[field] = body[field];
+      }
+      const keys = await updateAppKeys(patch, appKeysFile);
+      return json(maskAppKeys(keys));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /* ───────── 项目 ───────── */
+
+  app.get("/api/projects", async (c) => {
+    try {
+      const workCwd = await requireWorkCwd();
+      return json({
+        projects: await listProjects(workCwd, {
+          sessionsRoot: projectsRoot,
+          running: runningProjects(),
+          includeArchived: c.req.query("archived") === "1",
+        }),
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 新建项目：只建空目录 + 元信息；会话在第一次发消息时才建。 */
+  app.post("/api/projects", async (c) => {
+    try {
+      const workCwd = await requireWorkCwd();
+      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown };
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const id = newProjectId();
+        const dir = projectDirOf(workCwd, id);
+        if (existsSync(dir)) continue;
+        const meta = await ensureProject(dir, id);
+        if (typeof body.title === "string" && body.title.trim()) {
+          await writeProjectMeta(dir, { title: body.title.trim() });
+        }
+        await settingsStore.update({ projectId: id });
+        return json({ id, dir, createdAt: meta.createdAt }, 201);
+      }
+      throw new HttpError(500, "没能创建项目目录，请重试");
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.get("/api/projects/:id", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { workCwd } = await requireProject(id);
+      const snapshot = await readProjectSnapshot(workCwd, id, {
+        sessionsRoot: projectsRoot,
+        running: runningProjects(),
+      });
+      if (!snapshot) throw new HttpError(404, `项目不存在：${id}`);
+      return json(snapshot);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.patch("/api/projects/:id", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown; archived?: unknown };
+      const patch: { title?: string; archived?: boolean } = {};
+      if (typeof body.title === "string") patch.title = body.title.trim();
+      if (typeof body.archived === "boolean") patch.archived = body.archived;
+      const meta = await writeProjectMeta(projectDir, patch);
+      return json({ id, title: meta.title ?? null, archived: meta.archived === true });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 选稿：把选中的方向写回 drafts.json（agent 下一轮读它）。 */
+  app.post("/api/projects/:id/drafts/select", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const body = (await c.req.json().catch(() => ({}))) as { selected?: unknown };
+      const selected = typeof body.selected === "string" ? body.selected.trim() : "";
+      if (!selected) return json({ error: "selected 不能为空" }, 400);
+      const drafts = await selectDraft(projectDir, selected);
+      if (!drafts) return json({ error: "这个项目还没有草稿可选" }, 404);
+      return json({ drafts });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 项目内文件内容（原始数据抽屉 / 预览）。 */
+  app.get("/api/projects/:id/files/content", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const path = c.req.query("path") ?? "";
+      if (!path) return json({ error: "缺少 path" }, 400);
+      if (!existsSync(await resolveProjectFile(projectDir, path))) {
+        return json({ error: `文件不存在：${path}` }, 404);
+      }
+      return json(await readTextFile(projectDir, path));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /**
+   * 项目内的静态资源（画布 iframe 用 index.html，播放器用 index.mp4）。
+   * 路径经 resolveInside 守卫；`?download=1` 时带附件头。
+   */
+  app.get("/api/projects/:id/raw/*", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const relativePath = decodeURIComponent(c.req.path.split(`/api/projects/${id}/raw/`)[1] ?? "");
+      if (!relativePath) return json({ error: "缺少文件路径" }, 400);
+      const absolute = await resolveProjectFile(projectDir, relativePath);
+      const body = await readFile(absolute).catch(() => undefined);
+      if (!body) return json({ error: `文件不存在：${relativePath}` }, 404);
+      const headers: Record<string, string> = {
+        "content-type": contentTypeOf(relativePath),
+        "cache-control": "no-store",
+      };
+      if (c.req.query("download") === "1") {
+        const name = relativePath.split("/").pop() ?? "download";
+        headers["content-disposition"] = `attachment; filename="${encodeURIComponent(name)}"`;
+      }
+      return new Response(body, { headers });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /* ───────── 会话 ───────── */
+
+  /** 新建会话（只建，不发消息）。projectId 省略时用设置里的当前项目。 */
   app.post("/api/sessions", async (c) => {
     try {
       const body = (await c.req.json().catch(() => ({}))) as {
@@ -138,20 +617,42 @@ export const createApp = (options: CreateAppOptions): Hono => {
         model?: string;
       };
       const id = randomUUID();
-      const projectId = body.projectId ?? "default";
-      const projectsRoot = options.projectsRoot ?? join(homedir(), ".flying-free", "projects");
-      const projectDir = body.projectDir ?? options.defaultProjectDir ?? join(projectsRoot, projectId);
-      await mkdir(projectDir, { recursive: true });
-      const model = await options.resolveModel(body.provider, body.model);
+      const settings = await settingsStore.read();
+      let projectId = body.projectId ?? settings.projectId ?? "default";
+      let projectDir = body.projectDir;
+
+      if (settings.workCwd && isProjectId(projectId)) {
+        projectDir = projectDir ?? projectDirOf(settings.workCwd, projectId);
+        await ensureProject(projectDir, projectId);
+      } else {
+        projectId = projectId === "default" ? `studio-${Date.now().toString(36)}` : projectId;
+        projectDir = projectDir ?? join(projectsRoot, projectId);
+        await ensureProject(projectDir, projectId);
+      }
+
+      const provider = body.provider ?? settings.defaultModel?.provider;
+      const modelId = body.model ?? settings.defaultModel?.model;
+      const model = await options.resolveModel(provider, modelId);
       const session = await registry.open(id, {
         projectId,
         projectDir,
+        workCwd: settings.workCwd,
         sessionsDir: join(projectsRoot, projectId, "sessions"),
         model,
         models: models as Models,
         skills,
+        disabledTools: settings.disabledTools,
+        projectState: () => projectStateOf(projectDir),
       });
-      return json({ id: session.sessionId, projectId, projectDir, model: model.id, revision: session.revision });
+      return json({
+        id: session.sessionId,
+        projectId,
+        projectDir,
+        workCwd: settings.workCwd,
+        model: model.id,
+        provider: model.provider,
+        revision: session.revision,
+      });
     } catch (error) {
       return errorResponse(error);
     }
@@ -162,6 +663,8 @@ export const createApp = (options: CreateAppOptions): Hono => {
       const session = registry.require(c.req.param("id"));
       return json({
         id: session.sessionId,
+        projectId: session.projectId,
+        projectDir: session.projectDir,
         revision: session.revision,
         running: session.isRunning,
         messages: session.messages,
@@ -216,7 +719,13 @@ export const createApp = (options: CreateAppOptions): Hono => {
   app.post("/api/sessions/:id/actions", async (c) => {
     try {
       const session = registry.require(c.req.param("id"));
-      const body = (await c.req.json()) as { type?: string; stage?: string; instruction?: string };
+      const body = (await c.req.json()) as {
+        type?: string;
+        stage?: string;
+        instruction?: string;
+        provider?: string;
+        model?: string;
+      };
       switch (body.type) {
         case "compact": {
           const summary = await session.compact();
@@ -226,6 +735,15 @@ export const createApp = (options: CreateAppOptions): Hono => {
           if (typeof body.instruction !== "string") return json({ error: "instruction 不能为空" }, 400);
           await session.setStageSection(body.instruction, body.stage);
           return json({ ok: true });
+        }
+        case "set_model": {
+          if (!body.provider || !body.model) return json({ error: "provider 与 model 不能为空" }, 400);
+          if (session.isRunning) return json({ error: "运行中不能切换模型" }, 409);
+          await registerBuiltinProviders(models);
+          const model = models.getModel(body.provider, body.model);
+          if (!model) return json({ error: `找不到模型 ${body.provider}/${body.model}` }, 404);
+          session.setModel(model);
+          return json({ ok: true, provider: model.provider, model: model.id });
         }
         default:
           return json({ error: `未知动作：${body.type ?? ""}` }, 400);
@@ -323,19 +841,26 @@ export interface StartServerOptions extends ServerConfig {
 
 export const startServer = async (options: StartServerOptions = {}) => {
   const { serve } = await import("@hono/node-server");
-  const models = options.models ?? createModelRegistry(options.keysFile === undefined ? {} : { keysFile: options.keysFile });
-  if (options.customEndpoint) registerCustomEndpoint(models, options.customEndpoint);
+  const keysFile = options.keysFile ?? join(homedir(), ".flying-free", "keys.json");
+  const credentials = options.credentials ?? new FileCredentialStore(keysFile);
+  const models = options.models ?? createModelRegistry(options.keysFile === undefined ? {} : { keysFile });
+  const settingsStore = new SettingsStore(options.settingsFile);
+
   const skills = await loadSkills(options.skillsDir ?? new URL("../agent/skills/", import.meta.url).pathname);
   const registry = new SessionRegistry(options.registry);
 
-  const resolveModel = async (provider?: string, modelId?: string): Promise<Model<any>> => {
+  const resolveModel = async (provider?: string, modelId?: string): Promise<Model<Api>> => {
     if (provider && modelId) {
       const model = models.getModel(provider, modelId);
       if (model) return model;
     }
+    if (!provider) {
+      // 厂商未知时先把内置 provider 都注册上，再看谁配好了 key
+      await registerBuiltinProviders(models);
+    }
     const available = await models.getAvailable(provider);
     const model = available[0];
-    if (!model) throw new HttpError(400, `没有可用模型${provider ? `（${provider}）` : ""}；先在 keys.json 里配好 key`);
+    if (!model) throw new HttpError(400, `没有可用模型${provider ? `（${provider}）` : ""}；先在设置 › 密钥 里配好 key`);
     return model;
   };
 
@@ -345,9 +870,25 @@ export const startServer = async (options: StartServerOptions = {}) => {
     models,
     skills,
     resolveModel,
+    credentials,
     // 没构建过前端（web/dist 不存在）就不注册静态路由，API 照常工作
     webDist: options.webDist ?? WEB_DIST,
   });
+
+  // 启动时把设置里的自定义端点注册进 models
+  const settings = await settingsStore.read();
+  if (options.customEndpoint) {
+    registerCustomEndpoint(models, options.customEndpoint);
+  } else if (settings.customEndpoint) {
+    const credential = await credentials.read(CUSTOM_PROVIDER_ID);
+    registerCustomEndpoint(models, {
+      id: CUSTOM_PROVIDER_ID,
+      name: "自定义端点",
+      ...settings.customEndpoint,
+      apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "",
+    });
+  }
+
   const server = serve({ fetch: app.fetch, port: options.port ?? 30140, hostname: options.hostname ?? "127.0.0.1" });
   return { app, server, registry, models, close: () => registry.closeAll() };
 };

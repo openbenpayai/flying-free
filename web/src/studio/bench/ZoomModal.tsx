@@ -1,25 +1,25 @@
 /**
- * 放大预览（原型 `div.modal`）：同一套舞台 + 播放器，浮层里再放一份。
+ * 放大预览（原型 `div.modal`）：同一份项目文件，放大到浮层里再看。
  */
 import { useEffect, useRef, type JSX } from "react";
-import { IconClose, IconPause, IconPlay } from "../../common/icons.tsx";
-import { demoDrafts, videoFrameHtml } from "../../data/demo.ts";
-import { FRAMES, useUiStore } from "../../store/uiStore.ts";
+import { IconClose } from "../../common/icons.tsx";
+import { projectFileUrl } from "../../store/api.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
 
 export const ZoomModal = (): JSX.Element => {
   const open = useUiStore((state) => state.modalOpen);
   const closeModal = useUiStore((state) => state.closeModal);
   const canvasMode = useUiStore((state) => state.canvasMode);
   const setCanvasMode = useUiStore((state) => state.setCanvasMode);
-  const previewDraft = useUiStore((state) => state.previewDraft);
-  const frameIndex = useUiStore((state) => state.frameIndex);
-  const setFrame = useUiStore((state) => state.setFrame);
-  const playing = useUiStore((state) => state.playing);
-  const togglePlay = useUiStore((state) => state.togglePlay);
-  const stopPlay = useUiStore((state) => state.stopPlay);
-  const tickPlay = useUiStore((state) => state.tickPlay);
+  const canvas = useUiStore((state) => state.canvas);
+  const setCanvas = useUiStore((state) => state.setCanvas);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
   const showToast = useUiStore((state) => state.showToast);
+
+  const projectId = useStudioStore((state) => state.project?.project.id ?? null);
+  const page = useStudioStore((state) => state.project?.page ?? null);
+  const video = useStudioStore((state) => state.project?.video ?? null);
 
   const viewRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<HTMLDivElement>(null);
@@ -39,13 +39,7 @@ export const ZoomModal = (): JSX.Element => {
     const observer = new ResizeObserver(fit);
     observer.observe(view);
     return () => observer.disconnect();
-  }, [open, canvasMode, previewDraft]);
-
-  useEffect(() => {
-    if (!playing || !open) return;
-    const timer = setInterval(tickPlay, 900);
-    return () => clearInterval(timer);
-  }, [playing, open, tickPlay]);
+  }, [open, canvasMode, canvas?.path]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,28 +50,44 @@ export const ZoomModal = (): JSX.Element => {
     return () => document.removeEventListener("keydown", onKey);
   }, [open, closeModal]);
 
-  const isVideo = canvasMode === "video";
-  const srcDoc = isVideo ? videoFrameHtml() : (demoDrafts[previewDraft] ?? demoDrafts.a ?? "");
-  const title = isVideo ? "index.mp4" : "index.html";
-
-  const askAboutFrame = (): void => {
-    setDraftPrompt(`关于第 ${frameIndex + 1} 帧：`);
-    closeModal();
-    showToast("已填入输入框");
-  };
+  const target =
+    canvas ??
+    (canvasMode === "video" && video
+      ? { kind: "video" as const, path: video }
+      : page
+        ? { kind: "page" as const, path: page }
+        : null);
+  const isVideo = target?.kind === "video";
+  const src = projectId && target ? projectFileUrl(projectId, target.path) : "";
 
   return (
     <div className={`modal${open ? " is-open" : ""}`} id="modal" role="dialog" aria-modal="true" aria-label="放大预览">
       <div className="modal-backdrop" id="modalBackdrop" onClick={closeModal} />
       <div className="modal-panel">
         <div className="modal-head">
-          <b id="modalTitle">{title}</b>
+          <b id="modalTitle">{target?.path ?? "放大预览"}</b>
           <span className="spacer" />
           <div className="seg" id="modalSeg">
-            <button data-canvas="page" className={canvasMode === "page" ? "is-active" : undefined} onClick={() => setCanvasMode("page")}>
+            <button
+              data-canvas="page"
+              disabled={!page}
+              className={canvasMode === "page" ? "is-active" : undefined}
+              onClick={() => {
+                setCanvasMode("page");
+                if (page) setCanvas({ kind: "page", path: page });
+              }}
+            >
               页面
             </button>
-            <button data-canvas="video" className={canvasMode === "video" ? "is-active" : undefined} onClick={() => setCanvasMode("video")}>
+            <button
+              data-canvas="video"
+              disabled={!video}
+              className={canvasMode === "video" ? "is-active" : undefined}
+              onClick={() => {
+                setCanvasMode("video");
+                if (video) setCanvas({ kind: "video", path: video });
+              }}
+            >
               成片
             </button>
           </div>
@@ -97,38 +107,35 @@ export const ZoomModal = (): JSX.Element => {
                 <i />
               </div>
               <div className="frame-url" id="modalUrl">
-                {title}
+                {target?.path ?? ""}
               </div>
             </div>
             <div className={`frame-view${isVideo ? "" : " is-page"}`} id="modalFrameView" ref={viewRef}>
               <div className="frame-scale" id="modalScale" ref={scaleRef}>
-                {open ? <iframe id="modalFrame" title="放大预览" scrolling="no" srcDoc={srcDoc} /> : null}
+                {open && target ? (
+                  isVideo ? (
+                    <video id="modalVideo" src={src} controls playsInline preload="metadata" />
+                  ) : (
+                    <iframe id="modalFrame" title="放大预览" scrolling="no" src={src} />
+                  )
+                ) : null}
               </div>
             </div>
           </div>
           <div className="player" id="modalPlayer">
-            <button className="player-btn is-play" id="modalPlayBtn" aria-label="播放或暂停" onClick={togglePlay}>
-              {playing ? <IconPause size={13} /> : <IconPlay size={13} />}
-            </button>
-            <div className="player-track" id="modalTrack">
-              {Array.from({ length: FRAMES }, (_, index) => (
-                <button
-                  key={index}
-                  className={`player-tick${index <= frameIndex ? " is-current" : ""}`}
-                  data-frame={index}
-                  title={`第 ${index + 1} 帧`}
-                  aria-label={`第 ${index + 1} 帧`}
-                  onClick={() => {
-                    stopPlay();
-                    setFrame(index);
-                  }}
-                />
-              ))}
-            </div>
             <span className="player-count" id="modalCount">
-              帧 {frameIndex + 1} / {FRAMES}
+              {target?.path ?? ""}
             </span>
-            <button className="btn btn-sm btn-soft" id="modalAskBtn" onClick={askAboutFrame}>
+            <span className="spacer" />
+            <button
+              className="btn btn-sm btn-soft"
+              id="modalAskBtn"
+              onClick={() => {
+                setDraftPrompt("关于这一帧：");
+                closeModal();
+                showToast("已填入输入框");
+              }}
+            >
               改这帧
             </button>
           </div>

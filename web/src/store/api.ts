@@ -3,7 +3,20 @@
  *
  * 401 统一拦截跳登录（front-design-v0 §6）——当前后端没有鉴权，这里只是留好口子。
  */
-import type { CreatedSession, SessionSnapshot } from "./protocol.ts";
+import type {
+  AppSettings,
+  Bootstrap,
+  CreatedSession,
+  DirListing,
+  Drafts,
+  MaskedAppKeys,
+  MaskedSecret,
+  ModelInfo,
+  ProjectSnapshot,
+  ProjectSummary,
+  ProviderInfo,
+  SessionSnapshot,
+} from "./protocol.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -64,7 +77,16 @@ export interface CreateSessionInput {
   model?: string;
 }
 
+/** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。 */
+export const projectFileUrl = (projectId: string, path: string, download = false): string =>
+  `/api/projects/${encodeURIComponent(projectId)}/raw/${path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}${download ? "?download=1" : ""}`;
+
 export const api = {
+  /* ───────── 会话 ───────── */
+
   createSession: (input: CreateSessionInput = {}): Promise<CreatedSession> =>
     request<CreatedSession>("/api/sessions", { method: "POST", body: JSON.stringify(input) }),
 
@@ -91,5 +113,68 @@ export const api = {
       body: JSON.stringify({ type: "set_stage", stage, instruction }),
     }),
 
+  setSessionModel: (id: string, provider: string, model: string): Promise<{ ok: boolean; provider: string; model: string }> =>
+    request(`/api/sessions/${id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ type: "set_model", provider, model }),
+    }),
+
   deleteSession: (id: string): Promise<{ ok: boolean }> => request(`/api/sessions/${id}`, { method: "DELETE" }),
+
+  /* ───────── 首屏与设置 ───────── */
+
+  bootstrap: (): Promise<Bootstrap> => request<Bootstrap>("/api/bootstrap"),
+
+  getSettings: (): Promise<AppSettings> => request<AppSettings>("/api/settings"),
+
+  patchSettings: (patch: Record<string, unknown>): Promise<AppSettings> =>
+    request<AppSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+
+  listDirs: (path?: string): Promise<DirListing> =>
+    request<DirListing>(`/api/fs/dirs${path === undefined || path === "" ? "" : `?path=${encodeURIComponent(path)}`}`),
+
+  createDir: (path: string, name: string): Promise<{ path: string }> =>
+    request<{ path: string }>("/api/fs/dirs", { method: "POST", body: JSON.stringify({ path, name }) }),
+
+  /* ───────── 模型与密钥 ───────── */
+
+  listModels: (): Promise<{ models: ModelInfo[] }> => request<{ models: ModelInfo[] }>("/api/models"),
+
+  listProviders: (): Promise<{ providers: ProviderInfo[] }> => request<{ providers: ProviderInfo[] }>("/api/providers"),
+
+  getProviderKey: (id: string): Promise<MaskedSecret & { provider: string; type?: string }> =>
+    request(`/api/providers/${encodeURIComponent(id)}/key`),
+
+  setProviderKey: (id: string, key: string): Promise<MaskedSecret & { provider: string }> =>
+    request(`/api/providers/${encodeURIComponent(id)}/key`, { method: "PUT", body: JSON.stringify({ key }) }),
+
+  clearProviderKey: (id: string): Promise<MaskedSecret & { provider: string }> =>
+    request(`/api/providers/${encodeURIComponent(id)}/key`, { method: "DELETE" }),
+
+  getAppKeys: (): Promise<MaskedAppKeys> => request<MaskedAppKeys>("/api/settings/keys"),
+
+  updateAppKeys: (patch: Record<string, unknown>): Promise<MaskedAppKeys> =>
+    request<MaskedAppKeys>("/api/settings/keys", { method: "PUT", body: JSON.stringify(patch) }),
+
+  /* ───────── 项目 ───────── */
+
+  listProjects: (includeArchived = false): Promise<{ projects: ProjectSummary[] }> =>
+    request<{ projects: ProjectSummary[] }>(`/api/projects${includeArchived ? "?archived=1" : ""}`),
+
+  createProject: (title?: string): Promise<{ id: string; dir: string; createdAt: number }> =>
+    request("/api/projects", { method: "POST", body: JSON.stringify(title === undefined ? {} : { title }) }),
+
+  getProject: (id: string): Promise<ProjectSnapshot> => request<ProjectSnapshot>(`/api/projects/${encodeURIComponent(id)}`),
+
+  patchProject: (id: string, patch: { title?: string; archived?: boolean }): Promise<{ id: string; title: string | null; archived: boolean }> =>
+    request(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  selectDraft: (id: string, selected: string): Promise<{ drafts: Drafts }> =>
+    request(`/api/projects/${encodeURIComponent(id)}/drafts/select`, {
+      method: "POST",
+      body: JSON.stringify({ selected }),
+    }),
+
+  readProjectFile: (id: string, path: string): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> =>
+    request(`/api/projects/${encodeURIComponent(id)}/files/content?path=${encodeURIComponent(path)}`),
 };

@@ -1,79 +1,152 @@
 /**
- * 项目栏（`ProjectSidebar.tsx`）：列表、激活、归档、新建项目（dispose + boot）、键盘操作。
+ * 项目栏（`ProjectSidebar.tsx`）：真实项目列表、切换项目（dispose + boot）、归档、新建项目、刷新。
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { ProjectSidebar } from "./ProjectSidebar.tsx";
-import { connectSession, stubEventSource } from "../../test/helpers.ts";
-import { demoProjects } from "../../data/demo.ts";
+import { connectSession, json, projectSnapshot, projectSummary, settings, stubEventSource, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
 const project = (index: number): HTMLElement => document.querySelector(`[data-project="${index}"]`) as HTMLElement;
+
+const seed = (projects = [projectSummary()], active: string | null = "p1"): void => {
+  act(() => {
+    useStudioStore.setState({
+      settings: settings() as never,
+      projects: projects as never,
+      project: (active === null ? null : projectSnapshot({ project: projectSummary({ id: active }) })) as never,
+      loading: false,
+    });
+  });
+};
 
 describe("ProjectSidebar", () => {
   beforeEach(() => {
     connectSession("old-session");
     stubEventSource();
+    stubFetch((url) => {
+      if (String(url).startsWith("/api/projects/")) return json(projectSnapshot({ project: projectSummary({ id: "p2", title: "第二个" }) }));
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p2" }));
+      return json({});
+    });
   });
 
-  test("列出演示项目，当前项带 is-active / aria-current", () => {
-    const { container } = render(<ProjectSidebar />);
-    expect(container.querySelectorAll(".project")).toHaveLength(demoProjects.length);
+  test("列出项目，当前项带 is-active / aria-current", () => {
+    seed([
+      projectSummary(),
+      projectSummary({ id: "p2", title: "城市慢跑路线地图", hasVideo: true, stage: "deliver" as const }),
+    ]);
+    render(<ProjectSidebar />);
+
+    expect(document.querySelectorAll(".project")).toHaveLength(2);
     expect(project(0)).toHaveClass("is-active");
     expect(project(0)).toHaveAttribute("aria-current", "true");
     expect(project(1)).toHaveAttribute("aria-current", "false");
+    expect(project(1).querySelector(".project-tag")).toHaveTextContent("MP4");
+    expect(project(1).querySelector(".project-sub")).toHaveTextContent("导出");
   });
 
-  test("点别的项目：切激活态并提示", async () => {
+  test("点别的项目：切项目快照 + 换会话", async () => {
     const user = userEvent.setup();
+    seed([projectSummary(), projectSummary({ id: "p2", title: "第二个" })]);
+    const dispose = vi.spyOn(useSessionStore.getState(), "dispose");
+    const boot = vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
     render(<ProjectSidebar />);
 
     await user.click(project(1));
-    expect(useUiStore.getState().projects[1]?.active).toBe(true);
-    expect(useUiStore.getState().projects[0]?.active).toBe(false);
-    expect(useUiStore.getState().toast).toBe("原型演示：已切换到「城市慢跑路线地图」");
+
+    await vi.waitFor(() => expect(useStudioStore.getState().project?.project.id).toBe("p2"));
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(boot).toHaveBeenCalledWith({ sessionId: null, projectId: "p2" });
+  });
+
+  test("点当前项目不做任何事", async () => {
+    const user = userEvent.setup();
+    seed();
+    const boot = vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
+    render(<ProjectSidebar />);
+
+    await user.click(project(0));
+    expect(boot).not.toHaveBeenCalled();
   });
 
   test("键盘 Enter / 空格等同点击", async () => {
     const user = userEvent.setup();
+    seed([projectSummary(), projectSummary({ id: "p2" })]);
+    vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
     render(<ProjectSidebar />);
 
-    project(2).focus();
+    project(1).focus();
     await user.keyboard("{Enter}");
-    expect(useUiStore.getState().projects[2]?.active).toBe(true);
+    await vi.waitFor(() => expect(useStudioStore.getState().project?.project.id).toBe("p2"));
   });
 
-  test("归档：从列表里移除，不触发切换", async () => {
+  test("归档：写服务端并从列表移除，不触发切换", async () => {
     const user = userEvent.setup();
+    seed([projectSummary(), projectSummary({ id: "p2" })]);
+    const fetchMock = stubFetch(() => json({ id: "p2", title: "第二个", archived: true }));
+    const boot = vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
     render(<ProjectSidebar />);
 
     await user.click(project(1).querySelector(".project-action") as HTMLElement);
-    expect(useUiStore.getState().projects.map((item) => item.id)).toEqual(["p1", "p3", "p4", "p5"]);
-    expect(useUiStore.getState().toast).toBe("项目已归档");
+
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects/p2" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ archived: true });
+    await vi.waitFor(() => expect(useStudioStore.getState().projects.map((item) => item.id)).toEqual(["p1"]));
+    expect(useStudioStore.getState().toast).toBe("项目已归档");
+    expect(boot).not.toHaveBeenCalled();
   });
 
-  test("刷新按钮只提示", async () => {
+  test("刷新按钮重拉项目列表", async () => {
     const user = userEvent.setup();
+    seed();
+    const fetchMock = stubFetch(() => json({ projects: [projectSummary(), projectSummary({ id: "p3" })] }));
     render(<ProjectSidebar />);
 
     await user.click(screen.getByRole("button", { name: "刷新项目" }));
-    expect(useUiStore.getState().toast).toBe("项目列表已刷新");
+    await vi.waitFor(() => expect(useStudioStore.getState().projects).toHaveLength(2));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/projects");
   });
 
-  test("新建项目：清掉旧会话并重新 boot（回到空态）", async () => {
+  test("新建项目：POST 建项目后 dispose + boot", async () => {
     const user = userEvent.setup();
+    seed();
+    const fetchMock = stubFetch((url) => {
+      if (String(url) === "/api/projects" && !url.toString().includes("?")) return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      return json({ projects: [] });
+    });
     const dispose = vi.spyOn(useSessionStore.getState(), "dispose");
     const boot = vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
-    useUiStore.getState().setDemoState("running");
     render(<ProjectSidebar />);
 
     await user.click(document.getElementById("newProjectBtn") as HTMLElement);
 
+    await vi.waitFor(() => expect(useStudioStore.getState().toast).toBe("已新建项目"));
     expect(dispose).toHaveBeenCalledTimes(1);
-    expect(boot).toHaveBeenCalledTimes(1);
-    expect(useUiStore.getState().demoState).toBe("empty");
-    expect(useUiStore.getState().toast).toBe("已回到新建项目");
+    expect(boot).toHaveBeenCalledWith({ sessionId: null });
+  });
+
+  test("没有工作目录：新建禁用，空态给「选择工作目录」入口", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings({ workCwd: null }) as never, projects: [], project: null, loading: false });
+    });
+    render(<ProjectSidebar />);
+
+    expect(document.getElementById("newProjectBtn")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "选择工作目录" }));
+    expect(useUiStore.getState().pickerOpen).toBe(true);
+  });
+
+  test("运行中的项目标 is-running", () => {
+    seed();
+    useSessionStore.setState({ running: true });
+    render(<ProjectSidebar />);
+    expect(project(0)).toHaveClass("is-running");
+    expect(project(0).querySelector(".project-sub")).toHaveTextContent("运行中");
   });
 });

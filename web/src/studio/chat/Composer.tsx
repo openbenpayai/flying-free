@@ -1,20 +1,14 @@
 /**
- * 输入台（原型 `div.dock`）：附件 · 模型选择 · 发送 / 停止。
+ * 输入台（原型 `div.dock`）：模型选择 · 发送 / 停止。
  *
  * 发送走真实会话（`POST /messages`），运行中按钮变成"停止"（`POST /abort`）。
- * 附件还是原型里的示例（后端没有 `/api/studio/assets`，见 front-design-v0 §11 Q7）。
+ * 模型列表来自 `/api/bootstrap`（凭据配好的厂商才有），选中后同时写进设置作为新会话的默认模型。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
-import { IconChevronDown, IconCpu, IconFile, IconImage, IconSpark, IconStop } from "../../common/icons.tsx";
+import { IconChevronDown, IconCpu, IconSpark, IconStop } from "../../common/icons.tsx";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
-
-interface Attachment {
-  type: "image" | "doc";
-  name: string;
-}
-
-const MODELS = ["MiniMax-M4-Max", "Claude Sonnet 4", "GPT-5", "DeepSeek V3"];
 
 const PLACEHOLDER_ENTER = "描述你想生成的网页，例如：做一页咖啡新品上市落地页，首屏要有价格和预约按钮…";
 const PLACEHOLDER_CTRL = "描述你想生成的网页…（Ctrl/Cmd + Enter 发送）";
@@ -25,16 +19,22 @@ export const Composer = (): JSX.Element => {
   const running = useSessionStore((state) => state.running);
   const sessionId = useSessionStore((state) => state.sessionId);
   const bootError = useSessionStore((state) => state.bootError);
+  const sessionModel = useSessionStore((state) => state.model);
+
+  const models = useStudioStore((state) => state.models);
+  const defaultModel = useStudioStore((state) => state.settings?.defaultModel ?? null);
+  const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
+  const showToast = useStudioStore((state) => state.showToast);
+  const openSettings = useUiStore((state) => state.openSettings);
 
   const enterSend = useUiStore((state) => state.enterSend);
-  const showToast = useUiStore((state) => state.showToast);
   const draftPrompt = useUiStore((state) => state.draftPrompt);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
 
   const [text, setText] = useState("");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [modelIndex, setModelIndex] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   // 外部填入文案（建议 chip / 混搭 / 改这帧）
   useEffect(() => {
@@ -48,9 +48,18 @@ export const Composer = (): JSX.Element => {
     }
   }, [draftPrompt, setDraftPrompt]);
 
-  const hasText = text.trim().length > 0;
-  const hasAttachments = attachments.length > 0;
-  const canSend = (hasText || hasAttachments) && sessionId !== null;
+  // 点外面关掉模型菜单
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (event: MouseEvent): void => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [menuOpen]);
+
+  const canSend = text.trim().length > 0 && sessionId !== null;
+  const current = models.find((model) => model.id === (sessionModel ?? defaultModel?.model)) ?? models[0];
 
   const submit = (): void => {
     if (running) {
@@ -58,44 +67,13 @@ export const Composer = (): JSX.Element => {
       return;
     }
     if (!canSend) return;
-    // 附件还没接后端：只发文本，附件名带进消息里让模型知道有参考
-    const body = hasAttachments && !hasText ? "（仅附件）" : text.trim();
-    void send(body);
+    void send(text.trim());
     setText("");
-    setAttachments([]);
   };
 
   return (
     <div className="dock">
       <div className="composer" id="composer">
-        <div className="composer-attachments" id="attachments" hidden={attachments.length === 0}>
-          {attachments.map((attachment, index) =>
-            attachment.type === "image" ? (
-              <div className="attachment" key={`${attachment.name}-${index}`}>
-                <span className="ph">
-                  <IconImage size={15} />
-                </span>
-                <button
-                  aria-label="移除"
-                  onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
-                >
-                  ✕
-                </button>
-              </div>
-            ) : (
-              <span className="doc-chip" key={`${attachment.name}-${index}`}>
-                <IconFile size={15} />
-                {attachment.name}
-                <button
-                  aria-label="移除"
-                  onClick={() => setAttachments((current) => current.filter((_, i) => i !== index))}
-                >
-                  ✕
-                </button>
-              </span>
-            ),
-          )}
-        </div>
         <textarea
           id="prompt"
           ref={textareaRef}
@@ -115,46 +93,61 @@ export const Composer = (): JSX.Element => {
         />
         <div className="composer-foot">
           <div className="composer-tools">
-            <button
-              className="tool-btn"
-              id="attachImg"
-              title="添加图片"
-              aria-label="添加图片"
-              onClick={() => {
-                setAttachments((current) => [...current, { type: "image", name: `参考图-${current.length + 1}.png` }]);
-                showToast("已添加示例图片");
-              }}
-            >
-              <IconImage size={15} />
-            </button>
-            <button
-              className="tool-btn"
-              id="attachDoc"
-              title="添加文档（txt / md）"
-              aria-label="添加文档"
-              onClick={() => {
-                setAttachments((current) => [...current, { type: "doc", name: "品牌手册.md" }]);
-                showToast("已添加示例文档");
-              }}
-            >
-              <IconFile size={15} />
-            </button>
-            <button
-              className="model-pill"
-              id="modelBtn"
-              title="选择模型"
-              onClick={() => {
-                const next = (modelIndex + 1) % MODELS.length;
-                setModelIndex(next);
-                showToast(`已切换模型：${MODELS[next]}`);
-              }}
-            >
-              <IconCpu size={13} />
-              <span className="name" id="modelName">
-                {MODELS[modelIndex]}
-              </span>
-              <IconChevronDown size={12} />
-            </button>
+            <div className="model-menu" ref={menuRef}>
+              <button
+                className="model-pill"
+                id="modelBtn"
+                title="选择模型"
+                aria-haspopup="listbox"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <IconCpu size={13} />
+                <span className="name" id="modelName">
+                  {current?.name ?? "未配置模型"}
+                </span>
+                <IconChevronDown size={12} />
+              </button>
+              {menuOpen ? (
+                <div className="model-list" role="listbox" aria-label="模型">
+                  {models.length === 0 ? (
+                    <div className="model-empty">
+                      <p>还没有可用的模型</p>
+                      <button
+                        className="btn btn-sm btn-soft"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openSettings("keys");
+                        }}
+                      >
+                        去设置密钥
+                      </button>
+                    </div>
+                  ) : (
+                    models.map((model) => {
+                      const selected = model.provider === current?.provider && model.id === current?.id;
+                      return (
+                        <button
+                          key={`${model.provider}:${model.id}`}
+                          role="option"
+                          aria-selected={selected}
+                          className={selected ? "is-active" : undefined}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void setDefaultModel(model.provider, model.id)
+                              .then(() => showToast(`默认模型：${model.name}`))
+                              .catch((error: unknown) => showToast(error instanceof Error ? error.message : "切换失败"));
+                          }}
+                        >
+                          <b>{model.name}</b>
+                          <span>{model.providerName}</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              ) : null}
+            </div>
           </div>
           <span className="composer-hint">
             {enterSend === "enter" ? "Enter 发送 · Shift + Enter 换行" : "Ctrl/Cmd + Enter 发送"}

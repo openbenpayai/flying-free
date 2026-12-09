@@ -1,25 +1,39 @@
 /**
  * 测试辅助：store 复位、假 EventSource、常用构造器。
  *
- * 两个 store 都是模块级单例（zustand `create`），用例之间必须手动复位；
- * `setup.ts` 的 afterEach 已经统一调了 `resetSessionStore()` / `resetUiStore()`。
+ * 三个 store 都是模块级单例（zustand `create`），用例之间必须手动复位；
+ * `setup.ts` 的 afterEach 已经统一调了 `resetSessionStore()` / `resetStudioStore()` / `resetUiStore()`。
  */
 import { vi } from "vitest";
 import type { ChatItem, SessionViewState, ToolCard } from "../store/eventReducer.ts";
-import type { AssistantBlock, SessionEvent, SessionEventEnvelope } from "../store/protocol.ts";
+import type {
+  AppSettings,
+  AssistantBlock,
+  ProjectFile,
+  ProjectSnapshot,
+  ProjectSummary,
+  SessionEvent,
+  SessionEventEnvelope,
+} from "../store/protocol.ts";
 import { useSessionStore } from "../store/sessionStore.ts";
+import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore } from "../store/uiStore.ts";
 
 /* ───────── store 复位 ───────── */
 
-/** 初始快照（含全部 action）。`replace: true` 整体换掉：被用例换过的 action / 改脏的 fs / projects 一起复原。 */
+/** 初始快照（含全部 action）。`replace: true` 整体换掉：被用例换过的 action / 改脏的状态一起复原。 */
 const sessionInitial = { ...useSessionStore.getState() };
+const studioInitial = { ...useStudioStore.getState() };
 const uiInitial = { ...useUiStore.getState() };
 
 export const resetSessionStore = (): void => {
   // dispose 先跑：关掉模块级的 SSE 连接（否则上一个用例的假流还在往 store 推事件）
   useSessionStore.getState().dispose();
   useSessionStore.setState(sessionInitial, true);
+};
+
+export const resetStudioStore = (): void => {
+  useStudioStore.setState(studioInitial, true);
 };
 
 export const resetUiStore = (): void => {
@@ -90,6 +104,55 @@ export const toolCard = (patch: Partial<ToolCard> = {}): ToolCard => ({
   state: "done",
   argsText: "",
   startedAt: 1_700_000_000_000,
+  ...patch,
+});
+
+/* ───────── 项目数据构造器 ───────── */
+
+export const projectSummary = (patch: Partial<ProjectSummary> = {}): ProjectSummary => ({
+  ...projectSummaryBase(),
+  ...patch,
+});
+
+const projectSummaryBase = (): ProjectSummary => ({
+  id: "p1",
+  title: "咖啡新品上市页",
+  dir: "/work/p1",
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+  archived: false,
+  running: false,
+  stage: "brief",
+  hasPage: false,
+  hasVideo: false,
+});
+
+export const projectSnapshot = (patch: Partial<ProjectSnapshot> = {}): ProjectSnapshot => ({
+  project: projectSummary(),
+  workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "2025-03-12T09:41:22.000Z" },
+  research: null,
+  drafts: null,
+  files: [],
+  truncated: false,
+  page: null,
+  video: null,
+  ...patch,
+});
+
+export const projectFile = (path: string, type: "file" | "dir" = "file", bytes = 1024): ProjectFile => ({
+  path,
+  name: path.split("/").pop() ?? path,
+  type,
+  ...(type === "file" ? { bytes } : {}),
+  mtime: 1_700_000_000_000,
+});
+
+export const settings = (patch: Partial<AppSettings> = {}): AppSettings => ({
+  workCwd: "/work",
+  projectId: "p1",
+  defaultModel: null,
+  disabledTools: [],
+  customEndpoint: null,
   ...patch,
 });
 
@@ -188,3 +251,19 @@ export const stubFetch = (
 
 export const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** `/api/bootstrap` 的默认应答（组件测试里只需要它不炸）。 */
+export const bootstrapBody = (patch: Record<string, unknown> = {}) => ({
+  settings: settings(),
+  projects: [projectSummary()],
+  project: projectSnapshot(),
+  models: [{ provider: "anthropic", providerName: "Anthropic", id: "claude", name: "Claude", baseUrl: "https://api.anthropic.com", contextWindow: 200_000, maxTokens: 8192 }],
+  providers: [{ id: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", configured: true, source: "stored credential", type: "api_key", modelCount: 18 }],
+  appKeys: { ttsKey: { set: false }, ttsUrl: "", webSearchKey: { set: false }, webSearchUrl: "" },
+  tools: [
+    { name: "read_file", label: "读取文件", description: "读文本或图片" },
+    { name: "write_file", label: "写入文件", description: "写文件" },
+  ],
+  sessionId: null,
+  ...patch,
+});

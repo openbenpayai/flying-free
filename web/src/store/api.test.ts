@@ -1,8 +1,9 @@
 /**
- * `api.ts`：状态码 → ApiError、错误体里的 `error` 字段、网络层失败、401 统一拦截。
+ * `api.ts`：状态码 → ApiError、错误体里的 `error` 字段、网络层失败、401 统一拦截、
+ * 以及各接口的路径与请求体（含项目 / 设置 / 密钥）。
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { api, ApiError, setUnauthorizedHandler } from "./api.ts";
+import { api, ApiError, projectFileUrl, setUnauthorizedHandler } from "./api.ts";
 import { json, stubFetch } from "../test/helpers.ts";
 
 afterEach(() => {
@@ -62,7 +63,7 @@ describe("api", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
-  test("各接口的路径与请求体", async () => {
+  test("会话接口的路径与请求体", async () => {
     const fetchMock = stubFetch(() => json({ ok: true }));
 
     await api.createSession({ projectId: "p1", projectDir: "/tmp/p1" });
@@ -72,6 +73,7 @@ describe("api", () => {
     await api.answerChoice("s1", "c1", { cancel: true });
     await api.compact("s1");
     await api.setStage("s1", "research", "去查资料");
+    await api.setSessionModel("s1", "anthropic", "claude");
     await api.deleteSession("s1");
 
     const calls = fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method, init?.body ? JSON.parse(String(init.body)) : null]);
@@ -83,7 +85,59 @@ describe("api", () => {
       ["/api/sessions/s1/choices/c1", "POST", { cancel: true }],
       ["/api/sessions/s1/actions", "POST", { type: "compact" }],
       ["/api/sessions/s1/actions", "POST", { type: "set_stage", stage: "research", instruction: "去查资料" }],
+      ["/api/sessions/s1/actions", "POST", { type: "set_model", provider: "anthropic", model: "claude" }],
       ["/api/sessions/s1", "DELETE", null],
     ]);
+  });
+
+  test("项目 / 设置 / 密钥接口的路径与请求体", async () => {
+    const fetchMock = stubFetch(() => json({ ok: true }));
+
+    await api.bootstrap();
+    await api.getProject("p1");
+    await api.createProject("新项目");
+    await api.patchProject("p1", { title: "改名", archived: true });
+    await api.selectDraft("p1", "a");
+    await api.readProjectFile("p1", "research.json");
+    await api.listProjects(true);
+    await api.patchSettings({ workCwd: "/work" });
+    await api.listDirs("/work");
+    await api.createDir("/work", "新目录");
+    await api.setProviderKey("anthropic", "sk-x");
+    await api.clearProviderKey("anthropic");
+    await api.updateAppKeys({ ttsKey: "sk-y" });
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => [
+      String(url),
+      init?.method ?? "GET",
+      init?.body ? JSON.parse(String(init.body)) : null,
+    ]);
+    expect(calls.map(([url, method]) => `${method} ${url}`)).toEqual([
+      "GET /api/bootstrap",
+      "GET /api/projects/p1",
+      "POST /api/projects",
+      "PATCH /api/projects/p1",
+      "POST /api/projects/p1/drafts/select",
+      "GET /api/projects/p1/files/content?path=research.json",
+      "GET /api/projects?archived=1",
+      "PATCH /api/settings",
+      "GET /api/fs/dirs?path=%2Fwork",
+      "POST /api/fs/dirs",
+      "PUT /api/providers/anthropic/key",
+      "DELETE /api/providers/anthropic/key",
+      "PUT /api/settings/keys",
+    ]);
+    // 有 body 的请求必须是 JSON（按方法 + 路径找，PATCH/GET 同路径不串）
+    const bodyOf = (method: string, url: string): unknown =>
+      calls.find(([u, m]) => u === url && m === method)?.[2];
+    expect(bodyOf("PATCH", "/api/projects/p1")).toEqual({ title: "改名", archived: true });
+    expect(bodyOf("POST", "/api/fs/dirs")).toEqual({ path: "/work", name: "新目录" });
+    expect(bodyOf("PUT", "/api/providers/anthropic/key")).toEqual({ key: "sk-x" });
+    expect(bodyOf("DELETE", "/api/providers/anthropic/key")).toBe(null);
+  });
+
+  test("projectFileUrl：逐段编码路径，可带下载参数", () => {
+    expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html");
+    expect(projectFileUrl("p 1", "drafts/a b.html", true)).toBe("/api/projects/p%201/raw/drafts/a%20b.html?download=1");
   });
 });

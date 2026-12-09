@@ -1,11 +1,13 @@
 /**
- * 预览舞台：浏览器外框 + iframe + 逐帧播放器（原型 `div.canvas`）。
- * 草稿按 1280×720 设计，按容器实际尺寸等比缩放（原型 `fitFrames`）。
+ * 预览舞台：浏览器外框 + iframe（页面 / 草稿）或 <video>（成片）。
+ * 数据源是项目里真实存在的文件：`index.html` / `index.mp4` / `drafts/<id>.html`。
+ * 页面按 1280×720 设计，按容器实际尺寸等比缩放（原型 `fitFrames`）。
  */
 import { useEffect, useRef, type JSX } from "react";
-import { IconCanvasEmpty, IconPause, IconPlay } from "../../common/icons.tsx";
-import { demoDrafts, videoFrameHtml } from "../../data/demo.ts";
-import { FRAMES, useUiStore } from "../../store/uiStore.ts";
+import { IconCanvasEmpty } from "../../common/icons.tsx";
+import { projectFileUrl } from "../../store/api.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
 
 /** 按 1280×720 等比缩放 iframe，容器尺寸变化时重算。 */
 const useFit = (): { viewRef: React.RefObject<HTMLDivElement | null>; scaleRef: React.RefObject<HTMLDivElement | null> } => {
@@ -32,53 +34,81 @@ const useFit = (): { viewRef: React.RefObject<HTMLDivElement | null>; scaleRef: 
 };
 
 export const PreviewStage = (): JSX.Element => {
-  const demoState = useUiStore((state) => state.demoState);
+  const projectId = useStudioStore((state) => state.project?.project.id ?? null);
+  const page = useStudioStore((state) => state.project?.page ?? null);
+  const video = useStudioStore((state) => state.project?.video ?? null);
+  const loading = useStudioStore((state) => state.loading);
+
   const canvasMode = useUiStore((state) => state.canvasMode);
   const setCanvasMode = useUiStore((state) => state.setCanvasMode);
-  const previewDraft = useUiStore((state) => state.previewDraft);
-  const picked = useUiStore((state) => state.picked);
-  const frameIndex = useUiStore((state) => state.frameIndex);
-  const setFrame = useUiStore((state) => state.setFrame);
-  const playing = useUiStore((state) => state.playing);
-  const togglePlay = useUiStore((state) => state.togglePlay);
-  const stopPlay = useUiStore((state) => state.stopPlay);
-  const tickPlay = useUiStore((state) => state.tickPlay);
+  const canvas = useUiStore((state) => state.canvas);
+  const setCanvas = useUiStore((state) => state.setCanvas);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
   const showToast = useUiStore((state) => state.showToast);
 
   const { viewRef, scaleRef } = useFit();
 
-  // 播放：900ms 一帧（原型 `startPlay`）
+  // 画布目标跟随项目产出：草稿页只在用户显式选它时保留，其余情况跟着成品走
   useEffect(() => {
-    if (!playing) return;
-    const timer = setInterval(tickPlay, 900);
-    return () => clearInterval(timer);
-  }, [playing, tickPlay]);
+    if (canvas?.kind === "draft") return;
+    const wanted =
+      canvasMode === "video" && video
+        ? { kind: "video" as const, path: video }
+        : page
+          ? { kind: "page" as const, path: page }
+          : video
+            ? { kind: "video" as const, path: video }
+            : null;
+    if (!wanted) {
+      if (canvas !== null) setCanvas(null);
+      return;
+    }
+    // 只有成片没有页面时，自动切到成片
+    if (wanted.kind === "video" && canvasMode !== "video") setCanvasMode("video");
+    if (canvas?.path !== wanted.path || canvas.kind !== wanted.kind) setCanvas(wanted);
+  }, [canvas, canvasMode, page, video, setCanvas, setCanvasMode]);
 
-  const isEmpty = demoState === "empty";
-  const isVideo = canvasMode === "video";
-  const draft = demoDrafts[previewDraft] ?? demoDrafts.a ?? "";
-  const srcDoc = isVideo ? videoFrameHtml() : draft;
+  const target =
+    canvas ??
+    (canvasMode === "video" && video
+      ? { kind: "video" as const, path: video }
+      : page
+        ? { kind: "page" as const, path: page }
+        : null);
+  const isVideo = target?.kind === "video";
+  const isEmpty = target === null || projectId === null;
+  const src = projectId && target ? projectFileUrl(projectId, target.path) : "";
+  const hasPage = page !== null;
+  const hasVideo = video !== null;
 
-  const title = isVideo ? "成片播放" : picked === null || picked === "a" ? "页面预览" : `草稿 ${picked.toUpperCase()} 预览`;
-  const url = isVideo ? "index.mp4" : picked === null || picked === "a" ? "index.html" : `drafts/${previewDraft}.html`;
-
-  const askAboutFrame = (): void => {
-    const text = `关于第 ${frameIndex + 1} 帧：`;
-    setDraftPrompt(text);
-    showToast("已填入输入框");
-  };
+  const title = isVideo ? "成片播放" : target?.kind === "draft" ? `草稿 ${(target.draftId ?? "").toUpperCase()} 预览` : "页面预览";
 
   return (
     <>
       <div className="canvas-head">
         <b id="canvasTitle">{isEmpty ? "成品预览" : title}</b>
         <span className="spacer" />
-        <div className="seg" id="canvasSeg" hidden={isEmpty}>
-          <button data-canvas="page" className={canvasMode === "page" ? "is-active" : undefined} onClick={() => setCanvasMode("page")}>
+        <div className="seg" id="canvasSeg" hidden={isEmpty || (!hasPage && !hasVideo)}>
+          <button
+            data-canvas="page"
+            disabled={!hasPage}
+            className={canvasMode === "page" ? "is-active" : undefined}
+            onClick={() => {
+              setCanvasMode("page");
+              if (page) setCanvas({ kind: "page", path: page });
+            }}
+          >
             页面
           </button>
-          <button data-canvas="video" className={canvasMode === "video" ? "is-active" : undefined} onClick={() => setCanvasMode("video")}>
+          <button
+            data-canvas="video"
+            disabled={!hasVideo}
+            className={canvasMode === "video" ? "is-active" : undefined}
+            onClick={() => {
+              setCanvasMode("video");
+              if (video) setCanvas({ kind: "video", path: video });
+            }}
+          >
             成片
           </button>
         </div>
@@ -92,55 +122,44 @@ export const PreviewStage = (): JSX.Element => {
             <i />
           </div>
           <div className="frame-url" id="frameUrl">
-            {url}
+            {target?.path ?? ""}
           </div>
         </div>
         <div className={`frame-view${isVideo ? "" : " is-page"}`} id="frameView" ref={viewRef}>
           <div className="frame-scale" id="previewScale" ref={scaleRef}>
-            <iframe id="previewFrame" title="页面预览" scrolling="no" srcDoc={srcDoc} />
+            {isVideo ? (
+              <video id="previewVideo" src={src} controls playsInline preload="metadata" />
+            ) : (
+              <iframe id="previewFrame" title="页面预览" scrolling="no" src={src} />
+            )}
           </div>
         </div>
       </div>
 
-      {/* 首屏：还没有作品时的占位 */}
+      {/* 还没有作品时的占位 */}
       <div className="frame-empty" id="canvasEmpty" hidden={!isEmpty}>
         <div>
           <IconCanvasEmpty size={26} />
-          成品会出现在这里
+          {loading ? "正在读取项目…" : "成品会出现在这里"}
           <br />
-          先在左侧描述想法，生成草稿后即可预览、逐帧检查并导出成片。
+          {loading ? "" : "先在左侧描述想法，生成草稿后即可预览；导出成片后会出现在这里。"}
         </div>
       </div>
 
-      <div className="player" id="player" hidden={isEmpty}>
-        <button
-          className="player-btn is-play"
-          id="playBtn"
-          title="播放 / 暂停"
-          aria-label="播放或暂停"
-          onClick={togglePlay}
-        >
-          {playing ? <IconPause size={13} /> : <IconPlay size={13} />}
-        </button>
-        <div className="player-track" id="playerTrack">
-          {Array.from({ length: FRAMES }, (_, index) => (
-            <button
-              key={index}
-              className={`player-tick${index <= frameIndex ? " is-current" : ""}`}
-              data-frame={index}
-              title={`第 ${index + 1} 帧`}
-              aria-label={`第 ${index + 1} 帧`}
-              onClick={() => {
-                stopPlay();
-                setFrame(index);
-              }}
-            />
-          ))}
-        </div>
+      {/* 成片：用 <video> 自带控件定位；这里只提供"改这帧"把问题带进输入框 */}
+      <div className="player" id="player" hidden={isEmpty || !isVideo}>
         <span className="player-count" id="playerCount">
-          帧 {frameIndex + 1} / {FRAMES}
+          {target?.path ?? ""}
         </span>
-        <button className="btn btn-sm btn-soft" id="askFrameBtn" onClick={askAboutFrame}>
+        <span className="spacer" />
+        <button
+          className="btn btn-sm btn-soft"
+          id="askFrameBtn"
+          onClick={() => {
+            setDraftPrompt("关于这一帧：");
+            showToast("已填入输入框");
+          }}
+        >
           改这帧
         </button>
       </div>

@@ -1,8 +1,10 @@
 /**
  * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 插件 / 密钥 五个分区。
  *
- * 全部是原型演示数据——后端还没有 settings / keys 接口（front-design-v0 §4.8）。
- * 主题切换是**真的**（写 localStorage + data-theme）。
+ * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
+ * - 模型：厂商列表 + 凭据状态 + 自定义 OpenAI 兼容端点。**不展示能力 / 费用**（目录里没有可信数据）；
+ * - 密钥：模型厂商 API Key（keys.json，只回末四位）+ TTS / 联网搜索（app-keys.json）；
+ * - 子代理 / 插件：内核还没有对应机制，保留入口并明确标注未接入。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
 import {
@@ -14,17 +16,9 @@ import {
   IconPlug,
   IconSliders,
 } from "../common/icons.tsx";
-import {
-  demoAgents,
-  demoBuiltinTools,
-  demoKeys,
-  demoModels,
-  demoPlugins,
-  demoThemes,
-  type DemoAgent,
-  type DemoModel,
-  type DemoPlugin,
-} from "../data/demo.ts";
+import { THEMES } from "../data/themes.ts";
+import { api } from "../store/api.ts";
+import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore, type SettingsTab } from "../store/uiStore.ts";
 
 const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
@@ -34,6 +28,9 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
   { id: "plugins", label: "插件", icon: <IconPlug size={15} /> },
   { id: "keys", label: "密钥", icon: <IconKey size={15} /> },
 ];
+
+/** 选择器里不能用 `?? []`：每次都是新引用，zustand 会判定状态一直在变 → 无限重渲染。 */
+const NO_DISABLED: string[] = [];
 
 const Switch = ({ on, onToggle, label }: { on: boolean; onToggle: () => void; label: string }): JSX.Element => (
   <button className={`switch${on ? " is-on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={onToggle}>
@@ -55,7 +52,11 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
   const pushRegistered = useUiStore((state) => state.pushRegistered);
   const registerPush = useUiStore((state) => state.registerPush);
   const showToast = useUiStore((state) => state.showToast);
-  const [tools, setTools] = useState(demoBuiltinTools);
+
+  const tools = useStudioStore((state) => state.tools);
+  const disabledTools = useStudioStore((state) => state.settings?.disabledTools ?? NO_DISABLED);
+  const toggleTool = useStudioStore((state) => state.toggleTool);
+  const studioToast = useStudioStore((state) => state.showToast);
 
   return (
     <div className="settings-page" data-settings-page="general">
@@ -63,7 +64,7 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
         <h3>外观</h3>
         <p className="settings-note">主题会立刻应用到整个创作台。</p>
         <div className="theme-grid" id="themeGrid" role="radiogroup" aria-label="外观">
-          {demoThemes.map((item) => (
+          {THEMES.map((item) => (
             <button
               key={item.id}
               className={`theme-tile${theme === item.id ? " is-active" : ""}`}
@@ -142,28 +143,33 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
 
       <section className="settings-group">
         <h3>内置工具</h3>
-        <p className="settings-note">工具菜单选 configured 时，新会话启用这些工具。保存到全局 defaultTools。</p>
+        <p className="settings-note">停用的工具不会出现在新会话的工具声明里；保存到本机设置。</p>
         <div className="tool-chips" id="toolChips">
-          {tools.map((tool, index) => (
-            <button
-              key={tool.name}
-              className={`tool-chip${tool.on ? " is-on" : ""}`}
-              aria-pressed={tool.on}
-              onClick={() => {
-                const next = tools.map((candidate, i) => (i === index ? { ...candidate, on: !candidate.on } : candidate));
-                setTools(next);
-                showToast(`${tool.name}：${!tool.on ? "已启用" : "已停用"}`);
-              }}
-            >
-              {tool.name}
-            </button>
-          ))}
+          {tools.map((tool) => {
+            const on = !disabledTools.includes(tool.name);
+            return (
+              <button
+                key={tool.name}
+                className={`tool-chip${on ? " is-on" : ""}`}
+                aria-pressed={on}
+                title={tool.description}
+                onClick={() => {
+                  void toggleTool(tool.name, !on)
+                    .then(() => studioToast(`${tool.name}：${!on ? "已启用" : "已停用"}`))
+                    .catch((error: unknown) => studioToast(error instanceof Error ? error.message : "保存失败"));
+                }}
+              >
+                {tool.name}
+              </button>
+            );
+          })}
+          {tools.length === 0 ? <span className="settings-note">正在读取工具列表…</span> : null}
         </div>
       </section>
 
       <section className="settings-group">
         <h3>Shell 工具</h3>
-        <p className="settings-note">选择模型执行命令时使用的 Shell。直接输入的 ! 和 !! 命令仍使用 Bash。</p>
+        <p className="settings-note">当前内核没有 shell 工具，这个开关只是记在本机偏好里。</p>
         <div className="settings-rows">
           <div className="settings-row">
             <div>
@@ -199,6 +205,7 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
           <div className="settings-row">
             <div>
               <b>界面语言</b>
+              <span>界面文案目前只有简体中文</span>
             </div>
             <div className="seg" id="localeSeg">
               {(
@@ -214,7 +221,7 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
                   className={locale === id ? "is-active" : undefined}
                   onClick={() => {
                     setLocale(id);
-                    showToast(`原型演示：界面语言 ${label}`);
+                    showToast(`界面语言 ${label}（文案尚未本地化）`);
                   }}
                 >
                   {label}
@@ -228,286 +235,412 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
   );
 };
 
-/* ───────── 模型 / 子代理 / 插件：左侧列表 + 右侧详情 ───────── */
+/* ───────── 模型 ───────── */
 
-type ConfigKind = "models" | "agents" | "plugins";
-type ConfigItem = DemoModel | DemoAgent | DemoPlugin;
+const ModelsPage = (): JSX.Element => {
+  const providers = useStudioStore((state) => state.providers);
+  const models = useStudioStore((state) => state.models);
+  const settings = useStudioStore((state) => state.settings);
+  const patchSettings = useStudioStore((state) => state.setDefaultModel);
+  const reloadModels = useStudioStore((state) => state.reloadModels);
+  const showToast = useStudioStore((state) => state.showToast);
+  const openSettings = useUiStore((state) => state.openSettings);
 
-const isModel = (item: ConfigItem): item is DemoModel => "provider" in item;
-const isAgent = (item: ConfigItem): item is DemoAgent => "prompt" in item;
+  const custom = settings?.customEndpoint ?? null;
+  const [baseUrl, setBaseUrl] = useState(custom?.baseUrl ?? "");
+  const [modelId, setModelId] = useState(custom?.modelId ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-const ConfigPage = ({ kind }: { kind: ConfigKind }): JSX.Element => {
-  const showToast = useUiStore((state) => state.showToast);
-  const [list, setList] = useState<ConfigItem[]>(() =>
-    kind === "models" ? [...demoModels] : kind === "agents" ? [...demoAgents] : [...demoPlugins],
-  );
-  const [activeId, setActiveId] = useState<string>(() => list[0]?.id ?? "");
-  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    setBaseUrl(custom?.baseUrl ?? "");
+    setModelId(custom?.modelId ?? "");
+  }, [custom?.baseUrl, custom?.modelId]);
 
-  const item = list.find((candidate) => candidate.id === activeId);
-
-  const patch = (id: string, changes: Partial<ConfigItem>): void => {
-    setList((current) => current.map((candidate) => (candidate.id === id ? ({ ...candidate, ...changes } as ConfigItem) : candidate)));
-    setSaved(false);
+  const saveCustom = (): void => {
+    setBusy(true);
+    setError(null);
+    void (async () => {
+      try {
+        await api.patchSettings({
+          customEndpoint: {
+            baseUrl: baseUrl.trim(),
+            modelId: modelId.trim(),
+            ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          },
+        });
+        setApiKey("");
+        await reloadModels();
+        showToast("自定义端点已保存");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
 
-  const subtitle = (candidate: ConfigItem): string =>
-    isModel(candidate) ? candidate.provider : isAgent(candidate) ? candidate.model : `v${(candidate as DemoPlugin).version}`;
-
-  const add = (): void => {
-    const id = `${kind}-${Date.now()}`;
-    const fresh: ConfigItem =
-      kind === "models"
-        ? {
-            id,
-            name: "新模型",
-            provider: "custom",
-            enabled: false,
-            contextWindow: 128000,
-            baseUrl: "https://",
-            capabilities: ["工具调用"],
-            cost: { input: "0.00", output: "0.00", cacheRead: "0.00", cacheWrite: "0.00" },
-            thinking: "off",
-          }
-        : kind === "agents"
-          ? { id, name: "新子代理", desc: "描述这个子代理做什么", enabled: false, model: demoModels[0]?.name ?? "", prompt: "你是……" }
-          : { id, name: "新插件", desc: "描述这个插件做什么", enabled: false, version: "0.1.0", source: "本地", config: "{\n}" };
-    setList((current) => [...current, fresh]);
-    setActiveId(id);
-    showToast("已添加，填好后点保存");
+  const clearCustom = (): void => {
+    setBusy(true);
+    setError(null);
+    void (async () => {
+      try {
+        await api.patchSettings({ customEndpoint: null });
+        setBaseUrl("");
+        setModelId("");
+        setApiKey("");
+        await reloadModels();
+        showToast("自定义端点已移除");
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
   };
-
-  const remove = (id: string): void => {
-    const next = list.filter((candidate) => candidate.id !== id);
-    setList(next);
-    setActiveId(next[0]?.id ?? "");
-    showToast("已删除");
-  };
-
-  const listId = kind === "models" ? "modelList" : kind === "agents" ? "agentList" : "pluginList";
-  const detailId = kind === "models" ? "modelDetail" : kind === "agents" ? "agentDetail" : "pluginDetail";
-  const addId = kind === "models" ? "modelAddBtn" : kind === "agents" ? "agentAddBtn" : "pluginAddBtn";
 
   return (
-    <div className="settings-page" data-settings-page={kind}>
-      <div className="config-split">
-        <aside className="config-side">
-          <div className="config-side-head">
-            <span>{kind === "models" ? "已配置" : kind === "agents" ? "子代理" : "插件"}</span>
-            <button className="btn btn-sm btn-soft" id={addId} onClick={add}>
-              添加
-            </button>
-          </div>
-          <div className="config-list" id={listId}>
-            {list.map((candidate) => (
-              <button
-                key={candidate.id}
-                className={`config-item${candidate.id === activeId ? " is-active" : ""}${candidate.enabled ? " is-on" : ""}`}
-                data-config={kind}
-                data-id={candidate.id}
-                onClick={() => {
-                  setActiveId(candidate.id);
-                  setSaved(false);
-                }}
-              >
-                <b>
-                  <i className="dot" />
-                  {candidate.name}
-                </b>
-                <span>{subtitle(candidate)}</span>
+    <div className="settings-page" data-settings-page="models">
+      <section className="settings-group">
+        <h3>可用模型</h3>
+        <p className="settings-note">
+          只列出凭据配好的厂商。密钥在「密钥」分区填；配好后新会话就能用，可用模型共 {models.length} 个。
+        </p>
+        <div className="provider-list" id="providerList">
+          {providers.map((provider) => (
+            <div className={`provider-row${provider.configured ? " is-on" : ""}`} key={provider.id}>
+              <div>
+                <b>{provider.name}</b>
+                <span>
+                  {provider.modelCount} 个模型
+                  {provider.baseUrl ? ` · ${provider.baseUrl}` : ""}
+                </span>
+              </div>
+              <span className="spacer" />
+              <span className={`key-state${provider.configured ? " is-set" : ""}`}>
+                {provider.configured ? `已配置（${provider.source ?? "凭据"}）` : "未配置"}
+              </span>
+              <button className="btn btn-sm" onClick={() => openSettings("keys")}>
+                {provider.configured ? "管理" : "配置"}
               </button>
-            ))}
+            </div>
+          ))}
+          {providers.length === 0 ? <p className="settings-note">正在读取厂商列表…</p> : null}
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>自定义端点（OpenAI 兼容）</h3>
+        <p className="settings-note">填接口地址与模型 id；密钥只写入本机 keys.json，接口不会回传。</p>
+        <div className="field-grid">
+          <div className="field is-wide">
+            <label>接口地址</label>
+            <input
+              id="customBaseUrl"
+              value={baseUrl}
+              placeholder="例如 https://api.example.com/v1"
+              spellCheck={false}
+              onChange={(event) => setBaseUrl(event.target.value)}
+            />
           </div>
-        </aside>
+          <div className="field">
+            <label>模型 id</label>
+            <input
+              id="customModelId"
+              value={modelId}
+              placeholder="例如 gpt-4o-mini"
+              spellCheck={false}
+              onChange={(event) => setModelId(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>API 密钥</label>
+            <input
+              id="customApiKey"
+              type="password"
+              value={apiKey}
+              placeholder={custom ? "留空则保留已保存的密钥" : "粘贴密钥"}
+              spellCheck={false}
+              onChange={(event) => setApiKey(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="detail-foot">
+          <button className="btn btn-sm" id="customClear" disabled={busy || !custom} onClick={clearCustom}>
+            移除
+          </button>
+          <span className="spacer" />
+          {error ? <span className="saved is-error">{error}</span> : null}
+          <button className="btn btn-primary" id="customSave" disabled={busy || !baseUrl.trim() || !modelId.trim()} onClick={saveCustom}>
+            保存
+          </button>
+        </div>
+      </section>
 
-        <div className="config-detail" id={detailId}>
-          {item ? (
-            <>
-              <div className="detail-head">
-                <b>{item.name}</b>
-                {isModel(item) ? <span className="tag">{item.provider}</span> : null}
-                {!isModel(item) && !isAgent(item) ? <span className="tag">{(item as DemoPlugin).source}</span> : null}
-                <span className="spacer" />
-                <Switch
-                  on={item.enabled}
-                  onToggle={() => {
-                    patch(item.id, { enabled: !item.enabled });
-                    showToast(`${item.name}：${!item.enabled ? "已启用" : "已停用"}`);
-                  }}
-                  label={item.name}
-                />
-              </div>
-
-              <div className="field-grid">
-                <div className="field">
-                  <label>名称</label>
-                  <input value={item.name} onChange={(event) => patch(item.id, { name: event.target.value })} />
-                </div>
-
-                {isModel(item) ? (
-                  <>
-                    <div className="field">
-                      <label>接口地址</label>
-                      <input value={item.baseUrl} onChange={(event) => patch(item.id, { baseUrl: event.target.value })} />
-                    </div>
-                    <div className="field">
-                      <label>上下文窗口</label>
-                      <input
-                        value={item.contextWindow}
-                        onChange={(event) => patch(item.id, { contextWindow: Number(event.target.value) || 0 })}
-                      />
-                      <span className="hint">用于压缩阈值与费用统计</span>
-                    </div>
-                    <div className="field">
-                      <label>思考档位</label>
-                      <select
-                        value={item.thinking}
-                        onChange={(event) => patch(item.id, { thinking: event.target.value as DemoModel["thinking"] })}
-                      >
-                        <option value="off">关闭</option>
-                        <option value="on">开启</option>
-                        <option value="adaptive">自适应</option>
-                      </select>
-                    </div>
-                    <div className="field">
-                      <label>能力</label>
-                      <div className="cap-row">
-                        {["工具调用", "视觉", "思考", "缓存"].map((capability) => (
-                          <span
-                            key={capability}
-                            className={`cap${item.capabilities.includes(capability) ? " is-on" : ""}`}
-                          >
-                            {capability}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="field is-wide">
-                      <label>费用（每百万 token，美元）</label>
-                      <div className="cost-table">
-                        {(
-                          [
-                            ["input", "输入"],
-                            ["output", "输出"],
-                            ["cacheRead", "缓存读"],
-                            ["cacheWrite", "缓存写"],
-                          ] as const
-                        ).map(([key, label]) => (
-                          <div className="cost-cell" key={key}>
-                            <span>{label}</span>
-                            <b>${item.cost[key]}</b>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                ) : null}
-
-                {isAgent(item) ? (
-                  <>
-                    <div className="field">
-                      <label>使用模型</label>
-                      <select value={item.model} onChange={(event) => patch(item.id, { model: event.target.value })}>
-                        {demoModels.map((model) => (
-                          <option key={model.id} value={model.name}>
-                            {model.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="field is-wide">
-                      <label>说明</label>
-                      <input value={item.desc} onChange={(event) => patch(item.id, { desc: event.target.value })} />
-                    </div>
-                    <div className="field is-wide">
-                      <label>系统提示词</label>
-                      <textarea
-                        rows={7}
-                        value={item.prompt}
-                        onChange={(event) => patch(item.id, { prompt: event.target.value })}
-                      />
-                    </div>
-                  </>
-                ) : null}
-
-                {!isModel(item) && !isAgent(item) ? (
-                  <>
-                    <div className="field">
-                      <label>版本</label>
-                      <input
-                        value={(item as DemoPlugin).version}
-                        onChange={(event) => patch(item.id, { version: event.target.value })}
-                      />
-                    </div>
-                    <div className="field is-wide">
-                      <label>说明</label>
-                      <input value={item.desc} onChange={(event) => patch(item.id, { desc: event.target.value })} />
-                    </div>
-                    <div className="field is-wide">
-                      <label>配置（JSON）</label>
-                      <textarea
-                        rows={7}
-                        value={(item as DemoPlugin).config}
-                        onChange={(event) => patch(item.id, { config: event.target.value })}
-                      />
-                    </div>
-                  </>
-                ) : null}
-              </div>
-
-              <div className="detail-foot">
-                <button className="btn btn-sm" onClick={() => remove(item.id)}>
-                  删除
-                </button>
-                <span className="spacer" />
-                <span className="saved">{saved ? "✓ 已保存" : ""}</span>
+      <section className="settings-group">
+        <h3>默认模型</h3>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>新会话使用</b>
+              <span>{settings?.defaultModel ? `${settings.defaultModel.provider} / ${settings.defaultModel.model}` : "自动（第一个可用模型）"}</span>
+            </div>
+            <div className="seg" id="defaultModelSeg">
+              {models.slice(0, 4).map((model) => (
                 <button
-                  className="btn btn-primary"
+                  key={`${model.provider}:${model.id}`}
+                  className={settings?.defaultModel?.model === model.id ? "is-active" : undefined}
                   onClick={() => {
-                    setSaved(true);
-                    showToast(`已保存 ${item.name}`);
+                    void patchSettings(model.provider, model.id)
+                      .then(() => showToast(`默认模型：${model.name}`))
+                      .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "保存失败"));
                   }}
                 >
-                  保存
+                  {model.name}
                 </button>
-              </div>
-            </>
-          ) : null}
+              ))}
+            </div>
+          </div>
         </div>
+      </section>
+    </div>
+  );
+};
+
+/* ───────── 子代理 / 插件：未接入 ───────── */
+
+const NotWiredPage = ({ kind }: { kind: "agents" | "plugins" }): JSX.Element => (
+  <div className="settings-page" data-settings-page={kind}>
+    <section className="settings-group">
+      <h3>{kind === "agents" ? "子代理" : "插件"}</h3>
+      <p className="settings-note" id={`${kind}Note`}>
+        {kind === "agents"
+          ? "当前内核还没有并行子代理（spawn_subagents）机制，这个分区未接入。资料阶段的并行采集由 agent 自己用文件工具完成。"
+          : "当前内核还没有插件机制，这个分区未接入。"}
+      </p>
+      <div className="blank">
+        <div>
+          <p>未接入</p>
+        </div>
+      </div>
+    </section>
+  </div>
+);
+
+/* ───────── 密钥 ───────── */
+
+const ProviderKeyCard = ({ providerId, name }: { providerId: string; name: string }): JSX.Element => {
+  const setProviderKey = useStudioStore((state) => state.setProviderKey);
+  const clearProviderKey = useStudioStore((state) => state.clearProviderKey);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  const [masked, setMasked] = useState<{ set: boolean; hint?: string }>({ set: false });
+  const [secret, setSecret] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const state = await api.getProviderKey(providerId);
+        if (!cancelled) setMasked({ set: state.set, ...(state.hint === undefined ? {} : { hint: state.hint }) });
+      } catch {
+        // 读不到就当未配置
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [providerId]);
+
+  const run = (task: () => Promise<unknown>, okText: string): void => {
+    setBusy(true);
+    setError(null);
+    void task()
+      .then(() => {
+        setSecret("");
+        showToast(okText);
+      })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <div className="key-card" data-provider-key={providerId}>
+      <div className="key-card-head">
+        <b>{name}</b>
+        <span className="spacer" />
+        {masked.set ? <span className="key-state is-set">已保存（{masked.hint}）</span> : <span className="key-state">未保存</span>}
+      </div>
+      <div className="key-field">
+        <label>API 密钥</label>
+        <input
+          data-key-secret={providerId}
+          type="password"
+          value={secret}
+          placeholder={masked.set ? `已保存（${masked.hint}）— 输入新值可替换` : "粘贴密钥"}
+          spellCheck={false}
+          onChange={(event) => setSecret(event.target.value)}
+        />
+      </div>
+      <div className="key-actions">
+        <button
+          className="btn btn-sm"
+          disabled={busy || !masked.set}
+          onClick={() =>
+            run(async () => {
+              await clearProviderKey(providerId);
+              setMasked({ set: false });
+            }, "密钥已清除")
+          }
+        >
+          清除
+        </button>
+        <span className="spacer" />
+        {error ? <span className="saved is-error">{error}</span> : null}
+        <button
+          className="btn btn-primary"
+          disabled={busy || !secret.trim()}
+          onClick={() =>
+            run(async () => {
+              const next = await setProviderKey(providerId, secret.trim());
+              // setState 在异步回调里要包 act（测试里会警告），这里直接同步设置
+              setMasked({ set: next.set, ...(next.hint === undefined ? {} : { hint: next.hint }) });
+            }, "密钥已保存")
+          }
+        >
+          保存
+        </button>
       </div>
     </div>
   );
 };
 
-/* ───────── 密钥 ───────── */
-
 const KeysPage = (): JSX.Element => {
-  const showToast = useUiStore((state) => state.showToast);
-  const [keys, setKeys] = useState(() => ({
-    tts: { ...demoKeys.tts },
-    search: { ...demoKeys.search },
-  }));
-  const [secrets, setSecrets] = useState<Record<string, string>>({ tts: "", search: "" });
+  const providers = useStudioStore((state) => state.providers);
+  const appKeys = useStudioStore((state) => state.appKeys);
+  const updateAppKeys = useStudioStore((state) => state.updateAppKeys);
+  const showToast = useStudioStore((state) => state.showToast);
 
-  const update = (id: "tts" | "search", changes: Partial<(typeof keys)["tts"]>): void => {
-    setKeys((current) => ({ ...current, [id]: { ...current[id], ...changes } }));
+  const [secrets, setSecrets] = useState<Record<string, string>>({ tts: "", search: "" });
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+
+  // 首次拿到掩码时把地址填进输入框（只初始化一次，之后以用户输入为准）
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    if (hydrated || !appKeys) return;
+    setUrls({ tts: appKeys.ttsUrl, search: appKeys.webSearchUrl });
+    setHydrated(true);
+  }, [appKeys, hydrated]);
+
+  const apiKeyProviders = providers.filter((provider) => provider.id !== "custom");
+  // 常用的国内厂商排前面，其余按名字
+  const preferred = ["anthropic", "openai", "minimax", "minimax-cn", "deepseek", "moonshotai", "moonshotai-cn", "zai", "qwen-token-plan-cn"];
+  apiKeyProviders.sort((a, b) => {
+    const ai = preferred.indexOf(a.id);
+    const bi = preferred.indexOf(b.id);
+    if (ai === -1 && bi === -1) return a.name.localeCompare(b.name);
+    if (ai === -1) return 1;
+    if (bi === -1) return -1;
+    return ai - bi;
+  });
+
+  const saveGroup = (id: "tts" | "search"): void => {
+    const keyField = id === "tts" ? "ttsKey" : "webSearchKey";
+    const urlField = id === "tts" ? "ttsUrl" : "webSearchUrl";
+    const patch: Record<string, unknown> = { [urlField]: (urls[id] ?? "").trim() };
+    const secret = (secrets[id] ?? "").trim();
+    if (secret) patch[keyField] = secret;
+    setBusy(id);
+    setError(null);
+    void updateAppKeys(patch)
+      .then(() => {
+        setSecrets((current) => ({ ...current, [id]: "" }));
+        showToast("密钥已保存");
+      })
+      .catch((cause: unknown) =>
+        setError({ id, message: cause instanceof Error ? cause.message : String(cause) }),
+      )
+      .finally(() => setBusy(null));
   };
+
+  const clearGroup = (id: "tts" | "search"): void => {
+    setBusy(id);
+    setError(null);
+    void updateAppKeys({ [id === "tts" ? "ttsKey" : "webSearchKey"]: "" })
+      .then(() => showToast("密钥已清除"))
+      .catch((cause: unknown) => setError({ id, message: cause instanceof Error ? cause.message : String(cause) }))
+      .finally(() => setBusy(null));
+  };
+
+  const groups = [
+    {
+      id: "tts" as const,
+      title: "TTS（视频朗读）",
+      state: appKeys?.ttsKey ?? { set: false },
+      placeholder: "例如 https://api.minimax.cn/v1/t2a_v2",
+      providersLabel: "常用 TTS 服务",
+      providersHint: "点击地址可填入上方「地址」框。密钥格式见各项标注。",
+      providers: [
+        { name: "MiniMax（国内）", url: "https://api.minimax.cn/v1/t2a_v2", fmt: "API Key" },
+        {
+          name: "阿里云 CosyVoice（百炼）",
+          url: "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+          fmt: "DashScope API Key",
+        },
+        { name: "火山引擎（豆包）", url: "https://openspeech.bytedance.com/api/v1/tts", fmt: "appid:token" },
+        { name: "腾讯云", url: "https://tts.tencentcloudapi.com", fmt: "SecretId:SecretKey" },
+      ],
+    },
+    {
+      id: "search" as const,
+      title: "联网搜索",
+      state: appKeys?.webSearchKey ?? { set: false },
+      placeholder: "例如 https://api.bocha.cn/v1/web-search",
+      providersLabel: "常用联网搜索服务",
+      providersHint: "点击地址可填入上方「地址」框。密钥格式见各项标注。",
+      providers: [
+        { name: "博查 Bocha（国内）", url: "https://api.bocha.cn/v1/web-search", fmt: "API Key" },
+        { name: "Tavily", url: "https://api.tavily.com/search", fmt: "API Key" },
+        { name: "Serper（Google）", url: "https://google.serper.dev/search", fmt: "API Key" },
+      ],
+    },
+  ];
 
   return (
     <div className="settings-page" data-settings-page="keys">
       <p className="settings-intro">
-        TTS 与联网搜索的 API 密钥。保存在本机全局，不写进项目，会话启动时读取。已保存的密钥只显示末四位。
+        密钥都只存在本机：模型厂商写在 <code>~/.flying-free/keys.json</code>，TTS / 联网搜索写在{" "}
+        <code>~/.flying-free/app-keys.json</code>（0600）。接口只回传"是否已保存"和末四位。
       </p>
-      <div className="keys-grid" id="keysGrid">
-        {(["tts", "search"] as const).map((id) => {
-          const key = keys[id];
-          return (
-            <div className="key-card" key={id}>
+
+      <section className="settings-group">
+        <h3>模型厂商 API Key</h3>
+        <div className="keys-grid" id="providerKeysGrid">
+          {apiKeyProviders.slice(0, 12).map((provider) => (
+            <ProviderKeyCard key={provider.id} providerId={provider.id} name={provider.name} />
+          ))}
+          {apiKeyProviders.length === 0 ? <p className="settings-note">正在读取厂商列表…</p> : null}
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>独立服务密钥</h3>
+        <p className="settings-note">
+          TTS 与联网搜索的 key + 地址。内核目前没有调用它们的工具，先按需保存，等对应工具接入后生效。
+        </p>
+        <div className="keys-grid" id="keysGrid">
+          {groups.map((group) => (
+            <div className="key-card" key={group.id}>
               <div className="key-card-head">
-                <b>{key.title}</b>
+                <b>{group.title}</b>
                 <span className="spacer" />
-                {key.set ? (
-                  <span className="key-state is-set">已保存（{key.hint}）</span>
+                {group.state.set ? (
+                  <span className="key-state is-set">已保存（{group.state.hint}）</span>
                 ) : (
                   <span className="key-state">未保存</span>
                 )}
@@ -515,55 +648,42 @@ const KeysPage = (): JSX.Element => {
               <div className="key-field">
                 <label>地址</label>
                 <input
-                  data-key-url-input={id}
-                  value={key.url}
-                  placeholder={key.urlPlaceholder}
+                  data-key-url-input={group.id}
+                  value={urls[group.id] ?? ""}
+                  placeholder={group.placeholder}
                   spellCheck={false}
-                  onChange={(event) => update(id, { url: event.target.value })}
+                  onChange={(event) => setUrls((current) => ({ ...current, [group.id]: event.target.value }))}
                 />
               </div>
               <div className="key-field">
                 <label>API 密钥</label>
                 <input
-                  data-key-secret={id}
+                  data-key-secret={group.id}
                   type="password"
-                  value={secrets[id] ?? ""}
-                  placeholder={key.set ? `已保存（${key.hint}）— 输入新值可替换` : "粘贴密钥"}
+                  value={secrets[group.id] ?? ""}
+                  placeholder={group.state.set ? `已保存（${group.state.hint}）— 输入新值可替换` : "粘贴密钥"}
                   spellCheck={false}
-                  onChange={(event) => setSecrets((current) => ({ ...current, [id]: event.target.value }))}
+                  onChange={(event) => setSecrets((current) => ({ ...current, [group.id]: event.target.value }))}
                 />
               </div>
               <div className="key-actions">
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    update(id, { set: false, hint: "" });
-                    showToast("密钥已清除");
-                  }}
-                >
+                <button className="btn btn-sm" disabled={busy === group.id || !group.state.set} onClick={() => clearGroup(group.id)}>
                   清除
                 </button>
                 <span className="spacer" />
-                <button
-                  className="btn btn-primary"
-                  onClick={() => {
-                    const secret = (secrets[id] ?? "").trim();
-                    if (secret) update(id, { set: true, hint: secret.slice(-4) });
-                    setSecrets((current) => ({ ...current, [id]: "" }));
-                    showToast("密钥已保存");
-                  }}
-                >
+                {error?.id === group.id ? <span className="saved is-error">{error.message}</span> : null}
+                <button className="btn btn-primary" disabled={busy === group.id} onClick={() => saveGroup(group.id)}>
                   保存
                 </button>
               </div>
               <div className="providers">
-                <span className="providers-label">{key.providersLabel}</span>
-                {key.providers.map((provider) => (
+                <span className="providers-label">{group.providersLabel}</span>
+                {group.providers.map((provider) => (
                   <button
                     key={provider.url}
                     className="provider"
                     onClick={() => {
-                      update(id, { url: provider.url });
+                      setUrls((current) => ({ ...current, [group.id]: provider.url }));
                       showToast("已填入地址");
                     }}
                   >
@@ -572,12 +692,12 @@ const KeysPage = (): JSX.Element => {
                     <span className="fmt">{provider.fmt}</span>
                   </button>
                 ))}
-                <span className="providers-hint">{key.providersHint}</span>
+                <span className="providers-hint">{group.providersHint}</span>
               </div>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      </section>
     </div>
   );
 };
@@ -636,9 +756,9 @@ export const SettingsDialog = ({
 
         <div className="settings-body" ref={bodyRef}>
           {tab === "general" ? <GeneralPage theme={theme} onPickTheme={onPickTheme} /> : null}
-          {tab === "models" ? <ConfigPage kind="models" /> : null}
-          {tab === "agents" ? <ConfigPage kind="agents" /> : null}
-          {tab === "plugins" ? <ConfigPage kind="plugins" /> : null}
+          {tab === "models" ? <ModelsPage /> : null}
+          {tab === "agents" ? <NotWiredPage kind="agents" /> : null}
+          {tab === "plugins" ? <NotWiredPage kind="plugins" /> : null}
           {tab === "keys" ? <KeysPage /> : null}
         </div>
       </div>

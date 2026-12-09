@@ -1,0 +1,248 @@
+/**
+ * 创作台状态：项目 / 工作目录 / 模型 / 密钥。
+ *
+ * 分工（接后端之后）：
+ * - `sessionStore` 管**会话链路**（SSE → reducer → 对话流）；
+ * - `uiStore` 只管**纯界面状态**（页签、浮层、画布帧、播放、toast）；
+ * - 这里管**后端给的数据**（项目列表、当前项目快照、设置、可用模型、密钥掩码），
+ *   统一从 `/api/bootstrap` 首屏拉，之后按需单独刷新。
+ *
+ * 刷新时机：会话流推来 `project_changed`（agent 写了文件）、run 结束、标签页重新可见。
+ */
+import { create } from "zustand";
+import { api, ApiError } from "./api.ts";
+import type {
+  AppSettings,
+  DirListing,
+  Drafts,
+  MaskedAppKeys,
+  MaskedSecret,
+  ModelInfo,
+  ProjectSnapshot,
+  ProjectSummary,
+  ProviderInfo,
+} from "./protocol.ts";
+
+export interface ToolInfo {
+  name: string;
+  label: string;
+  description: string;
+}
+
+export interface StudioState {
+  /** 首屏拉取中 */
+  loading: boolean;
+  error: string | null;
+
+  settings: AppSettings | null;
+  projects: ProjectSummary[];
+  /** 当前项目快照（右侧四面板 + 画布的数据源） */
+  project: ProjectSnapshot | null;
+  models: ModelInfo[];
+  providers: ProviderInfo[];
+  appKeys: MaskedAppKeys | null;
+  tools: ToolInfo[];
+
+  /** 项目快照刷新中（不阻塞界面） */
+  refreshing: boolean;
+
+  bootstrap: () => Promise<void>;
+  refreshProject: () => Promise<void>;
+  refreshProjects: () => Promise<void>;
+  setWorkCwd: (path: string) => Promise<void>;
+  createProject: (title?: string) => Promise<void>;
+  openProject: (id: string) => Promise<void>;
+  renameProject: (id: string, title: string) => Promise<void>;
+  archiveProject: (id: string) => Promise<void>;
+  selectDraft: (selected: string) => Promise<void>;
+  setDefaultModel: (provider: string, model: string) => Promise<void>;
+  toggleTool: (name: string, on: boolean) => Promise<void>;
+  /** 设置 › 模型 改了自定义端点 / 密钥之后重拉目录 */
+  reloadModels: () => Promise<void>;
+  setProviderKey: (id: string, key: string) => Promise<MaskedSecret & { provider: string }>;
+  clearProviderKey: (id: string) => Promise<void>;
+  updateAppKeys: (patch: Record<string, unknown>) => Promise<void>;
+  listDirs: (path?: string) => Promise<DirListing>;
+  createDir: (path: string, name: string) => Promise<string>;
+  /** 应用级提示 */
+  toast: string | null;
+  showToast: (text: string) => void;
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+/** 单飞：并发的 refreshProject 只发一次 */
+let refreshing: Promise<void> | null = null;
+
+const message = (error: unknown): string =>
+  error instanceof ApiError ? error.message : error instanceof Error ? error.message : String(error);
+
+const initialState = {
+  loading: true,
+  error: null,
+  settings: null,
+  projects: [],
+  project: null,
+  models: [],
+  providers: [],
+  appKeys: null,
+  tools: [],
+  refreshing: false,
+  toast: null,
+} satisfies Pick<
+  StudioState,
+  "loading" | "error" | "settings" | "projects" | "project" | "models" | "providers" | "appKeys" | "tools" | "refreshing" | "toast"
+>;
+
+export const useStudioStore = create<StudioState>((set, get) => ({
+  ...initialState,
+
+  bootstrap: async () => {
+    set({ loading: true, error: null });
+    try {
+      const data = await api.bootstrap();
+      set({
+        settings: data.settings,
+        projects: data.projects,
+        project: data.project,
+        models: data.models,
+        providers: data.providers,
+        appKeys: data.appKeys,
+        tools: data.tools,
+        loading: false,
+      });
+    } catch (error) {
+      set({ error: message(error), loading: false });
+    }
+  },
+
+  refreshProject: async () => {
+    const id = get().project?.project.id ?? get().settings?.projectId;
+    if (!id) return;
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      set({ refreshing: true });
+      try {
+        const snapshot = await api.getProject(id);
+        // 单飞期间用户可能已经切走：只接受还是当前项目的快照
+        if (get().project?.project.id && get().project?.project.id !== id) return;
+        set({ project: snapshot });
+      } catch {
+        // 项目被删 / 目录不在了：保持上一次的数据，界面不至于闪空
+      } finally {
+        set({ refreshing: false });
+        refreshing = null;
+      }
+    })();
+    return refreshing;
+  },
+
+  refreshProjects: async () => {
+    try {
+      const { projects } = await api.listProjects();
+      set({ projects });
+    } catch (error) {
+      get().showToast(message(error));
+    }
+  },
+
+  setWorkCwd: async (path) => {
+    const settings = await api.patchSettings({ workCwd: path, projectId: null });
+    set({ settings, projects: [], project: null });
+    const { projects } = await api.listProjects();
+    set({ projects });
+  },
+
+  createProject: async (title) => {
+    await api.createProject(title);
+    const settings = await api.getSettings();
+    const { projects } = await api.listProjects();
+    set({ settings, projects, project: null });
+    get().showToast("已新建项目");
+  },
+
+  openProject: async (id) => {
+    const snapshot = await api.getProject(id);
+    const settings = await api.patchSettings({ projectId: id });
+    set({ project: snapshot, settings });
+  },
+
+  renameProject: async (id, title) => {
+    const next = await api.patchProject(id, { title });
+    set((state) => ({
+      projects: state.projects.map((project) =>
+        project.id === id ? { ...project, title: next.title ?? project.title } : project,
+      ),
+      project:
+        state.project?.project.id === id
+          ? { ...state.project, project: { ...state.project.project, title: next.title ?? state.project.project.title } }
+          : state.project,
+    }));
+  },
+
+  archiveProject: async (id) => {
+    await api.patchProject(id, { archived: true });
+    set((state) => ({
+      projects: state.projects.filter((project) => project.id !== id),
+      project: state.project?.project.id === id ? null : state.project,
+      settings: state.project?.project.id === id && state.settings ? { ...state.settings, projectId: null } : state.settings,
+    }));
+    get().showToast("项目已归档");
+  },
+
+  selectDraft: async (selected) => {
+    const id = get().project?.project.id;
+    if (!id) return;
+    const { drafts } = await api.selectDraft(id, selected);
+    set((state) => (state.project ? { project: { ...state.project, drafts: drafts as Drafts } } : state));
+  },
+
+  setDefaultModel: async (provider, model) => {
+    const settings = await api.patchSettings({ defaultModel: { provider, model } });
+    set({ settings });
+  },
+
+  toggleTool: async (name, on) => {
+    const current = get().settings?.disabledTools ?? [];
+    const disabledTools = on ? current.filter((item) => item !== name) : [...new Set([...current, name])];
+    const settings = await api.patchSettings({ disabledTools });
+    set({ settings });
+  },
+
+  reloadModels: async () => {
+    try {
+      const [{ models }, { providers }] = await Promise.all([api.listModels(), api.listProviders()]);
+      set({ models, providers });
+    } catch (error) {
+      get().showToast(message(error));
+    }
+  },
+
+  setProviderKey: async (id, key) => {
+    const masked = await api.setProviderKey(id, key);
+    await get().reloadModels();
+    return masked;
+  },
+
+  clearProviderKey: async (id) => {
+    await api.clearProviderKey(id);
+    await get().reloadModels();
+  },
+
+  updateAppKeys: async (patch) => {
+    const appKeys = await api.updateAppKeys(patch);
+    set({ appKeys });
+  },
+
+  listDirs: (path) => api.listDirs(path),
+
+  createDir: async (path, name) => {
+    const created = await api.createDir(path, name);
+    return created.path;
+  },
+
+  showToast: (text) => {
+    set({ toast: text });
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => set({ toast: null }), 2200);
+  },
+}));

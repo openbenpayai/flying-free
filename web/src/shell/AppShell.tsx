@@ -15,14 +15,14 @@ import { useUiStore } from "../store/uiStore.ts";
 
 export const AppShell = ({ onToggleTheme }: { onToggleTheme: () => void }): JSX.Element => {
   const railCollapsed = useUiStore((state) => state.railCollapsed);
-  const demoState = useUiStore((state) => state.demoState);
   const hasLive = useSessionStore((state) => state.items.length > 0);
+  const bootError = useSessionStore((state) => state.bootError);
 
-  // 首屏空态：真实会话还没有消息时才显示 hero
-  const showHero = demoState === "empty" && !hasLive;
+  // 首屏空态：真实会话还没有消息、也没连上后端时才显示 hero
+  const showHero = !hasLive && bootError === null;
 
   return (
-    <div className={`app${railCollapsed ? " is-rail-collapsed" : ""}`} id="app" data-state={demoState}>
+    <div className={`app${railCollapsed ? " is-rail-collapsed" : ""}`} id="app">
       <TopBar onToggleTheme={onToggleTheme} />
       <ProjectSidebar />
       <main className="work">

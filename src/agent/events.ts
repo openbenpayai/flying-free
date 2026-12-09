@@ -36,6 +36,13 @@ export type SessionEvent =
   | { type: "run_end"; stopReason: StopReason; usage: UsageTotals }
   | { type: "summary"; covers: { fromSeq: number; toSeq: number }; keepTail: number }
   | { type: "stage_changed"; stage: string }
+  /** 会话换了模型（设置 › 模型 / 输入台模型选择）。 */
+  | { type: "model_changed"; provider: string; model: string }
+  /**
+   * 项目目录里的文件变了（write_file / edit_file 之后）。前端据此重拉项目快照，
+   * 右侧面板不需要自己轮询磁盘。
+   */
+  | { type: "project_changed" }
   | {
       type: "choice_requested";
       toolCallId: string;

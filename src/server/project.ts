@@ -1,0 +1,631 @@
+/**
+ * 项目目录：创作台右侧面板（资料 / 选稿 / 文件 / 原始数据 / 画布）的数据源。
+ *
+ * 一个项目 = 工作目录下的一个文件夹：
+ *
+ * ```text
+ * <workCwd>/<projectId>/              产物：index.html · research.json · drafts.json · workflow-state.json · assets/ …
+ * <workCwd>/<projectId>/.project.json 项目元信息（标题、归档）；点开头，文件面板不显示
+ * <sessionsRoot>/<projectId>/sessions/*.jsonl   会话记录（SessionStore 写）
+ * ```
+ *
+ * 会话记录**不放进项目目录**：那是应用自己的状态，不该出现在 agent 的 list_dir 里，
+ * 更不该让它有覆盖自己 transcript 的机会。
+ *
+ * 约定：
+ * - agent 用 write_file / edit_file 直接维护这些文件，接口只读（选稿与重命名是 UI 动作，走写接口）；
+ * - 读取一律容错：文件不存在 / JSON 坏了都返回 null 或默认值，绝不抛（面板要能显示"还没有"）；
+ * - 路径一律经 `resolveInside` 守卫，越出项目目录（含符号链接）直接抛错。
+ */
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { basename, join, relative, sep } from "node:path";
+import { resolveInside } from "../agent/tools/path-guard.ts";
+import type { ProjectState } from "../agent/prompt.ts";
+
+/** 五个阶段（与前端 `web/src/store/protocol.ts` 的 STAGES 一一对应）。 */
+export const PROJECT_STAGES = ["brief", "research", "directions", "revise", "deliver"] as const;
+export type ProjectStage = (typeof PROJECT_STAGES)[number];
+
+export const isProjectStage = (value: unknown): value is ProjectStage =>
+  typeof value === "string" && (PROJECT_STAGES as readonly string[]).includes(value);
+
+/** 项目 id = 工作目录下的一个文件夹名：不允许斜杠、也不允许以点开头（挡住 `..` 与隐藏目录）。 */
+const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const isProjectId = (value: unknown): value is string => typeof value === "string" && PROJECT_ID.test(value);
+
+export const projectDirOf = (workCwd: string, projectId: string): string => join(workCwd, projectId);
+
+const META_FILE = ".project.json";
+const SESSIONS_DIR = "sessions";
+const MAX_FILES = 2000;
+const MAX_DEPTH = 8;
+const MAX_TEXT_BYTES = 256 * 1024;
+
+/* ───────── 项目元信息 ───────── */
+
+export interface ProjectMeta {
+  id: string;
+  title?: string;
+  createdAt: number;
+  updatedAt: number;
+  archived?: boolean;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const readJson = async (file: string): Promise<unknown> => {
+  try {
+    return JSON.parse(await readFile(file, "utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+const writeJson = async (file: string, value: unknown): Promise<void> => {
+  await writeFile(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+};
+
+const mtimeOf = async (path: string): Promise<number> => {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+
+export const readProjectMeta = async (projectDir: string, fallbackId = basename(projectDir)): Promise<ProjectMeta> => {
+  const parsed = await readJson(join(projectDir, META_FILE));
+  const now = Date.now();
+  if (!isRecord(parsed)) return { id: fallbackId, createdAt: now, updatedAt: now };
+  return {
+    id: typeof parsed.id === "string" ? parsed.id : fallbackId,
+    ...(typeof parsed.title === "string" && parsed.title.trim() ? { title: parsed.title.trim() } : {}),
+    createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : now,
+    updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : now,
+    ...(parsed.archived === true ? { archived: true } : {}),
+  };
+};
+
+/** 合并写入元信息；`title: ""` 清除自定义标题（回到"取首条消息"）。 */
+export const writeProjectMeta = async (projectDir: string, patch: Partial<ProjectMeta>): Promise<ProjectMeta> => {
+  const current = await readProjectMeta(projectDir);
+  const next: ProjectMeta = { ...current, ...patch, id: current.id, updatedAt: Date.now() };
+  if (next.title !== undefined && !next.title.trim()) delete next.title;
+  await mkdir(projectDir, { recursive: true });
+  await writeJson(join(projectDir, META_FILE), next);
+  return next;
+};
+
+/** 建项目目录 + 元信息（已存在就只补元信息，不动已有产物）。 */
+export const ensureProject = async (projectDir: string, projectId: string): Promise<ProjectMeta> => {
+  await mkdir(projectDir, { recursive: true });
+  const existing = await readJson(join(projectDir, META_FILE));
+  if (isRecord(existing)) return readProjectMeta(projectDir, projectId);
+  const meta: ProjectMeta = { id: projectId, createdAt: Date.now(), updatedAt: Date.now() };
+  await writeJson(join(projectDir, META_FILE), meta);
+  return meta;
+};
+
+/* ───────── 资料（research.json）───────── */
+
+export interface ResearchFact {
+  claim: string;
+  source?: string;
+  detail?: string;
+}
+
+export interface ResearchLane {
+  id: string;
+  title: string;
+  status?: "running" | "done" | "failed";
+  summary?: string;
+  facts?: ResearchFact[];
+}
+
+export interface Research {
+  lanes: ResearchLane[];
+  cautions?: string[];
+}
+
+const asString = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+
+const asFacts = (value: unknown): ResearchFact[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const facts = value
+    .filter(isRecord)
+    .map((fact) => ({
+      claim: asString(fact.claim) ?? "",
+      ...(asString(fact.source) === undefined ? {} : { source: asString(fact.source) as string }),
+      ...(asString(fact.detail) === undefined ? {} : { detail: asString(fact.detail) as string }),
+    }))
+    .filter((fact) => fact.claim.length > 0);
+  return facts.length > 0 ? facts : undefined;
+};
+
+export const readResearch = async (projectDir: string): Promise<Research | null> => {
+  const parsed = await readJson(join(projectDir, "research.json"));
+  if (!isRecord(parsed) || !Array.isArray(parsed.lanes) || parsed.lanes.length === 0) return null;
+  const lanes: ResearchLane[] = parsed.lanes.filter(isRecord).map((lane, index) => {
+    const status = lane.status;
+    return {
+      id: asString(lane.id) ?? `lane-${index + 1}`,
+      title: asString(lane.title) ?? `第 ${index + 1} 路资料`,
+      ...(status === "running" || status === "done" || status === "failed" ? { status } : {}),
+      ...(asString(lane.summary) === undefined ? {} : { summary: asString(lane.summary) as string }),
+      ...(asFacts(lane.facts) === undefined ? {} : { facts: asFacts(lane.facts) as ResearchFact[] }),
+    };
+  });
+  if (lanes.length === 0) return null;
+  const cautions = Array.isArray(parsed.cautions)
+    ? parsed.cautions.filter((item): item is string => typeof item === "string" && item.length > 0)
+    : [];
+  return { lanes, ...(cautions.length > 0 ? { cautions } : {}) };
+};
+
+/* ───────── 选稿（drafts.json）───────── */
+
+export interface DraftVersion {
+  id: string;
+  name: string;
+  recommended?: boolean;
+  recommendReason?: string;
+  tags?: string[];
+  /** 维度名 → 一句话对比 */
+  highlights?: Record<string, string>;
+  /** 草稿页面相对路径；缺省按 `drafts/<id>.html` 找 */
+  file?: string;
+}
+
+export interface Drafts {
+  comparisonDimensions?: string[];
+  versions: DraftVersion[];
+  /** 选中的方向 id（或一段混搭说明） */
+  selected?: string;
+}
+
+const asStringArray = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter((item): item is string => typeof item === "string" && item.length > 0);
+  return items.length > 0 ? items : undefined;
+};
+
+const asHighlights = (value: unknown): Record<string, string> | undefined => {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0,
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+};
+
+export const readDrafts = async (projectDir: string): Promise<Drafts | null> => {
+  const parsed = await readJson(join(projectDir, "drafts.json"));
+  if (!isRecord(parsed) || !Array.isArray(parsed.versions) || parsed.versions.length === 0) return null;
+  const versions: DraftVersion[] = parsed.versions.filter(isRecord).map((version, index) => {
+    const id = asString(version.id) ?? String.fromCharCode(97 + (index % 26));
+    return {
+      id,
+      name: asString(version.name) ?? id.toUpperCase(),
+      ...(version.recommended === true ? { recommended: true } : {}),
+      ...(asString(version.recommendReason) === undefined
+        ? {}
+        : { recommendReason: asString(version.recommendReason) as string }),
+      ...(asStringArray(version.tags) === undefined ? {} : { tags: asStringArray(version.tags) as string[] }),
+      ...(asHighlights(version.highlights) === undefined
+        ? {}
+        : { highlights: asHighlights(version.highlights) as Record<string, string> }),
+      ...(asString(version.file) === undefined ? {} : { file: asString(version.file) as string }),
+    };
+  });
+  if (versions.length === 0) return null;
+  return {
+    ...(asStringArray(parsed.comparisonDimensions) === undefined
+      ? {}
+      : { comparisonDimensions: asStringArray(parsed.comparisonDimensions) as string[] }),
+    versions,
+    ...(asString(parsed.selected) === undefined ? {} : { selected: asString(parsed.selected) as string }),
+  };
+};
+
+/** 记录选中的方向（写回 drafts.json，agent 与 UI 都读它）。没有 drafts.json 时返回 null。 */
+export const selectDraft = async (projectDir: string, selected: string): Promise<Drafts | null> => {
+  const drafts = await readDrafts(projectDir);
+  if (!drafts) return null;
+  await writeJson(join(projectDir, "drafts.json"), { ...drafts, selected });
+  return { ...drafts, selected };
+};
+
+/* ───────── 阶段（workflow-state.json）───────── */
+
+export interface WorkflowState {
+  stage: ProjectStage;
+  completed: ProjectStage[];
+  artifacts: Partial<Record<ProjectStage, string[]>>;
+  updatedAt: string;
+}
+
+const emptyWorkflow = (): WorkflowState => ({
+  stage: "brief",
+  completed: [],
+  artifacts: {},
+  updatedAt: new Date().toISOString(),
+});
+
+export const readWorkflow = async (projectDir: string): Promise<WorkflowState> => {
+  const parsed = await readJson(join(projectDir, "workflow-state.json"));
+  if (!isRecord(parsed)) return emptyWorkflow();
+  const completed = Array.isArray(parsed.completed) ? parsed.completed.filter(isProjectStage) : [];
+  const artifacts: Partial<Record<ProjectStage, string[]>> = {};
+  if (isRecord(parsed.artifacts)) {
+    for (const stage of PROJECT_STAGES) {
+      const list = asStringArray((parsed.artifacts as Record<string, unknown>)[stage]);
+      if (list) artifacts[stage] = list;
+    }
+  }
+  return {
+    stage: isProjectStage(parsed.stage) ? parsed.stage : "brief",
+    completed,
+    artifacts,
+    updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+  };
+};
+
+export const writeWorkflow = async (projectDir: string, patch: Partial<WorkflowState>): Promise<WorkflowState> => {
+  const current = await readWorkflow(projectDir);
+  const next: WorkflowState = {
+    ...current,
+    ...patch,
+    stage: patch.stage && isProjectStage(patch.stage) ? patch.stage : current.stage,
+    completed: patch.completed ? patch.completed.filter(isProjectStage) : current.completed,
+    artifacts: { ...current.artifacts, ...(patch.artifacts ?? {}) },
+    updatedAt: new Date().toISOString(),
+  };
+  await mkdir(projectDir, { recursive: true });
+  await writeJson(join(projectDir, "workflow-state.json"), next);
+  return next;
+};
+
+const exists = async (path: string): Promise<boolean> => {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** 产物实际落地的最远阶段；一个都没有时返回 null。 */
+const inferReachedStage = async (projectDir: string): Promise<ProjectStage | null> => {
+  const reached: ProjectStage[] = [];
+  if (await exists(join(projectDir, "brief.json"))) reached.push("brief");
+  if (await readResearch(projectDir)) reached.push("research");
+  if (await readDrafts(projectDir)) reached.push("directions");
+  if (await exists(join(projectDir, "index.html"))) reached.push("revise");
+  if (await exists(join(projectDir, "index.mp4"))) reached.push("deliver");
+  if (reached.length === 0) return null;
+  return reached.reduce((far, stage) =>
+    PROJECT_STAGES.indexOf(stage) > PROJECT_STAGES.indexOf(far) ? stage : far,
+  );
+};
+
+/**
+ * 与磁盘产物对账后的阶段状态。
+ *
+ * agent 被要求逐阶段推进 workflow-state.json，但它经常写了产物忘了改状态文件；
+ * 只信文件会让阶段条永远停在第一步。所以：有产物的阶段一律算完成，且阶段不会早于产物证明的进度。
+ */
+export const readWorkflowEffective = async (projectDir: string): Promise<WorkflowState> => {
+  const state = await readWorkflow(projectDir);
+  const inferred = await inferReachedStage(projectDir);
+  if (!inferred) return state;
+  const completed = [
+    ...new Set<ProjectStage>([
+      ...state.completed,
+      ...PROJECT_STAGES.filter((stage) => PROJECT_STAGES.indexOf(stage) < PROJECT_STAGES.indexOf(inferred)),
+    ]),
+  ];
+  const stage =
+    PROJECT_STAGES.indexOf(inferred) > PROJECT_STAGES.indexOf(state.stage) ? inferred : state.stage;
+  return { ...state, stage, completed };
+};
+
+/* ───────── 文件树 ───────── */
+
+export interface ProjectFile {
+  /** 相对项目根的路径，用 `/` 分隔 */
+  path: string;
+  name: string;
+  type: "file" | "dir";
+  bytes?: number;
+  mtime: number;
+}
+
+export interface ProjectFileListing {
+  files: ProjectFile[];
+  truncated: boolean;
+}
+
+const HIDDEN_DIRS = new Set(["node_modules"]);
+
+const toPosix = (path: string): string => path.split(sep).join("/");
+
+export const listProjectFiles = async (projectDir: string): Promise<ProjectFileListing> => {
+  const files: ProjectFile[] = [];
+  let truncated = false;
+  const queue: { dir: string; depth: number }[] = [{ dir: projectDir, depth: 0 }];
+  while (queue.length > 0) {
+    const current = queue.shift() as { dir: string; depth: number };
+    const entries = await readdir(current.dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (files.length >= MAX_FILES) {
+        truncated = true;
+        break;
+      }
+      // 隐藏文件 / 会话记录 / 依赖目录不进文件面板；符号链接一律不跟随（不列内容、不递归）
+      if (entry.name.startsWith(".") || entry.isSymbolicLink()) continue;
+      const absolute = join(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (HIDDEN_DIRS.has(entry.name) || current.depth + 1 > MAX_DEPTH) continue;
+        files.push({ path: toPosix(relative(projectDir, absolute)), name: entry.name, type: "dir", mtime: await mtimeOf(absolute) });
+        queue.push({ dir: absolute, depth: current.depth + 1 });
+      } else if (entry.isFile()) {
+        const info = await stat(absolute).catch(() => undefined);
+        files.push({
+          path: toPosix(relative(projectDir, absolute)),
+          name: entry.name,
+          type: "file",
+          ...(info ? { bytes: info.size, mtime: info.mtimeMs } : { mtime: 0 }),
+        });
+      }
+    }
+    if (truncated) break;
+  }
+  return { files, truncated };
+};
+
+/* ───────── 读文件 ───────── */
+
+const TEXT_EXT = new Set([
+  "json", "md", "markdown", "txt", "text", "log", "csv", "yml", "yaml",
+  "html", "htm", "css", "js", "mjs", "cjs", "ts", "tsx", "jsx", "svg", "xml",
+]);
+
+export const isTextFile = (path: string): boolean => {
+  const dot = path.lastIndexOf(".");
+  return dot > 0 && TEXT_EXT.has(path.slice(dot + 1).toLowerCase());
+};
+
+export interface TextFile {
+  path: string;
+  content: string;
+  truncated: boolean;
+  bytes: number;
+}
+
+/** 读文本文件（原始数据抽屉 / 预览用）。超过 256KB 只给前面一段。 */
+export const readTextFile = async (projectDir: string, path: string): Promise<TextFile> => {
+  // 先过路径守卫再判类型：越界一律报越界，不泄露"这个后缀读不读得了"
+  const absolute = await resolveInside(projectDir, path);
+  if (!isTextFile(path)) throw new Error(`不是文本文件：${path}`);
+  const buffer = await readFile(absolute);
+  const truncated = buffer.byteLength > MAX_TEXT_BYTES;
+  const content = (truncated ? buffer.subarray(0, MAX_TEXT_BYTES) : buffer).toString("utf8");
+  return { path, content, truncated, bytes: buffer.byteLength };
+};
+
+const MIME: Record<string, string> = {
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  svg: "image/svg+xml",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  woff: "font/woff",
+  woff2: "font/woff2",
+  txt: "text/plain; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
+};
+
+export const contentTypeOf = (path: string): string => {
+  const dot = path.lastIndexOf(".");
+  const ext = dot > 0 ? path.slice(dot + 1).toLowerCase() : "";
+  return MIME[ext] ?? "application/octet-stream";
+};
+
+/** 项目内文件的绝对路径（越界抛错）。 */
+export const resolveProjectFile = (projectDir: string, path: string): Promise<string> =>
+  resolveInside(projectDir, path);
+
+/* ───────── 项目列表 ───────── */
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  dir: string;
+  createdAt: number;
+  updatedAt: number;
+  archived: boolean;
+  running: boolean;
+  stage: ProjectStage;
+  /** 已有可预览的页面 / 成片 */
+  hasPage: boolean;
+  hasVideo: boolean;
+}
+
+const firstUserText = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(isRecord)
+    .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
+    .join("\n");
+};
+
+const titleFromMessage = (text: string): string | undefined => {
+  const line = text
+    .split("\n")
+    .map((value) => value.trim())
+    .find(Boolean);
+  return line ? line.slice(0, 60) : undefined;
+};
+
+/** 项目标题：元信息里的自定义标题优先，否则取最近一次会话的第一条用户消息。 */
+const deriveTitle = async (sessionsDir: string, meta: ProjectMeta): Promise<string> => {
+  if (meta.title) return meta.title;
+  const entries = await readdir(sessionsDir, { withFileTypes: true }).catch(() => []);
+  const files = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+    .map((entry) => join(sessionsDir, entry.name));
+  const withTime = await Promise.all(files.map(async (file) => ({ file, mtime: await mtimeOf(file) })));
+  withTime.sort((a, b) => b.mtime - a.mtime);
+  for (const { file } of withTime.slice(0, 3)) {
+    const text = await readFile(file, "utf8").catch(() => "");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const record: unknown = JSON.parse(line);
+        if (!isRecord(record) || record.type !== "message" || !isRecord(record.message)) continue;
+        if (record.message.role !== "user") continue;
+        const title = titleFromMessage(firstUserText(record.message.content));
+        if (title) return title;
+      } catch {
+        // 半截行 / 坏记录：跳过看下一条
+      }
+    }
+  }
+  return "未命名项目";
+};
+
+/** 新项目 id：`flying-free-<YYYYMMDD-HHmmss>-<4 位随机>`，时间戳让列表天然有序。 */
+export const newProjectId = (now = new Date(), random = Math.random()): string => {
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  const stamp =
+    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
+    `-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const suffix = Math.floor(random * 10_000)
+    .toString()
+    .padStart(4, "0");
+  return `flying-free-${stamp}-${suffix}`;
+};
+
+export interface ListProjectsOptions {
+  /** 会话记录根目录；会话记录在 `<sessionsRoot>/<projectId>/sessions` */
+  sessionsRoot: string;
+  running?: ReadonlySet<string>;
+  includeArchived?: boolean;
+}
+
+export const listProjects = async (workCwd: string, options: ListProjectsOptions): Promise<ProjectSummary[]> => {
+  const entries = await readdir(workCwd, { withFileTypes: true }).catch(() => []);
+  const summaries: ProjectSummary[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !isProjectId(entry.name)) continue;
+    const dir = join(workCwd, entry.name);
+    const sessionsDir = join(options.sessionsRoot, entry.name, SESSIONS_DIR);
+    const hasMarker = await exists(join(dir, META_FILE));
+    const hasSessions = await exists(sessionsDir);
+    if (!hasMarker && !hasSessions) continue;
+    const meta = await readProjectMeta(dir, entry.name);
+    if (meta.archived && options.includeArchived !== true) continue;
+    const [workflow, page, video, dirMtime, newestSession] = await Promise.all([
+      readWorkflowEffective(dir),
+      exists(join(dir, "index.html")),
+      exists(join(dir, "index.mp4")),
+      mtimeOf(dir),
+      mtimeOf(sessionsDir),
+    ]);
+    summaries.push({
+      id: entry.name,
+      title: await deriveTitle(sessionsDir, meta),
+      dir,
+      createdAt: meta.createdAt,
+      updatedAt: Math.max(meta.updatedAt, dirMtime, newestSession),
+      archived: meta.archived === true,
+      running: options.running?.has(entry.name) === true,
+      stage: workflow.stage,
+      hasPage: page,
+      hasVideo: video,
+    });
+  }
+  summaries.sort((a, b) => b.updatedAt - a.updatedAt);
+  return summaries;
+};
+
+/* ───────── 注入给模型的 <project_state> ───────── */
+
+export const projectStateOf = async (projectDir: string): Promise<ProjectState> => {
+  const [workflow, listing] = await Promise.all([readWorkflowEffective(projectDir), listProjectFiles(projectDir)]);
+  const files = listing.files.filter((file) => file.type === "file").map((file) => file.path);
+  return {
+    stage: workflow.stage,
+    ...(files.length > 0 ? { files: files.slice(0, 40) } : {}),
+    ...(Object.keys(workflow.artifacts).length > 0 ? { artifacts: Object.fromEntries(Object.entries(workflow.artifacts).map(([key, value]) => [key, (value ?? []).join(", ")])) } : {}),
+  };
+};
+
+/* ───────── 一次性快照（右侧面板首屏）───────── */
+
+export interface ProjectSnapshot {
+  project: ProjectSummary;
+  workflow: WorkflowState;
+  research: Research | null;
+  drafts: Drafts | null;
+  files: ProjectFile[];
+  truncated: boolean;
+  /** 成品页面 / 成片的相对路径（没有就不给） */
+  page: string | null;
+  video: string | null;
+}
+
+export const readProjectSnapshot = async (
+  workCwd: string,
+  projectId: string,
+  options: { sessionsRoot: string; running?: ReadonlySet<string> },
+): Promise<ProjectSnapshot | null> => {
+  const dir = projectDirOf(workCwd, projectId);
+  if (!(await exists(dir))) return null;
+  const sessionsDir = join(options.sessionsRoot, projectId, SESSIONS_DIR);
+  const [meta, workflow, research, drafts, listing, page, video] = await Promise.all([
+    readProjectMeta(dir, projectId),
+    readWorkflowEffective(dir),
+    readResearch(dir),
+    readDrafts(dir),
+    listProjectFiles(dir),
+    exists(join(dir, "index.html")),
+    exists(join(dir, "index.mp4")),
+  ]);
+  return {
+    project: {
+      id: projectId,
+      title: await deriveTitle(sessionsDir, meta),
+      dir,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      archived: meta.archived === true,
+      running: options.running?.has(projectId) === true,
+      stage: workflow.stage,
+      hasPage: page,
+      hasVideo: video,
+    },
+    workflow,
+    research,
+    drafts,
+    files: listing.files,
+    truncated: listing.truncated,
+    page: page ? "index.html" : null,
+    video: video ? "index.mp4" : null,
+  };
+};

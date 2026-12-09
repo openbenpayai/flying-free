@@ -5,6 +5,9 @@
  * - 乐观发送：用户消息立即上屏（pending），POST 202 后由 SSE 的 `message_end` 替换为正式消息；
  * - POST 结果不明（网络层失败）时标"未确认"，给手动重试，**绝不自动重发**（front-design-v0 §9）；
  * - `reset` / 对账发现 revision 不一致时，用 transcript 快照整体重建。
+ *
+ * 会话与项目：会话由 `/api/bootstrap` 给出（服务端按当前项目找），没有就现建；
+ * 换项目时先 `dispose` 再 `boot`。项目数据在 `studioStore`，这里只管对话。
  */
 import { create } from "zustand";
 import { api, ApiError } from "./api.ts";
@@ -23,6 +26,7 @@ import type { SessionEventEnvelope } from "./protocol.ts";
 
 export interface SessionStore extends SessionViewState {
   sessionId: string | null;
+  projectId: string | null;
   projectDir: string | null;
   revision: number;
   connection: ConnectionState;
@@ -33,8 +37,8 @@ export interface SessionStore extends SessionViewState {
   /** 界面级提示（Toast） */
   toast: string | null;
 
-  /** 新建会话并接上 SSE */
-  boot: () => Promise<void>;
+  /** 接上服务端给的项目会话；没有就新建。`sessionId` 来自 `/api/bootstrap`。 */
+  boot: (options?: { sessionId?: string | null; projectId?: string }) => Promise<void>;
   /** 手动重连 + 全量对账 */
   reconcile: () => Promise<void>;
   send: (text: string, policy?: "steer" | "followUp") => Promise<void>;
@@ -54,7 +58,8 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * 会话 id 存 localStorage：刷新页面后接着同一个会话（服务端空闲 30 分钟才回收）。
- * 后端还没有"列出会话"的接口，所以只能记住最近这一个；会话被回收（404）就自动新建。
+ * 后端已有"按项目找会话"的能力（bootstrap 的 sessionId），这里只是少一次新建；
+ * 会话被回收（404）就自动新建。
  */
 const SESSION_KEY = "studio:session";
 const readSessionId = (): string | null => {
@@ -97,6 +102,7 @@ export const useSessionStore = create<SessionStore>((set, get) => {
   return {
     ...initialViewState(),
     sessionId: null,
+    projectId: null,
     projectDir: null,
     revision: 0,
     connection: "connecting",
@@ -104,16 +110,18 @@ export const useSessionStore = create<SessionStore>((set, get) => {
     bootError: null,
     toast: null,
 
-    boot: async () => {
+    boot: async (options = {}) => {
       set({ loading: true, bootError: null });
       try {
         // 先试着续上次的会话；被回收（404）就新建
-        const remembered = readSessionId();
+        const remembered = options.sessionId ?? readSessionId();
         if (remembered) {
           try {
             const snapshot = await api.getSession(remembered);
             set({
               sessionId: remembered,
+              projectId: snapshot.projectId,
+              projectDir: snapshot.projectDir,
               ...fromTranscript(snapshot.messages, {
                 pendingChoices: snapshot.pendingChoices,
                 running: snapshot.running,
@@ -121,6 +129,7 @@ export const useSessionStore = create<SessionStore>((set, get) => {
               revision: snapshot.revision,
               loading: false,
             });
+            writeSessionId(remembered);
             connect(remembered);
             return;
           } catch (error) {
@@ -129,9 +138,16 @@ export const useSessionStore = create<SessionStore>((set, get) => {
           }
         }
 
-        const created = await api.createSession({ projectId: `studio-${Date.now().toString(36)}` });
+        const created = await api.createSession(
+          options.projectId === undefined ? {} : { projectId: options.projectId },
+        );
         writeSessionId(created.id);
-        set({ sessionId: created.id, projectDir: created.projectDir, revision: created.revision });
+        set({
+          sessionId: created.id,
+          projectId: created.projectId,
+          projectDir: created.projectDir,
+          revision: created.revision,
+        });
         // 先接流再拉快照：快照负责历史，流负责增量（seq 幂等保证不重复）
         connect(created.id);
         const snapshot = await api.getSession(created.id);
@@ -169,6 +185,8 @@ export const useSessionStore = create<SessionStore>((set, get) => {
             });
             return {
               ...rebuilt,
+              // 项目快照的刷新计数不归零：它和 transcript 无关
+              projectVersion: state.projectVersion,
               lastSeq: Math.max(state.lastSeq, rebuilt.lastSeq),
               revision: snapshot.revision,
               loading: false,
@@ -275,7 +293,7 @@ export const useSessionStore = create<SessionStore>((set, get) => {
       stream?.close();
       stream = null;
       writeSessionId(null);
-      set({ ...initialViewState(), sessionId: null, projectDir: null, loading: true, bootError: null });
+      set({ ...initialViewState(), sessionId: null, projectId: null, projectDir: null, loading: true, bootError: null });
     },
   };
 });

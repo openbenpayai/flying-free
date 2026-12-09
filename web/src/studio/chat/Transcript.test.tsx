@@ -1,6 +1,5 @@
 /**
- * 对话流（`Transcript.tsx`）：真实会话的各类 item 怎么渲染，尾部状态行（重试 / 错误 / 已停止 / 运行中），
- * 以及演示状态与真实会话共存时的顺序。
+ * 对话流（`Transcript.tsx`）：真实会话的各类 item 怎么渲染，尾部状态行（重试 / 错误 / 已停止 / 运行中）。
  */
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -16,7 +15,6 @@ import {
 } from "../../test/helpers.ts";
 import type { ChatItem } from "../../store/eventReducer.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
-import { useUiStore } from "../../store/uiStore.ts";
 
 const stream = (): HTMLElement => document.querySelector(".stream") as HTMLElement;
 
@@ -31,7 +29,7 @@ describe("Transcript", () => {
     connectSession();
   });
 
-  test("首屏空态（演示 empty + 没有真实消息）：对话流隐藏", () => {
+  test("没有消息且没连上后端：对话流隐藏", () => {
     render(<Transcript />);
     expect(stream()).toHaveAttribute("hidden");
   });
@@ -120,34 +118,6 @@ describe("Transcript", () => {
     });
     render(<Transcript />);
     expect(screen.queryByText("运行中…")).not.toBeInTheDocument();
-  });
-
-  test("演示状态：切到「生成中」时演示内容与真实消息同时在流里，演示内容在前", () => {
-    act(() => {
-      useUiStore.getState().setDemoState("running");
-      useSessionStore.setState({ items: [userItem("真实消息")] });
-    });
-    const { container } = render(<Transcript />);
-
-    expect(stream()).not.toHaveAttribute("hidden");
-    expect(screen.getByText("真实消息")).toBeInTheDocument();
-    expect(screen.getByText(/正在并行采集 3 路资料/)).toBeInTheDocument();
-
-    const bubbles = [...container.querySelectorAll(".stream-inner .bubble")].map((node) => node.textContent);
-    expect(bubbles.at(-1)).toBe("真实消息");
-  });
-
-  test("演示状态：切到「草稿对比」显示结果卡，按钮能切页签 / 推进状态", () => {
-    act(() => {
-      useUiStore.getState().setDemoState("drafts");
-    });
-    render(<Transcript />);
-    expect(screen.getByText(/3 个草稿待选择/)).toBeInTheDocument();
-    expect(screen.getByText(/3 个并行子任务已完成/)).toBeInTheDocument();
-
-    const compare = screen.getByRole("button", { name: "在右侧对比" });
-    compare.click();
-    expect(useUiStore.getState().tab).toBe("drafts");
   });
 
   test("新消息到达时自动滚到底（只在原本贴底时）", () => {

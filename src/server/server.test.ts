@@ -29,11 +29,18 @@ const startTestServer = async (
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
   const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
   const projectsRoot = await mkdtemp(join(tmpdir(), "ff-server-projects-"));
+  // 隔离用户真实配置：settings / app-keys / keys 都落到临时目录。
+  // 否则会读到开发者 ~/.flying-free/settings.json 里的 workCwd，建会话时去真实
+  // 路径 mkdir（沙箱下 EPERM → 500）；测试必须自给自足、不依赖本机配置。
+  const configDir = await mkdtemp(join(tmpdir(), "ff-server-config-"));
   const app = createApp({
     registry,
     models,
     skills,
     projectsRoot,
+    settingsFile: join(configDir, "settings.json"),
+    appKeysFile: join(configDir, "app-keys.json"),
+    keysFile: join(configDir, "keys.json"),
     resolveModel: async () => faux.getModel(),
   });
   const { serve } = await import("@hono/node-server");

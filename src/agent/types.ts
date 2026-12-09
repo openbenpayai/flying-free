@@ -53,6 +53,7 @@ export type {
   Model,
   Models,
   MutableModels,
+  Provider,
   ProviderHeaders,
   RetryPolicy,
   SimpleStreamOptions,

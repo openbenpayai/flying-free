@@ -137,6 +137,9 @@ export type SessionEvent =
   | { type: "run_end"; stopReason: StopReason; usage: UsageTotals }
   | { type: "summary"; covers: { fromSeq: number; toSeq: number }; keepTail: number }
   | { type: "stage_changed"; stage: string }
+  | { type: "model_changed"; provider: string; model: string }
+  /** 项目目录里的文件变了（write_file / edit_file）→ 前端重拉项目快照。 */
+  | { type: "project_changed" }
   | {
       type: "choice_requested";
       toolCallId: string;
@@ -159,6 +162,8 @@ export interface SessionEventEnvelope {
 
 export interface SessionSnapshot {
   id: string;
+  projectId: string;
+  projectDir: string;
   revision: number;
   running: boolean;
   messages: AgentMessage[];
@@ -169,8 +174,162 @@ export interface CreatedSession {
   id: string;
   projectId: string;
   projectDir: string;
+  workCwd: string | null;
   model: string;
+  provider: string;
   revision: number;
+}
+
+/* ───────── 项目（服务端 `src/server/project.ts` 的前端镜像）───────── */
+
+export interface ProjectFile {
+  /** 相对项目根的路径，`/` 分隔 */
+  path: string;
+  name: string;
+  type: "file" | "dir";
+  bytes?: number;
+  mtime: number;
+}
+
+export interface ResearchFact {
+  claim: string;
+  source?: string;
+  detail?: string;
+}
+
+export interface ResearchLane {
+  id: string;
+  title: string;
+  status?: "running" | "done" | "failed";
+  summary?: string;
+  facts?: ResearchFact[];
+}
+
+export interface Research {
+  lanes: ResearchLane[];
+  cautions?: string[];
+}
+
+export interface DraftVersion {
+  id: string;
+  name: string;
+  recommended?: boolean;
+  recommendReason?: string;
+  tags?: string[];
+  highlights?: Record<string, string>;
+  /** 草稿页面相对路径；缺省按 `drafts/<id>.html` 找 */
+  file?: string;
+}
+
+export interface Drafts {
+  comparisonDimensions?: string[];
+  versions: DraftVersion[];
+  selected?: string;
+}
+
+export interface WorkflowState {
+  stage: StageKey;
+  completed: StageKey[];
+  artifacts: Partial<Record<StageKey, string[]>>;
+  updatedAt: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  dir: string;
+  createdAt: number;
+  updatedAt: number;
+  archived: boolean;
+  running: boolean;
+  stage: StageKey;
+  hasPage: boolean;
+  hasVideo: boolean;
+}
+
+export interface ProjectSnapshot {
+  project: ProjectSummary;
+  workflow: WorkflowState;
+  research: Research | null;
+  drafts: Drafts | null;
+  files: ProjectFile[];
+  truncated: boolean;
+  /** 成品页面 / 成片的相对路径（没有就是 null） */
+  page: string | null;
+  video: string | null;
+}
+
+/* ───────── 设置（服务端 `src/server/settings.ts` 的前端镜像）───────── */
+
+export interface AppSettings {
+  workCwd: string | null;
+  projectId: string | null;
+  defaultModel: { provider: string; model: string } | null;
+  disabledTools: string[];
+  customEndpoint: {
+    baseUrl: string;
+    modelId: string;
+    modelName?: string;
+    contextWindow: number;
+    maxTokens: number;
+    reasoning: boolean;
+  } | null;
+}
+
+export interface MaskedSecret {
+  set: boolean;
+  hint?: string;
+}
+
+export interface MaskedAppKeys {
+  ttsKey: MaskedSecret;
+  ttsUrl: string;
+  webSearchKey: MaskedSecret;
+  webSearchUrl: string;
+}
+
+export interface ProviderInfo {
+  id: string;
+  name: string;
+  baseUrl?: string;
+  configured: boolean;
+  source?: string;
+  type?: string;
+  modelCount: number;
+}
+
+export interface ModelInfo {
+  provider: string;
+  providerName: string;
+  id: string;
+  name: string;
+  baseUrl: string;
+  contextWindow: number;
+  maxTokens: number;
+}
+
+export interface Bootstrap {
+  settings: AppSettings;
+  projects: ProjectSummary[];
+  project: ProjectSnapshot | null;
+  models: ModelInfo[];
+  providers: ProviderInfo[];
+  appKeys: MaskedAppKeys;
+  /** 内置工具目录（设置 › 常规 › 内置工具） */
+  tools: { name: string; label: string; description: string }[];
+  sessionId: string | null;
+}
+
+export interface DirEntry {
+  name: string;
+  note?: string;
+  project?: boolean;
+}
+
+export interface DirListing {
+  path: string;
+  parent: string | null;
+  dirs: DirEntry[];
 }
 
 /* ───────── 五个阶段（workflow-design-v0 §2）───────── */

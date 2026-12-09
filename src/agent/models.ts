@@ -2,6 +2,8 @@
  * 模型目录与鉴权：整体交给 pi-ai。我们只提供凭据存储（keys.json）和自定义端点的装配。
  *
  * 只走子路径 import，避免把全部 provider 目录拉进 bundle（agent-design-v1 §3.3）。
+ * 例外是 `registerBuiltinProviders`（设置 › 模型 要列出真实目录），它走 `providers/all`——
+ * 实测全量 import + 构造 43 个 provider 约 110ms，且是懒加载（第一次列模型才付这个代价）。
  */
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -10,7 +12,7 @@ import { createModels, createProvider } from "@earendil-works/pi-ai";
 import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import type { ClientIdentity, Credential, CredentialStore, MutableModels } from "./types.ts";
+import type { ClientIdentity, Credential, CredentialStore, Model, MutableModels, Provider } from "./types.ts";
 
 export const defaultKeysFile = (): string => join(homedir(), ".flying-free", "keys.json");
 
@@ -87,6 +89,16 @@ export class FileCredentialStore implements CredentialStore {
       await this.writeAll(all);
     });
   }
+
+  /** 存一份 API Key（设置页保存 / 自定义端点用）。空串 = 清除。 */
+  async setApiKey(providerId: string, key: string): Promise<void> {
+    const trimmed = key.trim();
+    if (trimmed === "") {
+      await this.delete(providerId);
+      return;
+    }
+    await this.modify(providerId, async () => ({ type: "api_key", key: trimmed }));
+  }
 }
 
 export interface ModelRegistryOptions {
@@ -102,6 +114,29 @@ export const createModelRegistry = (options: ModelRegistryOptions = {}): Mutable
   models.setProvider(anthropicProvider());
   models.setProvider(openaiProvider());
   return models;
+};
+
+let builtinProvidersPromise: Promise<Provider[]> | undefined;
+
+/** pi-ai 自带的全部 provider（43 个）。懒加载：只有列模型 / 解析 provider 时才 import。 */
+export const loadBuiltinProviders = async (): Promise<Provider[]> => {
+  builtinProvidersPromise ??= import("@earendil-works/pi-ai/providers/all").then((module) => module.builtinProviders());
+  try {
+    return await builtinProvidersPromise;
+  } catch (error) {
+    builtinProvidersPromise = undefined;
+    throw error;
+  }
+};
+
+/**
+ * 把 pi-ai 的全部内置 provider 注册进 registry（设置 › 模型 要按厂商列模型）。
+ * 已注册的同 id provider 会被覆盖——内置定义与 CLI 保持一致，不留旧副本。
+ */
+export const registerBuiltinProviders = async (models: MutableModels): Promise<Provider[]> => {
+  const providers = await loadBuiltinProviders();
+  for (const provider of providers) models.setProvider(provider);
+  return providers;
 };
 
 export interface CustomEndpointConfig {
@@ -147,3 +182,24 @@ export const registerCustomEndpoint = (models: MutableModels, config: CustomEndp
     }),
   );
 };
+
+/** 目录下模型的展示信息（设置页与输入台模型选择用；不含费用与能力）。 */
+export interface ModelInfo {
+  provider: string;
+  providerName: string;
+  id: string;
+  name: string;
+  baseUrl: string;
+  contextWindow: number;
+  maxTokens: number;
+}
+
+export const toModelInfo = (model: Model<any>, providerName: string): ModelInfo => ({
+  provider: model.provider,
+  providerName,
+  id: model.id,
+  name: model.name,
+  baseUrl: model.baseUrl,
+  contextWindow: model.contextWindow,
+  maxTokens: model.maxTokens,
+});

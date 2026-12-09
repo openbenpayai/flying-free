@@ -3,10 +3,10 @@
  * 偏好存 localStorage，顶栏按钮只在最常用的浅色 / 深色之间切。
  */
 import { useCallback, useEffect, useState } from "react";
-import { demoThemes } from "../data/demo.ts";
+import { THEMES } from "../data/themes.ts";
 
 const STORAGE_KEY = "studio:theme";
-const DARK_THEMES = demoThemes.filter((theme) => theme.scheme === "dark").map((theme) => theme.id);
+const DARK_THEMES = THEMES.filter((theme) => theme.scheme === "dark").map((theme) => theme.id);
 
 const resolveTheme = (id: string): string => {
   if (id !== "auto") return id;
@@ -16,7 +16,7 @@ const resolveTheme = (id: string): string => {
 const readStored = (): string => {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (demoThemes.some((theme) => theme.id === saved)) return saved as string;
+    if (THEMES.some((theme) => theme.id === saved)) return saved as string;
   } catch {
     // 读不到就用默认
   }

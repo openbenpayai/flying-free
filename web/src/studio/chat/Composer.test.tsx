@@ -1,5 +1,5 @@
 /**
- * 输入台（`Composer.tsx`）：发送 / 停止、Enter 与 Ctrl+Enter 两种发送方式、输入法组字、附件占位。
+ * 输入台（`Composer.tsx`）：发送 / 停止、Enter 与 Ctrl+Enter 两种发送方式、输入法组字、模型选择（真实列表）。
  *
  * 会话链路用假 fetch / 假 EventSource，不碰网络。
  */
@@ -7,12 +7,27 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { Composer } from "./Composer.tsx";
-import { connectSession, json, stubFetch } from "../../test/helpers.ts";
+import { connectSession, json, settings, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
 const textarea = (): HTMLTextAreaElement => screen.getByRole("textbox") as HTMLTextAreaElement;
 const sendButton = (): HTMLButtonElement => screen.getByRole("button", { name: /生成|停止/ }) as HTMLButtonElement;
+
+const seedModels = (patch: Record<string, unknown> = {}): void => {
+  act(() => {
+    useStudioStore.setState({
+      settings: settings() as never,
+      models: [
+        { provider: "anthropic", providerName: "Anthropic", id: "claude", name: "Claude", baseUrl: "https://api.anthropic.com", contextWindow: 200_000, maxTokens: 8192 },
+        { provider: "openai", providerName: "OpenAI", id: "gpt-5", name: "GPT-5", baseUrl: "https://api.openai.com/v1", contextWindow: 400_000, maxTokens: 128_000 },
+      ] as never,
+      loading: false,
+      ...patch,
+    });
+  });
+};
 
 describe("Composer", () => {
   beforeEach(() => {
@@ -99,25 +114,6 @@ describe("Composer", () => {
     expect(urls.some((url) => url.endsWith("/messages"))).toBe(false);
   });
 
-  test("附件占位：只有附件也能发，发送后清空；移除按钮只删掉自己", async () => {
-    const user = userEvent.setup();
-    render(<Composer />);
-
-    await user.click(screen.getByRole("button", { name: "添加图片" }));
-    await user.click(screen.getByRole("button", { name: "添加文档" }));
-    expect(screen.getByText("品牌手册.md")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "移除" })).toHaveLength(2);
-
-    await user.click(screen.getAllByRole("button", { name: "移除" })[0]!);
-    expect(screen.getAllByRole("button", { name: "移除" })).toHaveLength(1);
-
-    // 只剩文档、没有正文：可以发（正文是占位文案）
-    expect(sendButton()).toBeEnabled();
-    await user.click(sendButton());
-    expect(useSessionStore.getState().items[0]?.text).toBe("（仅附件）");
-    expect(screen.queryByRole("button", { name: "移除" })).not.toBeInTheDocument();
-  });
-
   test("建议 chip 填入文案：追加到已有内容后面并聚焦", async () => {
     const user = userEvent.setup();
     render(<Composer />);
@@ -131,16 +127,43 @@ describe("Composer", () => {
     expect(useUiStore.getState().draftPrompt).toBe(null);
   });
 
-  test("模型选择按钮只是原型占位：循环切名字并提示，不发请求", async () => {
+  test("模型按钮显示可用模型，点开列出全部并写默认模型", async () => {
     const user = userEvent.setup();
-    const fetchMock = stubFetch(() => json({ ok: true }));
+    seedModels();
+    const fetchMock = stubFetch(() => json(settings({ defaultModel: { provider: "openai", model: "gpt-5" } })));
     render(<Composer />);
 
-    const modelButton = document.getElementById("modelBtn") as HTMLButtonElement;
-    expect(screen.getByText("MiniMax-M4-Max")).toBeInTheDocument();
-    await user.click(modelButton);
-    expect(screen.getByText("Claude Sonnet 4")).toBeInTheDocument();
-    expect(useUiStore.getState().toast).toBe("已切换模型：Claude Sonnet 4");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.getByText("Claude")).toBeInTheDocument();
+    await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
+
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+
+    await user.click(options[1] as HTMLElement);
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/settings" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ defaultModel: { provider: "openai", model: "gpt-5" } });
+    expect(useStudioStore.getState().toast).toBe("默认模型：GPT-5");
+  });
+
+  test("没有可用模型：提示去设置密钥", async () => {
+    const user = userEvent.setup();
+    seedModels({ models: [] });
+    render(<Composer />);
+
+    expect(screen.getByText("未配置模型")).toBeInTheDocument();
+    await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
+    expect(screen.getByText("还没有可用的模型")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "去设置密钥" }));
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe("keys");
+  });
+
+  test("会话换了模型后按钮跟着变", () => {
+    seedModels();
+    useSessionStore.setState({ model: "gpt-5" });
+    render(<Composer />);
+    expect(screen.getByText("GPT-5")).toBeInTheDocument();
   });
 });

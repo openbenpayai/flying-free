@@ -1,72 +1,78 @@
 /**
- * 阶段条（`StageBar.tsx`）：阶段状态（当前 / 已完成 / 未开始）、运行状态优先级、重命名、阶段点击。
- *
- * 优先级（实现里的顺序）：真实会话在跑 → 挂起的选择 → bootError → 重连中 → 演示状态。
+ * 阶段条（`StageBar.tsx`）：阶段状态取自项目的 workflow（当前 / 已完成 / 未开始），
+ * 运行状态优先级：真实会话在跑 → 挂起的选择 → bootError → 重连中 → 读取失败 → 就绪。
  */
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { StageBar } from "./StageBar.tsx";
-import { connectSession } from "../../test/helpers.ts";
+import { connectSession, json, projectSnapshot, projectSummary, stubFetch } from "../../test/helpers.ts";
 import { STAGES } from "../../store/protocol.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
 const step = (key: string): HTMLElement => document.querySelector(`[data-stage="${key}"]`) as HTMLElement;
 const statusText = (): HTMLElement => document.getElementById("statusText") as HTMLElement;
 const pill = (): HTMLElement => document.getElementById("statusPill") as HTMLElement;
 
+const setProject = (patch: Record<string, unknown> = {}): void => {
+  act(() => {
+    useStudioStore.setState({
+      project: projectSnapshot({ project: projectSummary(), ...patch }) as never,
+      loading: false,
+      error: null,
+    });
+  });
+};
+
 describe("StageBar", () => {
   beforeEach(() => {
     connectSession();
+    stubFetch(() => json({}));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  test("渲染五个阶段，演示首屏时全部未开始", () => {
+  test("渲染五个阶段，没有项目时全部未开始", () => {
+    act(() => {
+      useStudioStore.setState({ project: null, loading: false });
+    });
     render(<StageBar />);
     expect(document.querySelectorAll(".step")).toHaveLength(STAGES.length);
     for (const stage of STAGES) {
       expect(step(stage.key)).toHaveClass("is-pending");
     }
-    expect(statusText()).toHaveTextContent("就绪");
+    expect(statusText()).toHaveTextContent("未选择项目");
+    expect(document.getElementById("titleText")).toHaveTextContent("未命名项目");
   });
 
-  test("真实阶段（stage_changed）优先于演示状态", () => {
-    act(() => {
-      useSessionStore.setState({ stage: "directions" });
-    });
+  test("项目标题与阶段来自项目快照", () => {
+    setProject({ project: projectSummary({ title: "咖啡新品上市页" }), workflow: { stage: "directions", completed: ["brief", "research"], artifacts: {}, updatedAt: "" } });
     render(<StageBar />);
 
+    expect(document.getElementById("titleText")).toHaveTextContent("咖啡新品上市页");
     expect(step("brief")).toHaveClass("is-done");
     expect(step("research")).toHaveClass("is-done");
     expect(step("directions")).toHaveClass("is-current");
     expect(step("revise")).toHaveClass("is-pending");
+    expect(statusText()).toHaveTextContent("就绪");
   });
 
-  test("未知阶段退回演示状态", () => {
-    act(() => {
-      useSessionStore.setState({ stage: "not-a-stage" });
-    });
-    render(<StageBar />);
-    for (const stage of STAGES) expect(step(stage.key)).toHaveClass("is-pending");
-  });
-
-  test("已完成阶段显示对勾", () => {
-    act(() => {
-      useSessionStore.setState({ stage: "deliver" });
-    });
+  test("已完成阶段显示对勾；产物推出来的完成也算", () => {
+    setProject({ workflow: { stage: "deliver", completed: ["brief", "research", "directions", "revise"], artifacts: {}, updatedAt: "" } });
     const { container } = render(<StageBar />);
     expect(step("brief").querySelector("svg")).not.toBeNull();
     expect(container.querySelectorAll(".step.is-done")).toHaveLength(4);
     expect(step("deliver")).toHaveClass("is-current");
   });
 
-  test("运行中：显示「正在生成 · Ns」并每秒刷新", () => {
+  test("运行中：显示「正在生成 · Ns」并每秒刷新，同时出现停止按钮", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    setProject();
     act(() => {
       useSessionStore.setState({ running: true, runStartedAt: Date.now() });
     });
@@ -74,6 +80,7 @@ describe("StageBar", () => {
 
     expect(statusText()).toHaveTextContent("正在生成 · 0s");
     expect(pill()).toHaveClass("is-running");
+    expect(document.getElementById("headStopBtn")).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(3000);
@@ -86,7 +93,8 @@ describe("StageBar", () => {
     expect(statusText()).toHaveTextContent("正在生成 · 1m 3s");
   });
 
-  test("挂起的选择优先于演示状态：等待选择", () => {
+  test("挂起的选择优先于就绪：等待选择", () => {
+    setProject();
     act(() => {
       useSessionStore.setState({
         running: false,
@@ -98,16 +106,17 @@ describe("StageBar", () => {
     expect(pill()).toHaveClass("is-warn");
   });
 
-  test("bootError：未连接后端 + 元信息切到「演示模式」", () => {
+  test("bootError：未连接后端", () => {
+    setProject();
     act(() => {
       useSessionStore.setState({ bootError: "fetch failed", connection: "closed" });
     });
     render(<StageBar />);
     expect(statusText()).toHaveTextContent("未连接后端");
-    expect(document.getElementById("metaState")).toHaveTextContent("演示模式");
   });
 
   test("重连中：显示「重连中…」", () => {
+    setProject();
     act(() => {
       useSessionStore.setState({ connection: "reconnecting" });
     });
@@ -115,42 +124,63 @@ describe("StageBar", () => {
     expect(statusText()).toHaveTextContent("重连中…");
   });
 
+  test("读取项目失败：显示读取失败", () => {
+    act(() => {
+      useStudioStore.setState({ project: null, loading: false, error: "炸了" });
+    });
+    render(<StageBar />);
+    expect(statusText()).toHaveTextContent("读取项目失败");
+    expect(document.getElementById("metaState")).toHaveTextContent("读取失败");
+  });
+
   test("点阶段：切右侧页签；点到还没开始的阶段额外提示", async () => {
     const user = userEvent.setup();
-    act(() => {
-      useSessionStore.setState({ stage: "brief" });
-    });
+    setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
     render(<StageBar />);
 
     await user.click(step("research"));
     expect(useUiStore.getState().tab).toBe("research");
-    expect(useUiStore.getState().toast).toBe("这一阶段还没开始");
+    expect(useStudioStore.getState().toast).toBe("这一阶段还没开始");
 
     await user.click(step("brief"));
     expect(useUiStore.getState().tab).toBe("stage");
   });
 
-  test("重命名：window.prompt 取消时不动，确认时写进 uiStore", async () => {
+  test("重命名：window.prompt 取消时不动，确认时 PATCH 项目", async () => {
     const user = userEvent.setup();
+    setProject();
     const prompt = vi.spyOn(window, "prompt");
+    const fetchMock = stubFetch(() => json({ id: "p1", title: "咖啡上市页", archived: false }));
     render(<StageBar />);
 
     prompt.mockReturnValueOnce(null);
     await user.click(document.getElementById("titleBtn") as HTMLElement);
-    expect(useUiStore.getState().title).toBe("未命名项目");
+    expect(useStudioStore.getState().project?.project.title).toBe("咖啡新品上市页");
 
     prompt.mockReturnValueOnce("  咖啡上市页  ");
     await user.click(document.getElementById("titleBtn") as HTMLElement);
-    expect(useUiStore.getState().title).toBe("咖啡上市页");
-    expect(useUiStore.getState().toast).toBe("已重命名");
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects/p1" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ title: "咖啡上市页" });
+    await vi.waitFor(() => expect(useStudioStore.getState().project?.project.title).toBe("咖啡上市页"));
   });
 
   test("重命名：空字符串不改名", async () => {
     const user = userEvent.setup();
+    setProject();
     vi.spyOn(window, "prompt").mockReturnValue("   ");
+    const fetchMock = stubFetch(() => json({}));
     render(<StageBar />);
 
     await user.click(document.getElementById("titleBtn") as HTMLElement);
-    expect(useUiStore.getState().title).toBe("未命名项目");
+    expect(useStudioStore.getState().project?.project.title).toBe("咖啡新品上市页");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("没有项目时标题按钮禁用", () => {
+    act(() => {
+      useStudioStore.setState({ project: null, loading: false });
+    });
+    render(<StageBar />);
+    expect(document.getElementById("titleBtn")).toBeDisabled();
   });
 });

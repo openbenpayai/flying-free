@@ -1,15 +1,18 @@
 /**
  * 中栏头部：项目名 · 运行状态 · 阶段条（原型 `div.work-head`）。
  *
- * 阶段条在原型里可点（点了切右侧页签），按"以原型为准"保留。
- * 运行状态 / 停止按钮接真实会话；阶段本身还没有状态机（`stage_changed` 事件未接），
- * 演示状态下用 `DEMO_STATE_CONFIG` 的阶段。
+ * 阶段来自项目里的 `workflow-state.json`（与磁盘产物对账后的结果），
+ * 运行状态来自会话（`running` / 挂起的选择 / 连接状态）。
  */
 import { useEffect, useState, type JSX } from "react";
 import { IconPencil, IconStepCheck } from "../../common/icons.tsx";
 import { useSessionStore } from "../../store/sessionStore.ts";
-import { STAGES } from "../../store/protocol.ts";
-import { DEMO_STATE_CONFIG, useUiStore } from "../../store/uiStore.ts";
+import { STAGES, type StageKey } from "../../store/protocol.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
+
+/** 选择器里不能用 `?? []`：每次都是新引用，zustand 会判定状态一直在变 → 无限重渲染。 */
+const NO_COMPLETED: StageKey[] = [];
 
 const elapsed = (startedAt: number | null, now: number): string => {
   if (startedAt === null) return "0s";
@@ -18,17 +21,26 @@ const elapsed = (startedAt: number | null, now: number): string => {
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 };
 
+const relativeTime = (timestamp: number, now: number): string => {
+  const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
+  if (seconds < 60) return "刚刚";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  return `${Math.floor(seconds / 86400)} 天前`;
+};
+
 export const StageBar = (): JSX.Element => {
-  const title = useUiStore((state) => state.title);
-  const renameTitle = useUiStore((state) => state.renameTitle);
-  const demoState = useUiStore((state) => state.demoState);
+  const project = useStudioStore((state) => state.project?.project ?? null);
+  const workflow = useStudioStore((state) => state.project?.workflow ?? null);
+  const renameProject = useStudioStore((state) => state.renameProject);
+  const showToast = useStudioStore((state) => state.showToast);
+  const loading = useStudioStore((state) => state.loading);
+  const error = useStudioStore((state) => state.error);
   const setTab = useUiStore((state) => state.setTab);
-  const showToast = useUiStore((state) => state.showToast);
 
   const running = useSessionStore((state) => state.running);
   const runStartedAt = useSessionStore((state) => state.runStartedAt);
   const connection = useSessionStore((state) => state.connection);
-  const stage = useSessionStore((state) => state.stage);
   const abort = useSessionStore((state) => state.abort);
   const bootError = useSessionStore((state) => state.bootError);
 
@@ -41,12 +53,9 @@ export const StageBar = (): JSX.Element => {
     return () => clearInterval(timer);
   }, [running]);
 
-  // 真实会话有阶段就用真实的，否则退回演示状态里的阶段
-  const liveStage = stage === undefined ? -1 : STAGES.findIndex((candidate) => candidate.key === stage);
-  const current = liveStage >= 0 ? liveStage : DEMO_STATE_CONFIG[demoState].stage;
-  const demo = DEMO_STATE_CONFIG[demoState];
+  const current = workflow ? STAGES.findIndex((candidate) => candidate.key === workflow.stage) : -1;
+  const completed = workflow?.completed ?? NO_COMPLETED;
 
-  // 真实会话在跑 / 有挂起的选择时，状态以会话为准；否则跟随演示状态（原型 STATE 表）
   const pendingChoice = useSessionStore((state) => Object.values(state.choices).some((card) => !card.resolved));
   const status = running
     ? { kind: "running" as const, text: `正在生成 · ${elapsed(runStartedAt, now)}` }
@@ -56,9 +65,20 @@ export const StageBar = (): JSX.Element => {
         ? { kind: "warn" as const, text: "未连接后端" }
         : connection === "reconnecting"
           ? { kind: "warn" as const, text: "重连中…" }
-          : { kind: demo.status === "running" ? ("running" as const) : demo.status === "waiting" ? ("waiting" as const) : ("idle" as const), text: demo.statusText };
+          : error
+            ? { kind: "warn" as const, text: "读取项目失败" }
+            : { kind: "idle" as const, text: loading ? "正在读取…" : project ? "就绪" : "未选择项目" };
 
-  const meta = running ? "正在生成" : bootError ? "演示模式" : demo.meta;
+  const title = project?.title ?? "未命名项目";
+  const meta = project
+    ? running
+      ? "正在生成"
+      : relativeTime(project.updatedAt, now)
+    : error
+      ? "读取失败"
+      : loading
+        ? "正在读取…"
+        : "还没有项目";
 
   return (
     <div className="work-head">
@@ -68,11 +88,13 @@ export const StageBar = (): JSX.Element => {
             className="title-btn"
             id="titleBtn"
             title="重命名项目"
+            disabled={!project}
             onClick={() => {
               const next = window.prompt("重命名项目", title);
-              if (next && next.trim()) {
-                renameTitle(next.trim());
-                showToast("已重命名");
+              if (next && next.trim() && project) {
+                void renameProject(project.id, next.trim())
+                  .then(() => showToast("已重命名"))
+                  .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "重命名失败"));
               }
             }}
           >
@@ -86,17 +108,21 @@ export const StageBar = (): JSX.Element => {
             <i />
             <span id="statusText">{status.text}</span>
           </span>
+          {running ? (
+            <button className="btn btn-sm" id="headStopBtn" onClick={() => void abort()}>
+              停止
+            </button>
+          ) : null}
         </div>
         <div className="work-meta">
           <span id="metaState">{meta}</span>
-          <span className="dot" />
-          <span id="metaTime">刚刚</span>
         </div>
       </div>
 
       <ol className="stepper" id="stepper" aria-label="创作阶段">
         {STAGES.map((item, index) => {
-          const state = index === current ? "current" : index < current ? "done" : "pending";
+          const state =
+            index === current ? "current" : index < current || completed.includes(item.key) ? "done" : "pending";
           return (
             <li key={item.key}>
               <button
