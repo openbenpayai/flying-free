@@ -6,13 +6,17 @@
  * - 事件流 `GET /api/sessions/:id/events`：`data: {id, sessionId, ts, event}`，
  *   `id:` 行给 Last-Event-ID；断线重连从缓冲续传，缓冲有缺口就发 `reset`（前端从 JSONL 重建）。
  * - `tool_update` 服务端合并 150ms、背压丢中间态；heartbeat 30s。
+ * - 构建过的前端（`web/dist`）由这里托管，单端口即可访问；开发时走 Vite dev + 代理。
  */
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { serveStatic } from "@hono/node-server/serve-static";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SessionEventEnvelope } from "../agent/events.ts";
 import { createModelRegistry, registerCustomEndpoint, type CustomEndpointConfig } from "../agent/models.ts";
 import { loadSkills, type SkillIndex } from "../agent/skills/index.ts";
@@ -22,6 +26,9 @@ import type { Model, Models, MutableModels } from "../agent/types.ts";
 
 const HEARTBEAT_MS = 30_000;
 const TOOL_UPDATE_COALESCE_MS = 150;
+
+/** 前端构建产物目录（相对本文件定位，不依赖 cwd）。 */
+const WEB_DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
 export interface ServerConfig {
   /** 会话文件的根目录，默认 `~/.flying-free/projects` */
@@ -42,6 +49,8 @@ export interface CreateAppOptions extends Omit<ServerConfig, "registry"> {
   models: MutableModels;
   skills: SkillIndex;
   resolveModel: (provider?: string, modelId?: string) => Promise<Model<any>>;
+  /** 前端构建产物目录；默认 `web/dist`；`null` 表示不托管静态资源（测试用） */
+  webDist?: string | null;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -287,12 +296,29 @@ export const createApp = (options: CreateAppOptions): Hono => {
     });
   });
 
+  /* ───────── 前端静态资源（web/dist）─────────
+     放在 API 路由之后：`/api/*` 永不落到静态文件。
+     root 用绝对路径——`serveStatic` 在**请求时**才 join(root, path)，相对路径会跟着 cwd 变。 */
+  const webDist = options.webDist === undefined ? WEB_DIST : options.webDist;
+  if (webDist && existsSync(join(webDist, "index.html"))) {
+    app.use("/*", serveStatic({ root: webDist }));
+    // SPA 兜底：非 /api 的 GET 一律回 index.html
+    app.get("*", async (c) => {
+      if (c.req.path.startsWith("/api/")) return c.notFound();
+      return serveStatic({ root: webDist, path: "index.html" })(c, async () => {
+        c.notFound();
+      });
+    });
+  }
+
   return app;
 };
 
 export interface StartServerOptions extends ServerConfig {
   port?: number;
   hostname?: string;
+  /** 前端构建产物目录；默认 `web/dist` */
+  webDist?: string | null;
 }
 
 export const startServer = async (options: StartServerOptions = {}) => {
@@ -313,7 +339,15 @@ export const startServer = async (options: StartServerOptions = {}) => {
     return model;
   };
 
-  const app = createApp({ ...options, registry, models, skills, resolveModel });
+  const app = createApp({
+    ...options,
+    registry,
+    models,
+    skills,
+    resolveModel,
+    // 没构建过前端（web/dist 不存在）就不注册静态路由，API 照常工作
+    webDist: options.webDist ?? WEB_DIST,
+  });
   const server = serve({ fetch: app.fetch, port: options.port ?? 30140, hostname: options.hostname ?? "127.0.0.1" });
   return { app, server, registry, models, close: () => registry.closeAll() };
 };
