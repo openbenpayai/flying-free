@@ -8,12 +8,15 @@ import { projectFileUrl } from "../../store/api.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 
+/** 画幅：`w` / `h` 是按钮里那个比例小方框的像素尺寸（长边 14）。 */
 const CANVASES = [
-  { value: "16:9", label: "16:9 横屏" },
-  { value: "9:16", label: "9:16 竖屏" },
-  { value: "1:1", label: "1:1 方形" },
-  { value: "4:5", label: "4:5 竖版" },
+  { value: "16:9", label: "16:9 横屏", w: 14, h: 8 },
+  { value: "9:16", label: "9:16 竖屏", w: 8, h: 14 },
+  { value: "1:1", label: "1:1 方形", w: 11, h: 11 },
+  { value: "4:5", label: "4:5 竖版", w: 10, h: 12.5 },
 ] as const;
+
+type CanvasRatio = (typeof CANVASES)[number]["value"];
 
 const formatBytes = (bytes: number): string =>
   bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -30,7 +33,7 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const startExport = useSessionStore((state) => state.startExport);
   const cancelExport = useSessionStore((state) => state.cancelExport);
 
-  const [canvas, setCanvas] = useState<string>("16:9");
+  const [canvas, setCanvas] = useState<CanvasRatio>("16:9");
   const exporting = job !== null;
   // 状态机只在「生成 / 修改」阶段放行导出；这里提前禁用并说明原因
   const stageOk = stage === "generate" || stage === "revise";
@@ -69,20 +72,39 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
       ) : null}
 
       <div id="exportIdle">
-        <label className="export-canvas">
-          画幅
-          <select id="exportCanvas" value={canvas} disabled={exporting} onChange={(event) => setCanvas(event.target.value)}>
+        <div className="export-canvas" id="exportCanvas" role="radiogroup" aria-label="画幅">
+          <span className="export-canvas-label">画幅</span>
+          <div className="seg">
             {CANVASES.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
+              <button
+                key={item.value}
+                type="button"
+                role="radio"
+                aria-checked={canvas === item.value}
+                aria-label={item.label}
+                title={item.label}
+                data-canvas-ratio={item.value}
+                className={canvas === item.value ? "is-active" : undefined}
+                disabled={exporting}
+                onClick={() => setCanvas(item.value)}
+              >
+                <span className="ratio-box">
+                  <i style={{ width: item.w, height: item.h }} />
+                </span>
+                {item.value}
+              </button>
             ))}
-          </select>
-        </label>
+          </div>
+        </div>
 
         {exporting ? (
           <>
-            <progress id="exportProgress" value={job.total > 0 ? job.done : undefined} max={job.total > 0 ? job.total : undefined} />
+            <progress
+              className="progress"
+              id="exportProgress"
+              value={job.total > 0 ? job.done : undefined}
+              max={job.total > 0 ? job.total : undefined}
+            />
             <button className="btn btn-soft btn-lg" id="exportCancel" style={{ width: "100%" }} onClick={() => void cancelExport()}>
               取消导出
             </button>

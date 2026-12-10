@@ -2,9 +2,10 @@
  * 预览舞台：浏览器外框 + iframe（页面 / 草稿）或 <video>（成片）。
  * 数据源是项目里真实存在的文件：`index.html` / `index.mp4` / `drafts/<id>.html`。
  * 页面按 1280×720 设计，按容器实际尺寸等比缩放（原型 `fitFrames`）。
+ * 放大预览（`ZoomModal`）有两个入口：外框条上的按钮、双击页面。
  */
-import { useEffect, useRef, type JSX } from "react";
-import { IconCanvasEmpty } from "../../common/icons.tsx";
+import { useCallback, useEffect, useRef, type JSX } from "react";
+import { IconCanvasEmpty, IconExpand } from "../../common/icons.tsx";
 import { projectFileUrl } from "../../store/api.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -45,8 +46,29 @@ export const PreviewStage = (): JSX.Element => {
   const setCanvas = useUiStore((state) => state.setCanvas);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
   const showToast = useUiStore((state) => state.showToast);
+  const openModal = useUiStore((state) => state.openModal);
 
   const { viewRef, scaleRef } = useFit();
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const zoomRef = useRef<{ doc: Document; handler: () => void } | null>(null);
+
+  // 双击页面放大：iframe 同源，往内容文档挂监听；单击留给页面自己（点一下才出声）
+  const attachZoom = useCallback((): void => {
+    const doc = frameRef.current?.contentDocument;
+    if (!doc) return;
+    zoomRef.current?.doc.removeEventListener("dblclick", zoomRef.current.handler);
+    const handler = (): void => openModal();
+    doc.addEventListener("dblclick", handler);
+    zoomRef.current = { doc, handler };
+  }, [openModal]);
+
+  useEffect(
+    () => () => {
+      zoomRef.current?.doc.removeEventListener("dblclick", zoomRef.current.handler);
+      zoomRef.current = null;
+    },
+    [],
+  );
 
   // 画布目标跟随项目产出：草稿页只在用户显式选它时保留，其余情况跟着成品走
   useEffect(() => {
@@ -89,28 +111,32 @@ export const PreviewStage = (): JSX.Element => {
         <b id="canvasTitle">{isEmpty ? "成品预览" : title}</b>
         <span className="spacer" />
         <div className="seg" id="canvasSeg" hidden={isEmpty || (!hasPage && !hasVideo)}>
-          <button
-            data-canvas="page"
-            disabled={!hasPage}
-            className={canvasMode === "page" ? "is-active" : undefined}
-            onClick={() => {
-              setCanvasMode("page");
-              if (page) setCanvas({ kind: "page", path: page });
-            }}
-          >
-            页面
-          </button>
-          <button
-            data-canvas="video"
-            disabled={!hasVideo}
-            className={canvasMode === "video" ? "is-active" : undefined}
-            onClick={() => {
-              setCanvasMode("video");
-              if (video) setCanvas({ kind: "video", path: video });
-            }}
-          >
-            成片
-          </button>
+          <span className="seg-item" title={hasPage ? undefined : "还没有页面，先在左侧生成"}>
+            <button
+              data-canvas="page"
+              disabled={!hasPage}
+              className={canvasMode === "page" ? "is-active" : undefined}
+              onClick={() => {
+                setCanvasMode("page");
+                if (page) setCanvas({ kind: "page", path: page });
+              }}
+            >
+              页面
+            </button>
+          </span>
+          <span className="seg-item" title={hasVideo ? undefined : "还没有成片，先在下方导出"}>
+            <button
+              data-canvas="video"
+              disabled={!hasVideo}
+              className={canvasMode === "video" ? "is-active" : undefined}
+              onClick={() => {
+                setCanvasMode("video");
+                if (video) setCanvas({ kind: "video", path: video });
+              }}
+            >
+              成片
+            </button>
+          </span>
         </div>
       </div>
 
@@ -124,13 +150,29 @@ export const PreviewStage = (): JSX.Element => {
           <div className="frame-url" id="frameUrl">
             {target?.path ?? ""}
           </div>
+          <button
+            className="icon-btn frame-zoom"
+            id="previewZoom"
+            aria-label="放大预览"
+            title={isVideo ? "放大预览" : "放大预览（也可以双击页面）"}
+            onClick={openModal}
+          >
+            <IconExpand size={13} />
+          </button>
         </div>
         <div className={`frame-view${isVideo ? "" : " is-page"}`} id="frameView" ref={viewRef}>
           <div className="frame-scale" id="previewScale" ref={scaleRef}>
             {isVideo ? (
               <video id="previewVideo" src={src} controls playsInline preload="metadata" />
             ) : (
-              <iframe id="previewFrame" title="页面预览" scrolling="no" src={src} />
+              <iframe
+                id="previewFrame"
+                ref={frameRef}
+                title="页面预览"
+                scrolling="no"
+                src={src}
+                onLoad={attachZoom}
+              />
             )}
           </div>
         </div>

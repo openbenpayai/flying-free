@@ -59,13 +59,33 @@ describe("ExportBar", () => {
     const fetchMock = stubFetch(() => json({ ok: true, jobId: "j1", stage: "deliver" }));
     render(<ExportBar />);
 
-    await user.selectOptions(document.getElementById("exportCanvas") as HTMLSelectElement, "9:16");
+    await user.click(document.querySelector('[data-canvas-ratio="9:16"]') as HTMLElement);
     await user.click(screen.getByRole("button", { name: "导出成片" }));
 
     expect(bodyOf(fetchMock, "/actions")).toEqual({ type: "start_export", canvas: "9:16" });
     expect(useSessionStore.getState().exportJob).toMatchObject({ phase: "preflight" });
     expect(screen.getByRole("button", { name: "取消导出" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "导出成片" })).toBeNull();
+  });
+
+  test("画幅是单选组：默认 16:9，点选后只有它选中；导出中整组禁用", async () => {
+    const user = userEvent.setup();
+    connectSession();
+    withStage("revise", { page: "index.html" });
+    render(<ExportBar />);
+
+    expect(screen.getByRole("radiogroup", { name: "画幅" })).toBeInTheDocument();
+    const wide = document.querySelector('[data-canvas-ratio="16:9"]') as HTMLElement;
+    const square = document.querySelector('[data-canvas-ratio="1:1"]') as HTMLElement;
+    expect(wide).toHaveAttribute("aria-checked", "true");
+    expect(square).toHaveAttribute("aria-checked", "false");
+
+    await user.click(square);
+    expect(square).toHaveAttribute("aria-checked", "true");
+    expect(wide).toHaveAttribute("aria-checked", "false");
+
+    act(() => useSessionStore.setState({ exportJob: { phase: "render", done: 1, total: 10, text: "渲染 1 / 10 帧" } }));
+    expect(square).toBeDisabled();
   });
 
   test("导出中：显示进度条与文案，可取消", async () => {

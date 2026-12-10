@@ -1541,6 +1541,19 @@ svg {
   background: var(--bg-selected);
 }
 
+/* 禁用态（还没有页面 / 成片）：必须和"未选中"看得出区别 */
+.seg button:disabled,
+.seg button:disabled:hover {
+  color: var(--text-dim);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 包在禁用按钮外面承接 title 提示（禁用按钮本身不派发鼠标事件） */
+.seg-item {
+  display: inline-flex;
+}
+
 /* 浏览器外框 */
 .frame {
   overflow: hidden;
@@ -1587,6 +1600,13 @@ svg {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 99px;
+}
+
+/* 外框条上的「放大预览」：比通用 icon-btn 小一号，贴合 30px 高的外框条 */
+.frame-bar .frame-zoom {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
 }
 
 .frame-view {
@@ -1738,6 +1758,55 @@ svg {
   color: var(--text-dim);
 }
 
+/* 画幅：标签 + 四段比例（和画布右上角的 `.seg` 同一套观感） */
+.export-canvas {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.export-canvas-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.export-canvas .seg {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.export-canvas .seg button {
+  justify-content: center;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 比例小方框：外层固定 14×14 占位，线条跟着 currentColor */
+.export-canvas .ratio-box {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+.export-canvas .ratio-box i {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.75;
+}
+
+.export-canvas .seg button.is-active .ratio-box i {
+  opacity: 1;
+}
+
 .progress {
   height: 6px;
   overflow: hidden;
@@ -1751,6 +1820,34 @@ svg {
   background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #7c5cff));
   border-radius: inherit;
   transition: width 0.3s ease;
+}
+
+/* 原生 <progress>：抹掉浏览器外观，套上同一套进度条样式 */
+progress.progress {
+  width: 100%;
+  height: 6px;
+  margin: 0 0 10px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--bg-hover);
+  border: 0;
+  border-radius: 99px;
+}
+
+progress.progress::-webkit-progress-bar {
+  background: var(--bg-hover);
+  border-radius: 99px;
+}
+
+progress.progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #7c5cff));
+  border-radius: 99px;
+  transition: width 0.3s ease;
+}
+
+progress.progress::-moz-progress-bar {
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 60%, #7c5cff));
+  border-radius: 99px;
 }
 
 .export-steps {
@@ -2421,23 +2518,26 @@ svg {
   border-bottom: 1px solid var(--border);
 }
 
-.modal-body .frame {
+/* 舞台：量出可用空间，卡片宽度由 JS 按 16:9 算；这里只负责居中 */
+.modal-stage {
   display: flex;
   flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 14px;
+}
+
+.modal-body .frame {
+  display: flex;
+  flex: none;
   flex-direction: column;
   min-height: 0;
-  margin: 14px;
   border-radius: 12px;
 }
 
 .modal-body .frame-bar {
   flex: none;
-}
-
-.modal-body .frame-view {
-  flex: 1;
-  min-height: 0;
-  aspect-ratio: auto;
 }
 
 .modal-body .player {

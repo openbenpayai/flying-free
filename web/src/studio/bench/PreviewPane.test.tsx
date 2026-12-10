@@ -78,6 +78,46 @@ describe("PreviewStage", () => {
     expect(document.querySelector('[data-canvas="page"]')).toBeEnabled();
   });
 
+  test("只有页面时：禁用的「成片」外面带提示（禁用按钮自己接不到鼠标事件）", () => {
+    setProject({ page: "index.html" });
+    render(<PreviewStage />);
+    const video = document.querySelector('[data-canvas="video"]') as HTMLElement;
+    expect(video.closest(".seg-item")).toHaveAttribute("title", "还没有成片，先在下方导出");
+    expect((document.querySelector('[data-canvas="page"]') as HTMLElement).closest(".seg-item")).not.toHaveAttribute("title");
+  });
+
+  test("外框条「放大预览」按钮打开浮层", async () => {
+    const user = userEvent.setup();
+    setProject({ page: "index.html" });
+    render(<PreviewStage />);
+
+    expect(useUiStore.getState().modalOpen).toBe(false);
+    await user.click(document.getElementById("previewZoom") as HTMLElement);
+    expect(useUiStore.getState().modalOpen).toBe(true);
+  });
+
+  test("双击页面打开浮层，单击不触发（单击留给页面自己）", () => {
+    setProject({ page: "index.html" });
+    render(<PreviewStage />);
+
+    const frame = document.getElementById("previewFrame") as HTMLIFrameElement;
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const doc = frame.contentDocument;
+    expect(doc).not.toBeNull();
+
+    act(() => {
+      doc?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(useUiStore.getState().modalOpen).toBe(false);
+
+    act(() => {
+      doc?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    });
+    expect(useUiStore.getState().modalOpen).toBe(true);
+  });
+
   test("草稿预览：标题带字母，iframe 指向草稿文件", () => {
     setProject({ page: "index.html" });
     act(() => {

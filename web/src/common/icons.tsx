@@ -187,6 +187,13 @@ export const IconStepCheck = (props: IconProps): JSX.Element => (
   </Svg>
 );
 
+/** 放大预览（外框四角）。 */
+export const IconExpand = (props: IconProps): JSX.Element => (
+  <Svg {...props}>
+    <path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4" />
+  </Svg>
+);
+
 export const IconDownload = (props: IconProps): JSX.Element => (
   <Svg strokeWidth={2} {...props}>
     <path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" />

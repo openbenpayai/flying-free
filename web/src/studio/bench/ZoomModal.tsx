@@ -21,15 +21,27 @@ export const ZoomModal = (): JSX.Element => {
   const page = useStudioStore((state) => state.project?.page ?? null);
   const video = useStudioStore((state) => state.project?.video ?? null);
 
+  const stageRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<HTMLDivElement>(null);
 
+  // 外框卡片贴着 16:9 的画面走（宽度由可用空间算），画面区不留白边；再按卡片宽度等比缩放 1280×720
   useEffect(() => {
     if (!open) return;
+    const stage = stageRef.current;
+    const card = cardRef.current;
+    const bar = barRef.current;
     const view = viewRef.current;
     const scale = scaleRef.current;
-    if (!view || !scale) return;
+    if (!stage || !card || !bar || !view || !scale) return;
     const fit = (): void => {
+      const availableWidth = stage.clientWidth;
+      // 卡片 = 外框条 + 画面 + 上下边框；画面区要正好 16:9
+      const availableHeight = stage.clientHeight - bar.offsetHeight - 2;
+      if (!availableWidth || availableHeight <= 0) return;
+      card.style.width = `${Math.floor(Math.min(availableWidth, (availableHeight * 16) / 9))}px`;
       const width = view.clientWidth;
       const height = view.clientHeight;
       if (!width || !height) return;
@@ -37,7 +49,7 @@ export const ZoomModal = (): JSX.Element => {
     };
     fit();
     const observer = new ResizeObserver(fit);
-    observer.observe(view);
+    observer.observe(stage);
     return () => observer.disconnect();
   }, [open, canvasMode, canvas?.path]);
 
@@ -68,28 +80,32 @@ export const ZoomModal = (): JSX.Element => {
           <b id="modalTitle">{target?.path ?? "放大预览"}</b>
           <span className="spacer" />
           <div className="seg" id="modalSeg">
-            <button
-              data-canvas="page"
-              disabled={!page}
-              className={canvasMode === "page" ? "is-active" : undefined}
-              onClick={() => {
-                setCanvasMode("page");
-                if (page) setCanvas({ kind: "page", path: page });
-              }}
-            >
-              页面
-            </button>
-            <button
-              data-canvas="video"
-              disabled={!video}
-              className={canvasMode === "video" ? "is-active" : undefined}
-              onClick={() => {
-                setCanvasMode("video");
-                if (video) setCanvas({ kind: "video", path: video });
-              }}
-            >
-              成片
-            </button>
+            <span className="seg-item" title={page ? undefined : "还没有页面"}>
+              <button
+                data-canvas="page"
+                disabled={!page}
+                className={canvasMode === "page" ? "is-active" : undefined}
+                onClick={() => {
+                  setCanvasMode("page");
+                  if (page) setCanvas({ kind: "page", path: page });
+                }}
+              >
+                页面
+              </button>
+            </span>
+            <span className="seg-item" title={video ? undefined : "还没有成片，先在画布下方导出"}>
+              <button
+                data-canvas="video"
+                disabled={!video}
+                className={canvasMode === "video" ? "is-active" : undefined}
+                onClick={() => {
+                  setCanvasMode("video");
+                  if (video) setCanvas({ kind: "video", path: video });
+                }}
+              >
+                成片
+              </button>
+            </span>
           </div>
           <button className="icon-btn" id="modalClose" aria-label="关闭" onClick={closeModal}>
             <IconClose />
@@ -99,26 +115,28 @@ export const ZoomModal = (): JSX.Element => {
           网页音频受浏览器自动播放限制，需要在页面上点一下才会出声；要直接有声请播放成片 mp4。
         </div>
         <div className="modal-body">
-          <div className="frame">
-            <div className="frame-bar">
-              <div className="frame-dots">
-                <i />
-                <i />
-                <i />
+          <div className="modal-stage" id="modalStage" ref={stageRef}>
+            <div className="frame" id="modalCard" ref={cardRef}>
+              <div className="frame-bar" ref={barRef}>
+                <div className="frame-dots">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+                <div className="frame-url" id="modalUrl">
+                  {target?.path ?? ""}
+                </div>
               </div>
-              <div className="frame-url" id="modalUrl">
-                {target?.path ?? ""}
-              </div>
-            </div>
-            <div className={`frame-view${isVideo ? "" : " is-page"}`} id="modalFrameView" ref={viewRef}>
-              <div className="frame-scale" id="modalScale" ref={scaleRef}>
-                {open && target ? (
-                  isVideo ? (
-                    <video id="modalVideo" src={src} controls playsInline preload="metadata" />
-                  ) : (
-                    <iframe id="modalFrame" title="放大预览" scrolling="no" src={src} />
-                  )
-                ) : null}
+              <div className={`frame-view${isVideo ? "" : " is-page"}`} id="modalFrameView" ref={viewRef}>
+                <div className="frame-scale" id="modalScale" ref={scaleRef}>
+                  {open && target ? (
+                    isVideo ? (
+                      <video id="modalVideo" src={src} controls playsInline preload="metadata" />
+                    ) : (
+                      <iframe id="modalFrame" title="放大预览" scrolling="no" src={src} />
+                    )
+                  ) : null}
+                </div>
               </div>
             </div>
           </div>
