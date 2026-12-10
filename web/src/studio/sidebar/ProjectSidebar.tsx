@@ -33,7 +33,7 @@ export const ProjectSidebar = (): JSX.Element => {
   const activeId = useStudioStore((state) => state.project?.project.id ?? null);
   const workCwd = useStudioStore((state) => state.settings?.workCwd ?? null);
   const loading = useStudioStore((state) => state.loading);
-  const createProject = useStudioStore((state) => state.createProject);
+  const startNewProject = useStudioStore((state) => state.startNewProject);
   const openProject = useStudioStore((state) => state.openProject);
   const archiveProject = useStudioStore((state) => state.archiveProject);
   const refreshProjects = useStudioStore((state) => state.refreshProjects);
@@ -41,6 +41,7 @@ export const ProjectSidebar = (): JSX.Element => {
   const openPicker = useUiStore((state) => state.openPicker);
 
   const dispose = useSessionStore((state) => state.dispose);
+  const startDraft = useSessionStore((state) => state.startDraft);
   const boot = useSessionStore((state) => state.boot);
   const running = useSessionStore((state) => state.running);
 
@@ -68,15 +69,9 @@ export const ProjectSidebar = (): JSX.Element => {
           disabled={!workCwd}
           title={workCwd ? undefined : "先选择工作目录"}
           onClick={() => {
-            void (async () => {
-              try {
-                await createProject();
-                dispose();
-                await boot({ sessionId: null });
-              } catch (error) {
-                showToast(error instanceof Error ? error.message : "新建项目失败");
-              }
-            })();
+            // 只进入空白草稿态：不建文件夹、不建会话。首次点"生成"时才落盘建项目。
+            startNewProject();
+            startDraft();
           }}
         >
           <IconPlus size={15} />
@@ -138,15 +133,11 @@ export const ProjectSidebar = (): JSX.Element => {
                 </div>
               );
             })}
-            {!loading && projects.length === 0 ? (
+            {!loading && projects.length === 0 && !workCwd ? (
               <div className="rail-empty">
-                {workCwd ? (
-                  "这个工作目录下还没有项目"
-                ) : (
-                  <button className="btn btn-sm btn-soft" onClick={() => openPicker("")}>
-                    选择工作目录
-                  </button>
-                )}
+                <button className="btn btn-sm btn-soft" onClick={() => openPicker("")}>
+                  选择工作目录
+                </button>
               </div>
             ) : null}
           </div>

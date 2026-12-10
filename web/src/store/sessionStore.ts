@@ -39,6 +39,11 @@ export interface SessionStore extends SessionViewState {
 
   /** 接上服务端给的项目会话；没有就新建。`sessionId` 来自 `/api/bootstrap`。 */
   boot: (options?: { sessionId?: string | null; projectId?: string }) => Promise<void>;
+  /**
+   * 进入草稿态：断开当前会话、清空对话，但**不**向后端建会话 / 建项目。
+   * 首次发送时再由组合层（Composer）建项目 + 建会话。
+   */
+  startDraft: () => void;
   /** 手动重连 + 全量对账 */
   reconcile: () => Promise<void>;
   send: (text: string, policy?: "steer" | "followUp") => Promise<void>;
@@ -294,6 +299,13 @@ export const useSessionStore = create<SessionStore>((set, get) => {
       stream = null;
       writeSessionId(null);
       set({ ...initialViewState(), sessionId: null, projectId: null, projectDir: null, loading: true, bootError: null });
+    },
+
+    startDraft: () => {
+      stream?.close();
+      stream = null;
+      writeSessionId(null);
+      set({ ...initialViewState(), sessionId: null, projectId: null, projectDir: null, loading: false, bootError: null });
     },
   };
 });

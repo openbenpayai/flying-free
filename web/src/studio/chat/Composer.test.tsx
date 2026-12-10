@@ -5,7 +5,7 @@
  */
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
 import { connectSession, json, settings, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -35,10 +35,38 @@ describe("Composer", () => {
     stubFetch(() => json({ ok: true, running: true }));
   });
 
-  test("没连上后端（sessionId 为空）时生成按钮禁用", () => {
+  test("没连上后端（sessionId 为空、非草稿）时生成按钮禁用", () => {
     useSessionStore.setState({ sessionId: null });
     render(<Composer />);
     expect(sendButton()).toBeDisabled();
+  });
+
+  test("草稿态首次生成：先建项目 + 建会话再发消息", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings() as never, drafting: true, project: null, projects: [], loading: false });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    const fetchMock = stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      if (String(url) === "/api/sessions" && init?.method === "POST") {
+        return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });
+      }
+      if (String(url) === "/api/sessions/s-new") return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", revision: 0, running: false, messages: [], pendingChoices: [] });
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    await user.type(textarea(), "做一页咖啡落地页");
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls).toContain("/api/projects");
+    expect(urls.some((url) => url.endsWith("/messages"))).toBe(true);
+    expect(useStudioStore.getState().settings?.projectId).toBe("p-new");
   });
 
   test("空文本不能发送；输入后按钮可用，Enter 发送并清空输入框", async () => {

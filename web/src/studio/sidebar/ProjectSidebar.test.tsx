@@ -111,23 +111,22 @@ describe("ProjectSidebar", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/projects");
   });
 
-  test("新建项目：POST 建项目后 dispose + boot", async () => {
+  test("新建项目：只进入空白草稿态，不发请求、不建文件夹", async () => {
     const user = userEvent.setup();
     seed();
-    const fetchMock = stubFetch((url) => {
-      if (String(url) === "/api/projects" && !url.toString().includes("?")) return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
-      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
-      return json({ projects: [] });
-    });
-    const dispose = vi.spyOn(useSessionStore.getState(), "dispose");
-    const boot = vi.spyOn(useSessionStore.getState(), "boot").mockResolvedValue();
+    const fetchMock = stubFetch(() => json({ projects: [] }));
+    const startDraft = vi.spyOn(useSessionStore.getState(), "startDraft");
     render(<ProjectSidebar />);
 
     await user.click(document.getElementById("newProjectBtn") as HTMLElement);
 
-    await vi.waitFor(() => expect(useStudioStore.getState().toast).toBe("已新建项目"));
-    expect(dispose).toHaveBeenCalledTimes(1);
-    expect(boot).toHaveBeenCalledWith({ sessionId: null });
+    // 不向后端建项目（没有 POST /api/projects）
+    const created = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects" && init?.method === "POST");
+    expect(created).toBeUndefined();
+    // 进入草稿态：当前项目清空 + 会话进入草稿
+    expect(useStudioStore.getState().drafting).toBe(true);
+    expect(useStudioStore.getState().project).toBeNull();
+    expect(startDraft).toHaveBeenCalledTimes(1);
   });
 
   test("没有工作目录：新建禁用，空态给「选择工作目录」入口", async () => {

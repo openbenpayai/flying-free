@@ -104,6 +104,38 @@ describe("studioStore", () => {
   });
 
   describe("项目", () => {
+    test("startNewProject：只清空当前项目并进入草稿态，不发任何请求", async () => {
+      stubFetch(() => json(bootstrapBody()));
+      await store().bootstrap();
+      const fetchMock = stubFetch(() => json(bootstrapBody()));
+
+      store().startNewProject();
+
+      expect(store().drafting).toBe(true);
+      expect(store().project).toBe(null);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    test("materializeProject：首次生成时用输入建项目，退出草稿态、返回 id", async () => {
+      stubFetch((url, init) => {
+        if (String(url) === "/api/projects" && init?.method === "POST") {
+          expect(JSON.parse(String(init.body))).toEqual({ title: "做一页咖啡落地页" });
+          return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+        }
+        if (String(url) === "/api/settings") return json({ ...bootstrapBody().settings, projectId: "p-new" });
+        if (String(url) === "/api/projects") return json({ projects: [projectSummary({ id: "p-new", title: "做一页咖啡落地页" })] });
+        return json(bootstrapBody());
+      });
+      store().startNewProject();
+
+      const id = await store().materializeProject("做一页咖啡落地页");
+
+      expect(id).toBe("p-new");
+      expect(store().drafting).toBe(false);
+      expect(store().settings?.projectId).toBe("p-new");
+      expect(store().projects.map((project) => project.id)).toContain("p-new");
+    });
+
     test("openProject：拉快照 + 写设置的当前项目", async () => {
       stubFetch((url, init) => {
         if (String(url) === "/api/projects/p2") return json(projectSnapshot({ project: projectSummary({ id: "p2", title: "第二个" }) }));

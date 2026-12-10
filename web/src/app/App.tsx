@@ -24,6 +24,7 @@ export const App = (): JSX.Element => {
   const { theme, setTheme, toggleLightDark } = useTheme();
   const bootstrap = useStudioStore((state) => state.bootstrap);
   const boot = useSessionStore((state) => state.boot);
+  const startDraft = useSessionStore((state) => state.startDraft);
   const openCwdGate = useUiStore((state) => state.openCwdGate);
 
   // 启动：先拉全量（设置 / 项目 / 模型 / 密钥），再接会话；没有工作目录就先引导选目录
@@ -32,19 +33,26 @@ export const App = (): JSX.Element => {
     void (async () => {
       await bootstrap();
       if (cancelled) return;
-      const { settings } = useStudioStore.getState();
+      const { settings, project } = useStudioStore.getState();
       if (!settings?.workCwd) {
         openCwdGate();
         return;
       }
-      // 会话由服务端按当前项目给出；没有就现建一个（首屏空态也要能直接发消息）
+      // 1) 记住过会话（刷新页面）：续上
       const remembered = window.localStorage.getItem("studio:session");
-      await boot({ sessionId: remembered });
+      // 2) 当前项目已有历史（目录已存在）：接回来，不会新建文件夹
+      const currentProject = settings.projectId && project ? settings.projectId : null;
+      if (remembered || currentProject) {
+        await boot(remembered ? { sessionId: remembered } : { sessionId: null, projectId: currentProject ?? undefined });
+        return;
+      }
+      // 3) 全新状态：进草稿态，不建任何文件夹；首次生成才建项目
+      startDraft();
     })();
     return () => {
       cancelled = true;
     };
-  }, [bootstrap, boot, openCwdGate]);
+  }, [bootstrap, boot, startDraft, openCwdGate]);
 
   // 会话流里的 `project_changed` / run 结束 / 阶段变化 → 合并成一次项目快照重拉
   const projectVersion = useSessionStore((state) => state.projectVersion);

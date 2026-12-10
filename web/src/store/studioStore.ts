@@ -46,11 +46,20 @@ export interface StudioState {
   /** 项目快照刷新中（不阻塞界面） */
   refreshing: boolean;
 
+  /**
+   * 草稿态：用户点了"新建项目"但还没输入内容。
+   * 此时**不建任何文件夹**，进入空白编辑态；首次生成时才落盘建项目。
+   */
+  drafting: boolean;
+
   bootstrap: () => Promise<void>;
   refreshProject: () => Promise<void>;
   refreshProjects: () => Promise<void>;
   setWorkCwd: (path: string) => Promise<void>;
-  createProject: (title?: string) => Promise<void>;
+  /** 进入草稿态：清空当前项目，但**不**创建文件夹（首次发送才建）。 */
+  startNewProject: () => void;
+  /** 首次生成时落盘建项目：用首条输入作标题，返回新项目 id。 */
+  materializeProject: (title: string) => Promise<string>;
   openProject: (id: string) => Promise<void>;
   renameProject: (id: string, title: string) => Promise<void>;
   archiveProject: (id: string) => Promise<void>;
@@ -88,10 +97,22 @@ const initialState = {
   appKeys: null,
   tools: [],
   refreshing: false,
+  drafting: false,
   toast: null,
 } satisfies Pick<
   StudioState,
-  "loading" | "error" | "settings" | "projects" | "project" | "models" | "endpoints" | "appKeys" | "tools" | "refreshing" | "toast"
+  | "loading"
+  | "error"
+  | "settings"
+  | "projects"
+  | "project"
+  | "models"
+  | "endpoints"
+  | "appKeys"
+  | "tools"
+  | "refreshing"
+  | "drafting"
+  | "toast"
 >;
 
 export const useStudioStore = create<StudioState>((set, get) => ({
@@ -148,23 +169,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setWorkCwd: async (path) => {
     const settings = await api.patchSettings({ workCwd: path, projectId: null });
-    set({ settings, projects: [], project: null });
+    set({ settings, projects: [], project: null, drafting: false });
     const { projects } = await api.listProjects();
     set({ projects });
   },
 
-  createProject: async (title) => {
-    await api.createProject(title);
+  startNewProject: () => {
+    // 只切界面：不建文件夹、不建会话。真正的项目在首次生成时（materializeProject）才落盘。
+    set({ project: null, drafting: true });
+  },
+
+  materializeProject: async (title) => {
+    const created = await api.createProject(title.trim() || undefined);
     const settings = await api.getSettings();
     const { projects } = await api.listProjects();
-    set({ settings, projects, project: null });
-    get().showToast("已新建项目");
+    set({ settings, projects, project: null, drafting: false });
+    return created.id;
   },
 
   openProject: async (id) => {
     const snapshot = await api.getProject(id);
     const settings = await api.patchSettings({ projectId: id });
-    set({ project: snapshot, settings });
+    set({ project: snapshot, settings, drafting: false });
   },
 
   renameProject: async (id, title) => {

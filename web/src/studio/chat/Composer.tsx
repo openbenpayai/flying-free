@@ -20,9 +20,12 @@ export const Composer = (): JSX.Element => {
   const sessionId = useSessionStore((state) => state.sessionId);
   const bootError = useSessionStore((state) => state.bootError);
   const sessionModel = useSessionStore((state) => state.model);
+  const boot = useSessionStore((state) => state.boot);
 
   const models = useStudioStore((state) => state.models);
   const defaultModel = useStudioStore((state) => state.settings?.defaultModel ?? null);
+  const drafting = useStudioStore((state) => state.drafting);
+  const materializeProject = useStudioStore((state) => state.materializeProject);
   const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
   const showToast = useStudioStore((state) => state.showToast);
   const openSettings = useUiStore((state) => state.openSettings);
@@ -58,17 +61,40 @@ export const Composer = (): JSX.Element => {
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuOpen]);
 
-  const canSend = text.trim().length > 0 && sessionId !== null;
+  // 草稿态（还没建项目/会话）也允许发送：首次生成时才建项目。
+  const canSend = text.trim().length > 0 && (sessionId !== null || drafting) && bootError === null;
   const current = models.find((model) => model.id === (sessionModel ?? defaultModel?.model)) ?? models[0];
+
+  const [sending, setSending] = useState(false);
 
   const submit = (): void => {
     if (running) {
       void abort();
       return;
     }
-    if (!canSend) return;
-    void send(text.trim());
+    if (!canSend || sending) return;
+    const trimmed = text.trim();
     setText("");
+    // 首次生成：先落盘建项目（用首条输入作标题）+ 建会话，再发消息。
+    if (sessionId === null) {
+      // 项目标题取首条输入的首行，避免多行长文本把标题撑爆。
+      const title = (trimmed.split("\n").map((line) => line.trim()).find(Boolean) ?? trimmed).slice(0, 60);
+      setSending(true);
+      void (async () => {
+        try {
+          const projectId = await materializeProject(title);
+          await boot({ sessionId: null, projectId });
+          await send(trimmed);
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : "创建项目失败");
+          setText(trimmed);
+        } finally {
+          setSending(false);
+        }
+      })();
+      return;
+    }
+    void send(trimmed);
   };
 
   return (
@@ -155,7 +181,7 @@ export const Composer = (): JSX.Element => {
           <button
             className={`generate${running ? " is-stop" : ""}`}
             id="generateBtn"
-            disabled={!running && !canSend}
+            disabled={!running && (!canSend || sending)}
             title={bootError ? "后端未连接" : undefined}
             onClick={submit}
           >
