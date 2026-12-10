@@ -16,6 +16,16 @@ import type {
 
 export type ToolState = "queued" | "running" | "done" | "error";
 
+/** spawn_subagents 的一个子任务（子任务条的一行）。 */
+export interface Subtask {
+  index: number;
+  label: string;
+  state: "running" | "done" | "error";
+  startedAt: number;
+  durationMs?: number;
+  error?: string;
+}
+
 export interface ToolCard {
   toolCallId: string;
   toolName: string;
@@ -29,6 +39,8 @@ export interface ToolCard {
   durationMs?: number;
   startedAt: number;
   endedAt?: number;
+  /** 仅 spawn_subagents：按 index 排好的子任务 */
+  subtasks?: Subtask[];
 }
 
 export interface ChoiceCard {
@@ -166,6 +178,10 @@ export const toolResultSummary = toolResultText;
 /** 生成一个稳定的 item key。 */
 let localCounter = 0;
 const nextKey = (prefix: string): string => `${prefix}-${++localCounter}`;
+
+/** 按 index 幂等地写入一个子任务（重放 / 乱序到达都不会重复）。 */
+const setSubtask = (list: Subtask[] | undefined, task: Subtask): Subtask[] =>
+  [...(list ?? []).filter((item) => item.index !== task.index), task].sort((a, b) => a.index - b.index);
 
 const upsertTool = (
   state: SessionViewState,
@@ -403,6 +419,33 @@ export const applyEvent = (state: SessionViewState, envelope: SessionEventEnvelo
         state: "running",
         startedAt: envelope.ts,
       }));
+
+    case "subagent_start":
+      return upsertTool(next, event.parentToolCallId, (card) => ({
+        ...card,
+        subtasks: setSubtask(card.subtasks, {
+          index: event.index,
+          label: event.label,
+          state: "running",
+          startedAt: envelope.ts,
+        }),
+      }));
+
+    case "subagent_end":
+      return upsertTool(next, event.parentToolCallId, (card) => {
+        const previous = card.subtasks?.find((task) => task.index === event.index);
+        return {
+          ...card,
+          subtasks: setSubtask(card.subtasks, {
+            index: event.index,
+            label: event.label,
+            state: event.ok ? "done" : "error",
+            startedAt: previous?.startedAt ?? envelope.ts,
+            durationMs: event.durationMs,
+            ...(event.error === undefined ? {} : { error: event.error }),
+          }),
+        };
+      });
 
     case "tool_update":
       return upsertTool(next, event.toolCallId, (card) => ({ ...card, partial: event.partialResult }));

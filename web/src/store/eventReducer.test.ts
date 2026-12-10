@@ -207,6 +207,44 @@ test("压缩提示与阶段推进", () => {
   expect(state.stage).toBe("directions");
 });
 
+test("子代理：subagent_* 事件落到父工具卡片的子任务条，按 index 排序、幂等", () => {
+  let state = initialViewState();
+  state = feed(
+    state,
+    { type: "tool_start", toolCallId: "p1", toolName: "spawn_subagents", args: { tasks: [{}, {}] } },
+    { type: "subagent_start", parentToolCallId: "p1", index: 1, label: "用户" },
+    { type: "subagent_start", parentToolCallId: "p1", index: 0, label: "竞品" },
+  );
+  expect(state.tools.p1?.subtasks?.map((task) => [task.index, task.label, task.state])).toEqual([
+    [0, "竞品", "running"],
+    [1, "用户", "running"],
+  ]);
+
+  state = feed(
+    state,
+    { type: "subagent_end", parentToolCallId: "p1", index: 0, label: "竞品", ok: true, durationMs: 2500 },
+    { type: "subagent_end", parentToolCallId: "p1", index: 1, label: "用户", ok: false, durationMs: 900, error: "挂了" },
+    // 重放同一条：不会多出一行
+    { type: "subagent_end", parentToolCallId: "p1", index: 1, label: "用户", ok: false, durationMs: 900, error: "挂了" },
+  );
+  const tasks = state.tools.p1?.subtasks ?? [];
+  expect(tasks).toHaveLength(2);
+  expect(tasks[0]).toMatchObject({ state: "done", durationMs: 2500 });
+  expect(tasks[1]).toMatchObject({ state: "error", error: "挂了" });
+});
+
+test("子代理：end 先于 start 到达（乱序 / 重连）也能建出行", () => {
+  const state = feed(initialViewState(), {
+    type: "subagent_end",
+    parentToolCallId: "p9",
+    index: 0,
+    label: "孤儿",
+    ok: true,
+    durationMs: 10,
+  });
+  expect(state.tools.p9?.subtasks?.[0]).toMatchObject({ label: "孤儿", state: "done" });
+});
+
 test("reset 后从 transcript 重建（对账）", () => {
   const messages: AgentMessage[] = [
     { role: "user", content: "做一页落地页", timestamp: 1 },

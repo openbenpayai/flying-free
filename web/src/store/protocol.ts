@@ -137,6 +137,17 @@ export type SessionEvent =
   | { type: "run_end"; stopReason: StopReason; usage: UsageTotals }
   | { type: "summary"; covers: { fromSeq: number; toSeq: number }; keepTail: number }
   | { type: "stage_changed"; stage: string }
+  /** 子代理（spawn_subagents）：每个子任务一对事件，归属于父工具卡片 */
+  | { type: "subagent_start"; parentToolCallId: string; index: number; label: string }
+  | {
+      type: "subagent_end";
+      parentToolCallId: string;
+      index: number;
+      label: string;
+      ok: boolean;
+      durationMs: number;
+      error?: string;
+    }
   | { type: "model_changed"; provider: string; model: string }
   /** 项目目录里的文件变了（write_file / edit_file）→ 前端重拉项目快照。 */
   | { type: "project_changed" }

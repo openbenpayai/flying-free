@@ -106,13 +106,14 @@ export class Session {
     this.choices = new ChoiceRegistry(this.bus);
     this.retryPolicy = { ...DEFAULT_TURN_RETRY, ...options.retry };
     const disabled = new Set(options.disabledTools ?? []);
-    const tools = options.tools ?? createTools(this.toolDeps());
+    const streamFn = options.streamFn ?? createStreamFn(options.models, { providerRetries: 1, ...options.streamDefaults });
+    const tools = options.tools ?? createTools(this.toolDeps(streamFn));
     this.kernel = createKernel({
       sessionId: options.sessionId,
       model: options.model,
       tools: disabled.size === 0 ? tools : tools.filter((tool) => !disabled.has(tool.name)),
       systemPrompt: options.systemPrompt ?? buildStablePrefix({ skills: options.skills?.list() ?? [] }),
-      streamFn: options.streamFn ?? createStreamFn(options.models, { providerRetries: 1, ...options.streamDefaults }),
+      streamFn,
       bus: this.bus,
       projectState: options.projectState ?? (() => ({ stage: "brief" })),
       ...(options.guard === undefined ? {} : { guard: options.guard }),
@@ -191,7 +192,7 @@ export class Session {
     return this.agent.state.messages;
   }
 
-  private toolDeps() {
+  private toolDeps(streamFn: StreamFn) {
     const view: SessionView = {
       projectDir: this.options.projectDir,
       markRead: (absolutePath) => this.readFiles.add(absolutePath),
@@ -204,6 +205,14 @@ export class Session {
       choices: this.choices,
       ...(this.options.appKeys === undefined ? {} : { appKeys: this.options.appKeys }),
       ...(this.options.net === undefined ? {} : { net: this.options.net }),
+      subagents: {
+        // 惰性取：会话中途换模型，子代理跟着换
+        model: () => this.agent.state.model,
+        streamFn,
+        ...(this.options.identity === undefined ? {} : { identity: this.options.identity }),
+        dir: join(this.options.sessionsDir ?? defaultSessionsDir(this.options.projectId), "sub", this.options.sessionId),
+        ...(this.options.disabledTools === undefined ? {} : { disabledTools: this.options.disabledTools }),
+      },
       skills: this.options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
     };
   }

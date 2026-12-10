@@ -267,6 +267,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 `web/src/store/protocol.ts` 手写一份与 `src/agent/events.ts`、`src/agent/types.ts` 一一对应的类型，升级协议时两边一起改（服务端是权威）。
 
 `STAGES` 五个 key（`brief` / `directions` / `generate` / `revise` / `deliver`）与状态机 `src/studio/workflow.ts` 的 `STAGES` 一致（`generate` 是 v0 的名字，原 `research` 阶段并入 `brief`，"资料"保留为页签）；每个阶段带一个 `tab`，阶段条点击时用。阶段条在 `brief` / `directions` 的停点上显示动作按钮（确认需求 / 直接给方向 / 再来一批），选稿面板在 `directions` 阶段走 `select_draft` 动作。
+`spawn_subagents` 的工具卡片下渲染**子任务条**（`.subtasks` / `.subtask.is-running|is-done|is-error`）：由 `subagent_start` / `subagent_end` 事件驱动，数据在工具卡片的 `subtasks` 字段（按 index 幂等、乱序到达也能建行）。设置 › 子代理是说明 + 开关（写 `disabledTools`）。
 
 ## 8. 构建与运行
 
@@ -287,7 +288,7 @@ npm run test:web:watch
 - 配置文件 `web/vitest.config.ts`（路径锚在 `web/`，与 `vite.config.ts` 一致）；环境补丁与清理在 `web/src/test/setup.ts`，
   构造器与假 `EventSource` / 假 `fetch` 在 `web/src/test/helpers.ts`。
 - **不开 `globals`**：测试里显式 `import { test } from "vitest"`，`web/tsconfig.json` 不用注入全局类型。
-- 纯逻辑测试（原 `eventReducer.test.ts`，node:test）已迁到 vitest；`npm test` = `test:agent`（node:test，58 个）+ `test:web`（vitest，234 个）。
+- 纯逻辑测试（原 `eventReducer.test.ts`，node:test）已迁到 vitest；`npm test` = `test:agent`（node:test，167 个）+ `test:web`（vitest，277 个）。
 
 ### 9.2 测试辅助（写新测试时照抄）
 
@@ -311,7 +312,7 @@ json(body, status);
 - 整棵树里设置 / 目录浮层也挂在 DOM 上（靠 CSS 显隐），`getByRole` 会撞到隐藏元素——按 `id` 取（`#prompt`、`#generateBtn`）。
 - 文本被拆到多个元素里时用 `toHaveTextContent`（整体匹配），不要 `getByText` 精确匹配。
 
-### 9.3 现有用例清单（234 个）
+### 9.3 现有用例清单（277 个）
 
 | 文件 | 数 | 覆盖 |
 | --- | --- | --- |

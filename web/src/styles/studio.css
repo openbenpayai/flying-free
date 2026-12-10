@@ -2849,3 +2849,35 @@ svg {
   font-size: 11.5px;
   color: var(--text-dim);
 }
+
+/* 子任务条（spawn_subagents）：每个子任务一行 */
+.subtasks {
+  list-style: none;
+  margin: 2px 0 4px 18px;
+  padding: 0;
+  border-left: 1px solid var(--line, rgba(128, 128, 128, 0.25));
+}
+.subtask {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+.subtask-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subtask-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--muted, #888);
+}
+.subtask.is-error .subtask-state {
+  color: var(--danger, #d14343);
+}

@@ -8,11 +8,12 @@ import type { StudioTool, ToolDeps } from "./deps.ts";
 import { editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts";
 import { createSemaphore, type Semaphore } from "./gate.ts";
 import { readSkillTool } from "./skill.ts";
+import { spawnSubagentsTool } from "./subagent.ts";
 import { synthVoiceTool } from "./voice.ts";
 import { webFetchTool, webSearchTool } from "./web.ts";
 import { SessionBus } from "../events.ts";
 
-export type { NetDeps, ServiceKeys, SessionView, StudioTool, ToolDeps } from "./deps.ts";
+export type { NetDeps, ServiceKeys, SubagentRuntime, SessionView, StudioTool, ToolDeps } from "./deps.ts";
 export { ChoiceRegistry, askChoiceTool } from "./choice.ts";
 export type { ChoiceAnswer, ChoiceOption, ChoiceRequest } from "./choice.ts";
 export { diffSummary, editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts";
@@ -20,6 +21,7 @@ export { createSemaphore } from "./gate.ts";
 export type { Semaphore } from "./gate.ts";
 export { abortError, isInside, resolveInside } from "./path-guard.ts";
 export { readSkillTool } from "./skill.ts";
+export { spawnSubagentsTool } from "./subagent.ts";
 export { synthVoiceTool } from "./voice.ts";
 export { webFetchTool, webSearchTool } from "./web.ts";
 
@@ -48,6 +50,7 @@ export const createTools = (deps: ToolDeps): StudioTool<any>[] => {
     webSearchTool(deps),
     webFetchTool(deps),
     synthVoiceTool(deps),
+    spawnSubagentsTool(deps),
   ];
   return tools.map((tool) => withGate(tool, gate));
 };

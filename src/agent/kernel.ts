@@ -54,7 +54,8 @@ export interface KernelDeps {
   streamFn: StreamFn;
   bus: SessionBus;
   /** 每轮渲染一次；失败时 transformContext 返回原数组。可以是异步的（读项目目录）。 */
-  projectState: () => ProjectState | Promise<ProjectState>;
+  /** 不给就不注入 `<project_state>`（子代理没有项目状态） */
+  projectState?: () => ProjectState | Promise<ProjectState>;
   guard?: ToolGuard;
   skills?: SkillIndex;
   compaction?: KernelCompaction;
@@ -110,7 +111,7 @@ export const createKernel = (deps: KernelDeps): Kernel => {
   // 契约：不得抛错。压缩视图 + 清掉旧的 projectState + 追加新的。
   const transformContext = async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
     try {
-      return buildView(messages, renderProjectState(await deps.projectState()));
+      return buildView(messages, deps.projectState ? renderProjectState(await deps.projectState()) : undefined);
     } catch {
       return messages;
     }

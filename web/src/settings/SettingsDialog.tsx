@@ -4,7 +4,7 @@
  * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
  * - 模型：用户自己配的 LLM 端点（地址 + 模型 id + 密钥），就地管理；**不展示能力 / 费用**；
  * - 密钥：只管 TTS / 联网搜索（app-keys.json）——LLM 的密钥跟着端点走，在「模型」分区配；
- * - 子代理 / 插件：内核还没有对应机制，保留入口并明确标注未接入。
+ * - 子代理：说明 + 开关（spawn_subagents）；插件：内核还没有对应机制，保留入口并标注未接入。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
 import {
@@ -491,14 +491,12 @@ const ModelsPage = (): JSX.Element => {
 
 /* ───────── 子代理 / 插件：未接入 ───────── */
 
-const NotWiredPage = ({ kind }: { kind: "agents" | "plugins" }): JSX.Element => (
+const NotWiredPage = ({ kind }: { kind: "plugins" }): JSX.Element => (
   <div className="settings-page" data-settings-page={kind}>
     <section className="settings-group">
-      <h3>{kind === "agents" ? "子代理" : "插件"}</h3>
+      <h3>插件</h3>
       <p className="settings-note" id={`${kind}Note`}>
-        {kind === "agents"
-          ? "当前内核还没有并行子代理（spawn_subagents）机制，这个分区未接入。资料阶段的并行采集由 agent 自己用文件工具完成。"
-          : "当前内核还没有插件机制，这个分区未接入。"}
+        当前内核还没有插件机制，这个分区未接入。
       </p>
       <div className="blank">
         <div>
@@ -508,6 +506,46 @@ const NotWiredPage = ({ kind }: { kind: "agents" | "plugins" }): JSX.Element => 
     </section>
   </div>
 );
+
+/* ───────── 子代理：说明 + 开关（开关就是「常规 › 内置工具」里的 spawn_subagents） ───────── */
+
+const AgentsPage = (): JSX.Element => {
+  const disabledTools = useStudioStore((state) => state.settings?.disabledTools ?? NO_DISABLED);
+  const toggleTool = useStudioStore((state) => state.toggleTool);
+  const showToast = useStudioStore((state) => state.showToast);
+  const on = !disabledTools.includes("spawn_subagents");
+
+  return (
+    <div className="settings-page" data-settings-page="agents">
+      <section className="settings-group">
+        <h3>并行子代理</h3>
+        <p className="settings-note" id="agentsNote">
+          agent 可以用 <code>spawn_subagents</code> 把互相独立的子任务（并行调研、并行出帧）同时交给几个子代理，
+          只把每个的结论摘要带回对话，省上下文。对话里会显示子任务条：名字 · 状态 · 耗时。
+        </p>
+        <ul className="settings-list" id="agentsFacts">
+          <li>同时最多跑 3 个（agent 可调到 5），一次最多 8 个子任务。</li>
+          <li>子代理用当前会话的模型，只有读文件 / 联网工具；出帧类任务才可写文件。</li>
+          <li>子代理不能提问、不能再起子代理；点「停止」会一起取消。</li>
+          <li>每个子代理的完整记录在会话目录的 <code>sub/</code> 下，不进主对话。</li>
+        </ul>
+        <label className="settings-row">
+          <input
+            type="checkbox"
+            id="agentsToggle"
+            checked={on}
+            onChange={() =>
+              void toggleTool("spawn_subagents", !on).catch((cause: unknown) =>
+                showToast(cause instanceof Error ? cause.message : "保存失败"),
+              )
+            }
+          />
+          <span>允许 agent 使用并行子代理</span>
+        </label>
+      </section>
+    </div>
+  );
+};
 
 /* ───────── 密钥 ───────── */
 
@@ -727,7 +765,7 @@ export const SettingsDialog = ({
         <div className="settings-body" ref={bodyRef}>
           {tab === "general" ? <GeneralPage theme={theme} onPickTheme={onPickTheme} /> : null}
           {tab === "models" ? <ModelsPage /> : null}
-          {tab === "agents" ? <NotWiredPage kind="agents" /> : null}
+          {tab === "agents" ? <AgentsPage /> : null}
           {tab === "plugins" ? <NotWiredPage kind="plugins" /> : null}
           {tab === "keys" ? <KeysPage /> : null}
         </div>

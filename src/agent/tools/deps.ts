@@ -1,7 +1,7 @@
 /** 工具的装配期依赖（agent-design-v1 §5.3）：工具本身无状态，测试时直接换 deps。 */
 import type { SessionBus } from "../events.ts";
 import type { SkillIndex } from "../skills/index.ts";
-import type { AgentTool } from "../types.ts";
+import type { AgentTool, Api, ClientIdentity, Model, StreamFn } from "../types.ts";
 import type { ChoiceRegistry } from "./choice.ts";
 import type { Semaphore } from "./gate.ts";
 
@@ -28,6 +28,19 @@ export interface NetDeps {
   lookup?: (hostname: string) => Promise<string[]>;
 }
 
+/** `spawn_subagents` 要的运行时（模型 / streamFn 属于 Session，所以由 Session 注入）。 */
+export interface SubagentRuntime {
+  /** 取父会话当前模型（会话中途换模型也跟着变） */
+  model: () => Model<Api>;
+  streamFn: StreamFn;
+  identity?: ClientIdentity;
+  /** 子 transcript 目录；不给就不落盘 */
+  dir?: string;
+  /** 父会话停用的工具名，子代理同样不可用 */
+  disabledTools?: readonly string[];
+  maxTurns?: number;
+}
+
 export interface ToolDeps {
   projectDir: string;
   session: SessionView;
@@ -40,6 +53,7 @@ export interface ToolDeps {
   /** 不给就读不到密钥：web_search / synth_voice 会报"未配置" */
   appKeys?: () => Promise<ServiceKeys>;
   net?: NetDeps;
+  subagents?: SubagentRuntime;
 }
 
 /** 我们的工具 = pi 的 AgentTool + 使用前必须读的技能名（beforeToolCall 兜底用）。 */

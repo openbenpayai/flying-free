@@ -659,10 +659,30 @@ await server.close();                                      // closeAllConnection
 
 ## 16. 本轮没做
 
-- **工具 9/15**：`build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` `web_search` `web_fetch` `spawn_subagents`。
+- **工具 5/15**：`build_page` `preview_sheet` `synth_music` `render_video` `save_drafts`（`web_search` / `web_fetch` / `synth_voice` / `spawn_subagents` 已落地，见 §17）。
 - **render 管线整块**（render-design-v0 的 14 步）：`schema.ts` / `catalog()` / `__ff` 运行时 / 10 个组件 / Chrome 逐帧截图 / ffmpeg 编码 / TTS / 配乐 / 数值检查。
-- **阶段状态机**（workflow-design-v0 的 11 步）：五阶段 `StageSpec`、迁移表 `observe`、`.ff/state/` 状态文件、快照与 `revert` 语义、UI 动作入口（`confirm_brief` / `select_draft` / `start_export` / `revert`）。`ToolGuard.canCall` 与 `projectState` 已是它的注入点；`store.ts` 已定义 `snapshot` / `revert` 记录类型但**没有写入方**。
+- **阶段状态机的后半**（见 [workflow-design.md](workflow-design.md)）：快照 / `revert` / 导出入口。`store.ts` 已定义 `snapshot` / `revert` 记录类型但**没有写入方**。
 - **技能正文 0 篇**：`src/agent/skills/` 下只有 `index.ts`。
-- **子 agent**（§13）：`spawn_subagents` + 事件转发（`parentToolCallId`）+ 子 transcript（`sub/<toolCallId>.jsonl`）。
 - **前端整块**（front-design-v0 的 12 步）：`src/` 下只有 `agent/` 和 `server/`，SSE 协议已就绪但没有消费方。
 - **`THIRD_PARTY_NOTICES`**。
+
+## 17. 联网工具、配音与子代理（v1 §13 / tool-design §3 的落地）
+
+| 文件 | 职责 |
+| --- | --- |
+| `tools/web.ts` | `web_search`（Bocha / Tavily / Serper，按设置里的地址域名识别）、`web_fetch`（HTML → 文本）。`details.results` 一律是 `{ title, url, snippet }[]` |
+| `tools/voice.ts` | `synth_voice`：MiniMax `t2a_v2`，十六进制音频写进项目目录（原子写 + 路径守卫） |
+| `tools/subagent.ts` | `spawn_subagents`：并发闸门（默认 3，上限 5，最多 8 个任务）、参数校验、汇总每个子任务的结论 |
+| `subagent.ts` | `runSubagent`：独立 `Agent`、受限工具集、`sub/<toolCallId>-<index>.jsonl`、父 abort → 子 abort |
+
+密钥每次调用时现读（`ToolDeps.appKeys`，由 server 传 `readAppKeys`），设置里改了立刻生效；工具结果里不带密钥。
+
+**与 v1 §13 的差异**：
+
+- **子代理的流式事件不转发进主 SSE 流**。只发 `subagent_start` / `subagent_end`（带 `parentToolCallId`、index、label、ok、durationMs），前端据此在父工具卡片下画"子任务条"。完整 transcript 落 `sub/`。理由：把子代理的 token 流混进主对话流会淹没对话，前端要的也只是进度。
+- **子代理复用 `createKernel`**（`projectState` 改为可选），所以回合上限（20）、输出截断脱敏、`identity` 与父一致；子代理自己的 `SessionBus` 只把 `project_changed` 与 `error` 转给父。
+- **工具集** = `read_file` `list_dir` `web_search` `web_fetch`，`canWrite` 的任务再加 `write_file` `edit_file`；永远没有 `spawn_subagents`（禁止递归）、`ask_choice`（不能提问）、`synth_voice`。父会话停用的工具子代理同样不可用。
+- **返回**：每个子任务的最后一条 assistant 文本（截断到 4000 字符）+ 是否出错；一个失败不影响其它，工具本身不报错，`details.failed` 标出失败数。
+- **`web_fetch` 的安全边界**（v1 没写）：只许 http(s)、不许带账号密码、localhost / `.local` / `.internal` 直接拒绝、域名解析出的**每个** IP 都必须是公网地址（挡内网与 `169.254.169.254`）、重定向逐跳复查、上限 3 跳 / 2MB / 15 秒、非文本 `content-type` 拒绝。
+
+**已验证**：faux 模型下 9 条用例（并行、并发上限、只读 / 可写、失败隔离、父 abort、参数校验、工具集）；真实端点跑通一次并行双子任务（各约 3.7 秒，摘要与子 transcript 都在）。**没验证**：TTS 没有真实 key；搜索三家只有假响应。

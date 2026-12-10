@@ -3,7 +3,7 @@
  * 原型形态：`button.tool` = 图标 · 工具名 · 参数 · 状态。
  */
 import { useState, type JSX } from "react";
-import { IconCode, IconCpu, IconFile, IconSearch } from "../../common/icons.tsx";
+import { IconBot, IconCode, IconCpu, IconFile, IconSearch } from "../../common/icons.tsx";
 import { Spinner } from "../../common/Spinner.tsx";
 import { toolDetails, toolResultSummary, type ToolCard as ToolCardModel } from "../../store/eventReducer.ts";
 
@@ -12,6 +12,7 @@ const iconFor = (name: string): JSX.Element => {
     return <IconFile size={13} />;
   }
   if (name === "read_skill") return <IconCpu size={13} />;
+  if (name === "spawn_subagents") return <IconBot size={13} />;
   if (name.startsWith("web_")) return <IconSearch size={13} />;
   return <IconCode size={13} />;
 };
@@ -25,6 +26,7 @@ const argsSummary = (card: ToolCardModel): string => {
       const value = record[key];
       if (typeof value === "string" && value.length > 0) return value;
     }
+    if (Array.isArray(record.tasks)) return `${record.tasks.length} 个子任务`;
     const keys = Object.keys(record);
     return keys.length > 0 ? `{${keys.join(", ")}}` : "";
   }
@@ -60,6 +62,10 @@ const resultSummary = (card: ToolCardModel): string => {
     if (typeof details.lines === "number") return `${details.lines} 行`;
     if (typeof details.bytes === "number") return `${formatBytes(details.bytes)}`;
     if (typeof details.replacements === "number") return `${details.replacements} 处`;
+    if (Array.isArray(details.tasks)) {
+      const failed = typeof details.failed === "number" ? details.failed : 0;
+      return failed > 0 ? `${failed} 个失败` : `${details.tasks.length} 个完成`;
+    }
     if (Array.isArray(details.entries)) return `${details.entries.length} 项`;
   }
   const text = toolResultSummary(card.result);
@@ -100,6 +106,21 @@ export const ToolCard = ({ card }: { card: ToolCardModel }): JSX.Element => {
           {duration(card) ? ` · ${duration(card)}` : ""}
         </span>
       </button>
+
+      {card.subtasks && card.subtasks.length > 0 ? (
+        <ul className="subtasks" data-subtasks>
+          {card.subtasks.map((task) => (
+            <li key={task.index} className={`subtask is-${task.state}`} data-subtask={task.index} title={task.error}>
+              <span className="subtask-label">{task.label}</span>
+              <span className="subtask-state">
+                {task.state === "running" ? <Spinner /> : task.state === "done" ? "✓" : "✕"}
+                {task.state === "running" ? "进行中" : task.state === "done" ? "完成" : "失败"}
+                {task.durationMs !== undefined ? ` · ${(task.durationMs / 1000).toFixed(1)}s` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {open && expandable ? (
         <div className="tool-detail">

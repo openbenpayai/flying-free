@@ -270,18 +270,26 @@ describe("SettingsDialog", () => {
     expect(document.querySelector("[data-endpoint-empty]")).toHaveTextContent("还没有端点");
   });
 
-  test("子代理 / 插件：保留分区并明确标注未接入", async () => {
+  test("子代理：说明 + 开关写进停用列表；插件仍标注未接入", async () => {
     const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ workCwd: null, projectId: null, defaultModel: null, disabledTools: ["spawn_subagents"], endpoints: [] }));
     renderDialog();
     open();
 
     await user.click(settingsTab("agents"));
-    expect(document.getElementById("agentsNote")).toHaveTextContent("未接入");
-    expect(screen.getByText("未接入")).toBeInTheDocument();
+    expect(document.getElementById("agentsNote")).toHaveTextContent("spawn_subagents");
+    expect(document.getElementById("agentsFacts")).toHaveTextContent("同时最多跑 3 个");
+    const toggle = document.getElementById("agentsToggle") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+
+    await user.click(toggle);
+    const call = fetchMock.mock.calls.find(([url]) => String(url) === "/api/settings");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ disabledTools: ["spawn_subagents"] });
 
     await user.click(settingsTab("plugins"));
     expect(document.getElementById("pluginsNote")).toHaveTextContent("未接入");
   });
+
 
   test("密钥页：只有 TTS / 联网搜索，没有模型厂商密钥", async () => {
     const user = userEvent.setup();

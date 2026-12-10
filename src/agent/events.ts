@@ -51,6 +51,17 @@ export type SessionEvent =
       options: ChoiceOptionView[];
     }
   | { type: "choice_resolved"; toolCallId: string }
+  /** 子代理（spawn_subagents）：每个子任务一对事件；子 transcript 不进主流，落在 sub/<toolCallId>-<index>.jsonl */
+  | { type: "subagent_start"; parentToolCallId: string; index: number; label: string }
+  | {
+      type: "subagent_end";
+      parentToolCallId: string;
+      index: number;
+      label: string;
+      ok: boolean;
+      durationMs: number;
+      error?: string;
+    }
   | { type: "skill_loaded"; name: string; hash: string; via: "read_skill" | "gate" }
   | { type: "retry_scheduled"; attempt: number; delayMs: number; errorMessage: string }
   | { type: "retry_started"; attempt: number }

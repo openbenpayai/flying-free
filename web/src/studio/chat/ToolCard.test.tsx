@@ -151,4 +151,47 @@ describe("ToolCard", () => {
     renderCard(toolCard({ toolName: "" }));
     expect(screen.getByText("tool")).toBeInTheDocument();
   });
+
+  test("spawn_subagents：参数摘要显示子任务数，子任务条逐行显示状态与耗时，完成后摘要显示失败数", () => {
+    const { rerender } = renderCard(
+      toolCard({
+        toolName: "spawn_subagents",
+        state: "running",
+        args: { tasks: [{ label: "竞品" }, { label: "用户" }] },
+        subtasks: [
+          { index: 0, label: "竞品", state: "done", startedAt: 1, durationMs: 2500 },
+          { index: 1, label: "用户", state: "running", startedAt: 1 },
+        ],
+      }),
+    );
+    expect(head()).toHaveTextContent("2 个子任务");
+    const rows = document.querySelectorAll("[data-subtask]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("竞品");
+    expect(rows[0]).toHaveTextContent("完成 · 2.5s");
+    expect(rows[1]).toHaveTextContent("进行中");
+
+    rerender(
+      <ToolCard
+        card={toolCard({
+          toolName: "spawn_subagents",
+          state: "done",
+          args: { tasks: [{}, {}] },
+          result: result("ok", { tasks: [{}, {}], failed: 1 }),
+          subtasks: [
+            { index: 0, label: "竞品", state: "done", startedAt: 1, durationMs: 100 },
+            { index: 1, label: "用户", state: "error", startedAt: 1, durationMs: 100, error: "挂了" },
+          ],
+        })}
+      />,
+    );
+    expect(head()).toHaveTextContent("1 个失败");
+    expect(document.querySelector('[data-subtask="1"]')).toHaveTextContent("失败");
+    expect(document.querySelector('[data-subtask="1"]')).toHaveAttribute("title", "挂了");
+  });
+
+  test("没有子任务的普通工具不渲染子任务条", () => {
+    renderCard(toolCard({ toolName: "read_file", state: "done" }));
+    expect(document.querySelector("[data-subtasks]")).toBeNull();
+  });
 });
