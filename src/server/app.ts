@@ -45,6 +45,7 @@ import {
   listProjects,
   newProjectId,
   projectDirOf,
+  inferReachedStage,
   projectStateOf,
   readProjectSnapshot,
   readTextFile,
@@ -68,6 +69,8 @@ import {
   type AppSettings,
 } from "./settings.ts";
 import type { Session } from "../agent/session.ts";
+import { WorkflowBinding } from "../studio/binding.ts";
+import { Workflow, WorkflowError, type WorkflowAction } from "../studio/workflow.ts";
 import type { Api, Model, Models, MutableModels } from "../agent/types.ts";
 
 const HEARTBEAT_MS = 30_000;
@@ -626,6 +629,50 @@ export const createApp = (options: CreateAppOptions): Hono => {
     }
   });
 
+  /* ───────── 阶段状态机接线（逻辑在 studio/binding.ts） ───────── */
+
+  const bindings = new WeakMap<Session, WorkflowBinding>();
+  /** 同一项目目录共用一个 Workflow：状态是项目级的，多个会话各持一份会互相覆盖 */
+  const workflows = new Map<string, Workflow>();
+
+  const attachWorkflow = async (session: Session, projectDir: string): Promise<WorkflowBinding> => {
+    let workflow = workflows.get(projectDir);
+    if (!workflow) {
+      workflow = await Workflow.load(projectDir, {
+        transcript: session.messages,
+        infer: () => inferReachedStage(projectDir),
+      });
+      workflows.set(projectDir, workflow);
+    }
+    const binding = new WorkflowBinding(session, workflow);
+    bindings.set(session, binding);
+    await binding.start();
+    return binding;
+  };
+
+  const runWorkflowAction = async (session: Session, action: WorkflowAction): Promise<Response> => {
+    const binding = bindings.get(session);
+    if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
+    try {
+      const result = await binding.runAction(action, {
+        // 选稿同时写回 drafts.json（agent 下一轮读它）；没有草稿就不迁移
+        ...(action.type === "select_draft"
+          ? {
+              beforeApply: async () => {
+                if (!(await selectDraft(session.projectDir, action.draftId))) {
+                  throw new HttpError(404, "这个项目还没有草稿可选");
+                }
+              },
+            }
+          : {}),
+      });
+      return json({ ok: true, stage: result.stage, transition: result.transition });
+    } catch (error) {
+      if (error instanceof WorkflowError) return json({ error: error.message }, error.status as 400);
+      return errorResponse(error);
+    }
+  };
+
   /* ───────── 会话 ───────── */
 
   /** 新建会话（只建，不发消息）。projectId 省略时用设置里的当前项目。 */
@@ -654,6 +701,8 @@ export const createApp = (options: CreateAppOptions): Hono => {
       const provider = body.provider ?? settings.defaultModel?.provider;
       const modelId = body.model ?? settings.defaultModel?.model;
       const model = await options.resolveModel(provider, modelId);
+      // 阶段硬拦：workflow 在会话打开后才加载（要读 transcript 做兜底），这里先挂一个惰性代理
+      const lazy: { workflow?: Workflow } = {};
       const session = await registry.open(id, {
         projectId,
         projectDir,
@@ -664,7 +713,9 @@ export const createApp = (options: CreateAppOptions): Hono => {
         skills,
         disabledTools: settings.disabledTools,
         projectState: () => projectStateOf(projectDir),
+        guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },
       });
+      lazy.workflow = (await attachWorkflow(session, projectDir)).workflow;
       return json({
         id: session.sessionId,
         projectId,
@@ -744,6 +795,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         type?: string;
         stage?: string;
         instruction?: string;
+        draftId?: string;
         provider?: string;
         model?: string;
       };
@@ -766,6 +818,15 @@ export const createApp = (options: CreateAppOptions): Hono => {
           session.setModel(model);
           return json({ ok: true, provider: model.provider, model: model.id });
         }
+        case "confirm_brief":
+        case "skip_brief":
+        case "request_more_directions":
+          return runWorkflowAction(session, { type: body.type });
+        case "select_draft":
+          return runWorkflowAction(session, { type: "select_draft", draftId: String(body.draftId ?? "") });
+        case "start_export":
+        case "revert":
+          return json({ error: `动作尚未实现：${body.type}` }, 501);
         default:
           return json({ error: `未知动作：${body.type ?? ""}` }, 400);
       }

@@ -84,6 +84,26 @@ describe("DraftsPane", () => {
     expect(screen.getByText("已选定方向")).toBeInTheDocument();
   });
 
+  test("选稿阶段：走阶段动作 select_draft（不再单独 POST drafts/select），并重拉项目快照", async () => {
+    const user = userEvent.setup();
+    setDrafts();
+    act(() => {
+      const current = useStudioStore.getState().project;
+      if (current) useStudioStore.setState({ project: { ...current, workflow: { ...current.workflow, stage: "directions" } } });
+    });
+    const fetchMock = stubFetch((url) =>
+      String(url).endsWith("/actions") ? json({ ok: true, stage: "generate" }) : json(projectSnapshot()),
+    );
+    render(<DraftsPane />);
+
+    await user.click(within(draft(1), "选这个"));
+
+    const action = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/actions"));
+    expect(JSON.parse(String(action?.[1]?.body))).toEqual({ type: "select_draft", draftId: "b" });
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/drafts/select"))).toBe(false);
+    expect(useUiStore.getState().picked).toBe("b");
+  });
+
   test("选稿失败：提示错误，不改本地状态", async () => {
     const user = userEvent.setup();
     setDrafts();

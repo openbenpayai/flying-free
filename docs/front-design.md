@@ -266,7 +266,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 前端**不 import 服务端类型**（前端是独立 bundle，跨 tsconfig 引用会把 Node 类型带进来）：
 `web/src/store/protocol.ts` 手写一份与 `src/agent/events.ts`、`src/agent/types.ts` 一一对应的类型，升级协议时两边一起改（服务端是权威）。
 
-`STAGES` 五个 key（`brief` / `research` / `directions` / `revise` / `deliver`）与 `workflow-design-v0 §2` 一致；每个阶段带一个 `tab`，阶段条点击时用。
+`STAGES` 五个 key（`brief` / `directions` / `generate` / `revise` / `deliver`）与状态机 `src/studio/workflow.ts` 的 `STAGES` 一致（`generate` 是 v0 的名字，原 `research` 阶段并入 `brief`，"资料"保留为页签）；每个阶段带一个 `tab`，阶段条点击时用。阶段条在 `brief` / `directions` 的停点上显示动作按钮（确认需求 / 直接给方向 / 再来一批），选稿面板在 `directions` 阶段走 `select_draft` 动作。
 
 ## 8. 构建与运行
 

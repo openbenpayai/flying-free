@@ -21,10 +21,11 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { resolveInside } from "../agent/tools/path-guard.ts";
 import type { ProjectState } from "../agent/prompt.ts";
+import { STAGES, readStateFile, type Stage } from "../studio/workflow.ts";
 
-/** 五个阶段（与前端 `web/src/store/protocol.ts` 的 STAGES 一一对应）。 */
-export const PROJECT_STAGES = ["brief", "research", "directions", "revise", "deliver"] as const;
-export type ProjectStage = (typeof PROJECT_STAGES)[number];
+/** 五个阶段（与前端 `web/src/store/protocol.ts` 的 STAGES 一一对应；权威定义在 `studio/workflow.ts`）。 */
+export const PROJECT_STAGES = STAGES;
+export type ProjectStage = Stage;
 
 export const isProjectStage = (value: unknown): value is ProjectStage =>
   typeof value === "string" && (PROJECT_STAGES as readonly string[]).includes(value);
@@ -263,6 +264,7 @@ export const readWorkflow = async (projectDir: string): Promise<WorkflowState> =
     }
   }
   return {
+    // 旧版的 `research` 阶段并入 `brief`
     stage: isProjectStage(parsed.stage) ? parsed.stage : "brief",
     completed,
     artifacts,
@@ -294,11 +296,10 @@ const exists = async (path: string): Promise<boolean> => {
   }
 };
 
-/** 产物实际落地的最远阶段；一个都没有时返回 null。 */
-const inferReachedStage = async (projectDir: string): Promise<ProjectStage | null> => {
+/** 产物实际落地的最远阶段；一个都没有时返回 null。只在没有状态可恢复时（旧项目）才用。 */
+export const inferReachedStage = async (projectDir: string): Promise<ProjectStage | null> => {
   const reached: ProjectStage[] = [];
-  if (await exists(join(projectDir, "brief.json"))) reached.push("brief");
-  if (await readResearch(projectDir)) reached.push("research");
+  if ((await exists(join(projectDir, "brief.json"))) || (await readResearch(projectDir))) reached.push("brief");
   if (await readDrafts(projectDir)) reached.push("directions");
   if (await exists(join(projectDir, "index.html"))) reached.push("revise");
   if (await exists(join(projectDir, "index.mp4"))) reached.push("deliver");
@@ -308,22 +309,32 @@ const inferReachedStage = async (projectDir: string): Promise<ProjectStage | nul
   );
 };
 
+const stagesBefore = (stage: ProjectStage): ProjectStage[] =>
+  PROJECT_STAGES.filter((candidate) => PROJECT_STAGES.indexOf(candidate) < PROJECT_STAGES.indexOf(stage));
+
 /**
- * 与磁盘产物对账后的阶段状态。
+ * 当前阶段状态。
  *
- * agent 被要求逐阶段推进 workflow-state.json，但它经常写了产物忘了改状态文件；
- * 只信文件会让阶段条永远停在第一步。所以：有产物的阶段一律算完成，且阶段不会早于产物证明的进度。
+ * 权威来源是状态机的 `.ff/state/workflow-state.json`（`studio/workflow.ts`）：有它就直接用，
+ * 已完成 = 排在当前阶段之前的阶段。
+ * 没有它（旧项目、或状态机还没跑过）才退回旧逻辑：agent 自己写的根目录 `workflow-state.json`
+ * 与磁盘产物对账——有产物的阶段一律算完成，且阶段不会早于产物证明的进度。
  */
 export const readWorkflowEffective = async (projectDir: string): Promise<WorkflowState> => {
+  const authoritative = await readStateFile(projectDir);
+  if (authoritative) {
+    const legacy = await readWorkflow(projectDir);
+    return {
+      stage: authoritative.stage,
+      completed: stagesBefore(authoritative.stage),
+      artifacts: legacy.artifacts,
+      updatedAt: new Date(authoritative.enteredAt).toISOString(),
+    };
+  }
   const state = await readWorkflow(projectDir);
   const inferred = await inferReachedStage(projectDir);
   if (!inferred) return state;
-  const completed = [
-    ...new Set<ProjectStage>([
-      ...state.completed,
-      ...PROJECT_STAGES.filter((stage) => PROJECT_STAGES.indexOf(stage) < PROJECT_STAGES.indexOf(inferred)),
-    ]),
-  ];
+  const completed = [...new Set<ProjectStage>([...state.completed, ...stagesBefore(inferred)])];
   const stage =
     PROJECT_STAGES.indexOf(inferred) > PROJECT_STAGES.indexOf(state.stage) ? inferred : state.stage;
   return { ...state, stage, completed };
@@ -567,10 +578,15 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
 /* ───────── 注入给模型的 <project_state> ───────── */
 
 export const projectStateOf = async (projectDir: string): Promise<ProjectState> => {
-  const [workflow, listing] = await Promise.all([readWorkflowEffective(projectDir), listProjectFiles(projectDir)]);
+  const [workflow, listing, machine] = await Promise.all([
+    readWorkflowEffective(projectDir),
+    listProjectFiles(projectDir),
+    readStateFile(projectDir),
+  ]);
   const files = listing.files.filter((file) => file.type === "file").map((file) => file.path);
   return {
     stage: workflow.stage,
+    ...(machine?.selectedDraftId ? { selectedDraft: machine.selectedDraftId } : {}),
     ...(files.length > 0 ? { files: files.slice(0, 40) } : {}),
     ...(Object.keys(workflow.artifacts).length > 0 ? { artifacts: Object.fromEntries(Object.entries(workflow.artifacts).map(([key, value]) => [key, (value ?? []).join(", ")])) } : {}),
   };

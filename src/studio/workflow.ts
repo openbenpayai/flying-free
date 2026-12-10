@@ -1,0 +1,499 @@
+/**
+ * 阶段状态机（docs/workflow-design.md）。
+ *
+ * - 阶段由确定性信号推进：工具的 `tool_end`、UI 动作、导出结果；**不解析模型文本**。
+ * - 状态落盘 `<项目>/.ff/state/workflow-state.json`（原子写），模型不读不写。
+ * - `observe` / `apply` 是同步的纯状态变更 + 一次落盘；调用方（server）负责把迁移翻译成
+ *   system section 替换、note 与事件。
+ *
+ * 本文件不依赖 `src/server/`，只依赖类型。
+ */
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import type { AgentMessage } from "../agent/types.ts";
+
+export const STAGES = ["brief", "directions", "generate", "revise", "deliver"] as const;
+export type Stage = (typeof STAGES)[number];
+
+export const isStage = (value: unknown): value is Stage =>
+  typeof value === "string" && (STAGES as readonly string[]).includes(value);
+
+export interface StageSpec {
+  id: Stage;
+  label: string;
+  /** 本阶段硬拦的工具名；不在表里的一律放行 */
+  blockedTools: readonly string[];
+  /** 被拦时告诉模型"现在应该做的" */
+  nextHint: string;
+  /** 进 system section `stage` 的指令（≤ 15 行） */
+  instruction: string;
+}
+
+const EXPENSIVE = ["build_page", "preview_sheet", "synth_voice", "synth_music", "render_video"] as const;
+
+export const STAGE_SPECS: Record<Stage, StageSpec> = {
+  brief: {
+    id: "brief",
+    label: "简报",
+    blockedTools: [...EXPENSIVE, "save_drafts"],
+    nextHint: "向用户问清需求缺口、收集资料，然后停下来等用户在界面上确认需求。",
+    instruction: [
+      "当前阶段：简报（第 1 / 5 阶段）",
+      "目标：问清需求缺口，采集必要资料。",
+      "产出物：brief.json、research.json（由系统汇总，不用你写）。",
+      "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / ask_choice / spawn_subagents。",
+      "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
+      "停点：需求问清、资料够用之后，简短说明理解到的需求，然后停下，等用户在界面上确认。",
+      "不要自己推进到下一阶段，也不要修改任何状态文件。",
+    ].join("\n"),
+  },
+  directions: {
+    id: "directions",
+    label: "方向",
+    blockedTools: EXPENSIVE,
+    nextHint: "给出 2–3 个方向草稿并写入 drafts.json，然后停下来等用户选定。",
+    instruction: [
+      "当前阶段：方向（第 2 / 5 阶段）",
+      "目标：基于已确认的需求，给出 2–3 个方向草稿供用户选择。",
+      "产出物：drafts.json。",
+      "可以做：read_file / list_dir / write_file / edit_file / web_* / ask_choice / spawn_subagents（并行起草）。",
+      "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
+      "停点：草稿写好后停下，简述每个方向的差异，等用户在界面上选定。不要替用户选。",
+      "用户要求再来一批时，直接出新的一批草稿。",
+    ].join("\n"),
+  },
+  generate: {
+    id: "generate",
+    label: "生成",
+    blockedTools: ["render_video"],
+    nextHint: "先把已选方向做成第一版页面；导出由用户在界面上点，或用户明确要求后才做。",
+    instruction: [
+      "当前阶段：生成（第 3 / 5 阶段）",
+      "目标：把已选方向做成第一版可预览的页面。",
+      "产出物：page.json、index.html。",
+      "可以做：read_file / list_dir / write_file / edit_file / build_page / preview_sheet / synth_voice / synth_music / spawn_subagents。",
+      "不要做：不要导出视频——导出由用户在界面上点，或用户明确要求后才调 render_video。",
+      "停点：build_page 通过、你也看过拼图之后，停下来说明做了什么、还有哪些待确认，等用户反馈。",
+      "不要自己推进到下一阶段。",
+    ].join("\n"),
+  },
+  revise: {
+    id: "revise",
+    label: "修改",
+    blockedTools: ["render_video"],
+    nextHint: "按用户的反馈修改页面；导出由用户在界面上点，或用户明确要求后才做。",
+    instruction: [
+      "当前阶段：修改（第 4 / 5 阶段）",
+      "目标：按用户的反馈逐轮修改页面。",
+      "产出物：更新后的 page.json、index.html。",
+      "可以做：read_file / list_dir / write_file / edit_file / build_page / preview_sheet / synth_voice / synth_music / spawn_subagents。",
+      "不要做：不要主动导出视频——用户在界面上点导出，或明确要求后才调 render_video。",
+      "停点：每轮改完说明改了什么，等用户下一条反馈。",
+    ].join("\n"),
+  },
+  deliver: {
+    id: "deliver",
+    label: "交付",
+    blockedTools: [],
+    nextHint: "导出并核对规格。",
+    instruction: [
+      "当前阶段：交付（第 5 / 5 阶段）",
+      "目标：导出成片并核对规格。",
+      "产出物：mp4。",
+      "可以做：全部工具。",
+      "停点：导出完成后报告实测规格（时长、分辨率、体积），等用户反馈；需要改就回到修改。",
+    ].join("\n"),
+  },
+};
+
+export interface WorkflowState {
+  version: 1;
+  stage: Stage;
+  enteredAt: number;
+  /** 本阶段内的 run 次数（`request_more_directions` 会加一） */
+  runsInStage: number;
+  draftsReady: boolean;
+  selectedDraftId?: string;
+  lastExport?: { at: number; mp4: string; durationMs: number };
+  /** 已处理信号的幂等键（最近 N 个）；重放同一信号不会重复迁移 */
+  recent: string[];
+  /** 任何落盘变化 +1，前端对账用 */
+  revision: number;
+}
+
+export type TransitionReason =
+  | "brief_confirmed"
+  | "draft_selected"
+  | "first_page_built"
+  | "export_requested"
+  | "export_done"
+  | "reverted"
+  | "recovered";
+
+export interface Transition {
+  from: Stage;
+  to: Stage;
+  reason: TransitionReason;
+  at: number;
+}
+
+/** 本轮实现的 UI 动作。`start_export` / `revert` 依赖导出与快照，见设计稿 §8。 */
+export type WorkflowAction =
+  | { type: "confirm_brief" }
+  | { type: "skip_brief" }
+  | { type: "select_draft"; draftId: string }
+  | { type: "request_more_directions" };
+
+export type WorkflowSignal =
+  | { kind: "tool_end"; key: string; toolName: string; isError: boolean; details?: unknown }
+  | { kind: "action"; key: string; action: WorkflowAction }
+  | { kind: "export_done"; key: string; mp4: string; durationMs: number }
+  | { kind: "export_error"; key: string };
+
+/** `note.meta` 的约定（设计稿 §10）。 */
+export type NoteMeta =
+  | { type: "action"; action: WorkflowAction["type"]; draftId?: string }
+  | { type: "stage_changed"; from: Stage; to: Stage; reason: TransitionReason };
+
+export class WorkflowError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "WorkflowError";
+    this.status = status;
+  }
+}
+
+export interface ApplyResult {
+  /** 要追加到 transcript 的 user 消息（模型需要知道用户做了什么） */
+  userText: string;
+  /** 动作审计 note */
+  note: { text: string; meta: NoteMeta };
+  transition: Transition | null;
+}
+
+export interface LoadOptions {
+  /** 状态文件缺失 / 损坏时，从 transcript 的 note 与 toolResult 重建 */
+  transcript?: readonly AgentMessage[];
+  /** 仍然没有状态时，按磁盘产物推断一个起点（旧项目降级兜底） */
+  infer?: () => Promise<Stage | null>;
+}
+
+const RECENT_LIMIT = 100;
+export const STATE_FILE = join(".ff", "state", "workflow-state.json");
+const LEGACY_FILE = "workflow-state.json";
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const freshState = (stage: Stage = "brief", now = Date.now()): WorkflowState => ({
+  version: 1,
+  stage,
+  enteredAt: now,
+  runsInStage: 0,
+  draftsReady: false,
+  recent: [],
+  revision: 0,
+});
+
+const readJsonFile = async (file: string): Promise<unknown> => {
+  try {
+    return JSON.parse(await readFile(file, "utf8"));
+  } catch {
+    return undefined;
+  }
+};
+
+/** 把磁盘上的 JSON 规整成 WorkflowState；不合法返回 undefined。 */
+const parseState = (value: unknown): WorkflowState | undefined => {
+  if (!isRecord(value) || !isStage(value.stage)) return undefined;
+  const state: WorkflowState = {
+    version: 1,
+    stage: value.stage,
+    enteredAt: typeof value.enteredAt === "number" ? value.enteredAt : Date.now(),
+    runsInStage: typeof value.runsInStage === "number" ? value.runsInStage : 0,
+    draftsReady: value.draftsReady === true,
+    recent: Array.isArray(value.recent) ? value.recent.filter((item): item is string => typeof item === "string") : [],
+    revision: typeof value.revision === "number" ? value.revision : 0,
+  };
+  if (typeof value.selectedDraftId === "string") state.selectedDraftId = value.selectedDraftId;
+  if (isRecord(value.lastExport) && typeof value.lastExport.mp4 === "string") {
+    state.lastExport = {
+      at: typeof value.lastExport.at === "number" ? value.lastExport.at : 0,
+      mp4: value.lastExport.mp4,
+      durationMs: typeof value.lastExport.durationMs === "number" ? value.lastExport.durationMs : 0,
+    };
+  }
+  return state;
+};
+
+/** 只读状态文件（不做任何恢复）；缺失或损坏返回 undefined。给 project.ts 的快照用。 */
+export const readStateFile = async (projectDir: string): Promise<WorkflowState | undefined> =>
+  parseState(await readJsonFile(join(projectDir, STATE_FILE)));
+
+/** 旧版：项目根目录的 workflow-state.json（agent 自己写的）。只取阶段；`research` 并入 `brief`。 */
+export const readLegacyStage = async (projectDir: string): Promise<Stage | undefined> => {
+  const value = await readJsonFile(join(projectDir, LEGACY_FILE));
+  if (!isRecord(value) || typeof value.stage !== "string") return undefined;
+  if (value.stage === "research") return "brief";
+  return isStage(value.stage) ? value.stage : undefined;
+};
+
+/** 从 transcript 重建（状态文件丢了时）。note 的 `stage_changed` 给阶段，toolResult 给 draftsReady。 */
+const rebuildFromTranscript = (messages: readonly AgentMessage[]): WorkflowState | undefined => {
+  let stage: Stage | undefined;
+  let draftsReady = false;
+  let selectedDraftId: string | undefined;
+  for (const message of messages) {
+    if (message.role === "note") {
+      const meta = message.meta;
+      if (!isRecord(meta)) continue;
+      if (meta.type === "stage_changed" && isStage(meta.to)) {
+        stage = meta.to;
+        // 回到 brief / directions 意味着之前的选定作废
+        if (meta.to === "brief" || meta.to === "directions") selectedDraftId = undefined;
+      } else if (meta.type === "action" && meta.action === "select_draft" && typeof meta.draftId === "string") {
+        selectedDraftId = meta.draftId;
+      } else if (meta.type === "action" && meta.action === "request_more_directions") {
+        draftsReady = false;
+      }
+    } else if (message.role === "toolResult" && message.toolName === "save_drafts" && !message.isError) {
+      draftsReady = true;
+    }
+  }
+  if (stage === undefined) return undefined;
+  const state = freshState(stage);
+  state.draftsReady = draftsReady;
+  if (selectedDraftId !== undefined) state.selectedDraftId = selectedDraftId;
+  return state;
+};
+
+const actionLabel = (action: WorkflowAction): string => {
+  switch (action.type) {
+    case "confirm_brief":
+      return "需求已确认，请给出方向草稿。";
+    case "skip_brief":
+      return "需求已经清楚，直接给方向草稿。";
+    case "select_draft":
+      return `我选方向 ${action.draftId}。`;
+    case "request_more_directions":
+      return "这批方向都不合适，请再来一批。";
+  }
+};
+
+export class Workflow {
+  readonly projectDir: string;
+  private current: WorkflowState;
+  private writing: Promise<void> = Promise.resolve();
+
+  private constructor(projectDir: string, state: WorkflowState) {
+    this.projectDir = projectDir;
+    this.current = state;
+  }
+
+  get state(): Readonly<WorkflowState> {
+    return this.current;
+  }
+
+  /**
+   * 恢复顺序：状态文件 → 旧版根目录文件 → transcript 的 note → 磁盘产物推断 → 默认 `brief`。
+   * 不是从状态文件读到的，都会立刻写回新路径（旧项目一次性迁移）。
+   */
+  static async load(projectDir: string, options: LoadOptions = {}): Promise<Workflow> {
+    const fromFile = await readStateFile(projectDir);
+    if (fromFile) return new Workflow(projectDir, fromFile);
+
+    const fromTranscript = options.transcript ? rebuildFromTranscript(options.transcript) : undefined;
+    let state = fromTranscript;
+    if (!state) {
+      const legacy = await readLegacyStage(projectDir);
+      if (legacy) state = freshState(legacy);
+    }
+    if (!state) {
+      const inferred = await options.infer?.().catch(() => null);
+      state = freshState(inferred ?? "brief");
+    }
+    const workflow = new Workflow(projectDir, state);
+    await workflow.save();
+    return workflow;
+  }
+
+  get spec(): StageSpec {
+    return STAGE_SPECS[this.current.stage];
+  }
+
+  instruction(): string {
+    return this.spec.instruction;
+  }
+
+  /** 阶段硬拦，给 `ToolGuard` 用。 */
+  canCall(tool: string): { block: boolean; reason?: string } {
+    const spec = this.spec;
+    if (!spec.blockedTools.includes(tool)) return { block: false };
+    const allowedIn = STAGES.filter((stage) => !STAGE_SPECS[stage].blockedTools.includes(tool)).map(
+      (stage) => `「${STAGE_SPECS[stage].label}」`,
+    );
+    const where = allowedIn.length > 0 ? `要到${allowedIn.join("或")}阶段才可用` : "当前不可用";
+    return {
+      block: true,
+      reason: `当前处于「${spec.label}」阶段，${tool} ${where}。\n现在应该做的是：${spec.nextHint}`,
+    };
+  }
+
+  /**
+   * 处理一个信号，返回本次发生的迁移（无则 null）。同一个 `key` 重复投递是空操作。
+   * 状态变化后会落盘（等待 `flush()` 可确认写完）。
+   */
+  observe(signal: WorkflowSignal, now = Date.now()): Transition | null {
+    if (this.current.recent.includes(signal.key)) return null;
+    const before = this.current.revision;
+    const transition = this.handle(signal, now);
+    this.current.recent = [...this.current.recent, signal.key].slice(-RECENT_LIMIT);
+    // 即使没有迁移也记键并落盘：保证崩溃重启后重放不会二次处理
+    this.current.revision = before + 1;
+    this.scheduleSave();
+    return transition;
+  }
+
+  private handle(signal: WorkflowSignal, now: number): Transition | null {
+    const state = this.current;
+    switch (signal.kind) {
+      case "tool_end": {
+        if (signal.isError) return null;
+        if (signal.toolName === "save_drafts") {
+          state.draftsReady = true;
+          return null;
+        }
+        if (signal.toolName === "build_page") {
+          const ok = isRecord(signal.details) && signal.details.ok === true;
+          if (ok && state.stage === "generate") return this.move("revise", "first_page_built", now);
+          return null;
+        }
+        if (signal.toolName === "render_video") {
+          if (state.stage !== "deliver") return null;
+          const details = isRecord(signal.details) ? signal.details : {};
+          state.lastExport = {
+            at: now,
+            mp4: typeof details.mp4 === "string" ? details.mp4 : "",
+            durationMs: typeof details.durationMs === "number" ? details.durationMs : 0,
+          };
+          return this.move("revise", "export_done", now);
+        }
+        return null;
+      }
+      case "action":
+        return this.handleAction(signal.action, now);
+      case "export_done": {
+        if (state.stage !== "deliver") return null;
+        state.lastExport = { at: now, mp4: signal.mp4, durationMs: signal.durationMs };
+        return this.move("revise", "export_done", now);
+      }
+      case "export_error":
+        return state.stage === "deliver" ? this.move("revise", "export_done", now) : null;
+    }
+  }
+
+  private handleAction(action: WorkflowAction, now: number): Transition | null {
+    const state = this.current;
+    switch (action.type) {
+      case "confirm_brief":
+      case "skip_brief":
+        return state.stage === "brief" ? this.move("directions", "brief_confirmed", now) : null;
+      case "select_draft":
+        if (state.stage !== "directions") return null;
+        state.selectedDraftId = action.draftId;
+        return this.move("generate", "draft_selected", now);
+      case "request_more_directions":
+        if (state.stage !== "directions") return null;
+        state.runsInStage += 1;
+        state.draftsReady = false;
+        return null;
+    }
+  }
+
+  private move(to: Stage, reason: TransitionReason, now: number): Transition {
+    const from = this.current.stage;
+    this.current.stage = to;
+    this.current.enteredAt = now;
+    this.current.runsInStage = 0;
+    // 回到 brief / directions 意味着之前的选定与草稿作废
+    if (to === "brief" || to === "directions") {
+      delete this.current.selectedDraftId;
+      if (to === "brief") this.current.draftsReady = false;
+    }
+    return { from, to, reason, at: now };
+  }
+
+  /**
+   * UI 动作入口。阶段不对返回 `WorkflowError(409)`，**不改状态**。
+   * `key` 由调用方给（通常是动作的 note 在 transcript 里的唯一标识），保证重放幂等。
+   */
+  /** 只校验、不改状态：阶段不对抛 `WorkflowError(409)`，参数不对抛 400，未实现抛 501。 */
+  validate(action: WorkflowAction): void {
+    const stage = this.current.stage;
+    switch (action.type) {
+      case "confirm_brief":
+      case "skip_brief":
+        if (stage !== "brief") throw new WorkflowError(409, `只能在「简报」阶段${action.type === "skip_brief" ? "跳过" : "确认"}需求，当前是「${this.spec.label}」`);
+        break;
+      case "select_draft":
+        if (stage !== "directions") throw new WorkflowError(409, `只能在「方向」阶段选定方向，当前是「${this.spec.label}」`);
+        if (typeof action.draftId !== "string" || action.draftId.trim() === "") throw new WorkflowError(400, "draftId 不能为空");
+        break;
+      case "request_more_directions":
+        if (stage !== "directions") throw new WorkflowError(409, `只能在「方向」阶段要求再来一批，当前是「${this.spec.label}」`);
+        break;
+      default:
+        throw new WorkflowError(501, `动作尚未实现：${(action as { type: string }).type}`);
+    }
+  }
+
+  apply(action: WorkflowAction, key: string, now = Date.now()): ApplyResult {
+    this.validate(action);
+    const transition = this.observe({ kind: "action", key, action }, now);
+    const text = actionLabel(action);
+    return {
+      userText: text,
+      note: {
+        text: `用户动作：${action.type}`,
+        meta: {
+          type: "action",
+          action: action.type,
+          ...(action.type === "select_draft" ? { draftId: action.draftId } : {}),
+        },
+      },
+      transition,
+    };
+  }
+
+  /** 迁移的审计 note（落进 transcript，崩溃后重建阶段用）。 */
+  static transitionNote(transition: Transition): { text: string; meta: NoteMeta } {
+    return {
+      text: `阶段：${STAGE_SPECS[transition.from].label} → ${STAGE_SPECS[transition.to].label}`,
+      meta: { type: "stage_changed", from: transition.from, to: transition.to, reason: transition.reason },
+    };
+  }
+
+  private scheduleSave(): void {
+    this.writing = this.writing.then(() => this.write()).catch(() => undefined);
+  }
+
+  private async save(): Promise<void> {
+    this.scheduleSave();
+    await this.flush();
+  }
+
+  /** 等待所有已排队的落盘完成。 */
+  async flush(): Promise<void> {
+    await this.writing;
+  }
+
+  private async write(): Promise<void> {
+    const file = join(this.projectDir, STATE_FILE);
+    await mkdir(dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, `${JSON.stringify(this.current, null, 2)}\n`, "utf8");
+    await rename(tmp, file);
+  }
+}

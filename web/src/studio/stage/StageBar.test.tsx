@@ -50,19 +50,19 @@ describe("StageBar", () => {
   });
 
   test("项目标题与阶段来自项目快照", () => {
-    setProject({ project: projectSummary({ title: "咖啡新品上市页" }), workflow: { stage: "directions", completed: ["brief", "research"], artifacts: {}, updatedAt: "" } });
+    setProject({ project: projectSummary({ title: "咖啡新品上市页" }), workflow: { stage: "generate", completed: ["brief", "directions"], artifacts: {}, updatedAt: "" } });
     render(<StageBar />);
 
     expect(document.getElementById("titleText")).toHaveTextContent("咖啡新品上市页");
     expect(step("brief")).toHaveClass("is-done");
-    expect(step("research")).toHaveClass("is-done");
-    expect(step("directions")).toHaveClass("is-current");
+    expect(step("directions")).toHaveClass("is-done");
+    expect(step("generate")).toHaveClass("is-current");
     expect(step("revise")).toHaveClass("is-pending");
     expect(statusText()).toHaveTextContent("就绪");
   });
 
   test("已完成阶段显示对勾；产物推出来的完成也算", () => {
-    setProject({ workflow: { stage: "deliver", completed: ["brief", "research", "directions", "revise"], artifacts: {}, updatedAt: "" } });
+    setProject({ workflow: { stage: "deliver", completed: ["brief", "directions", "generate", "revise"], artifacts: {}, updatedAt: "" } });
     const { container } = render(<StageBar />);
     expect(step("brief").querySelector("svg")).not.toBeNull();
     expect(container.querySelectorAll(".step.is-done")).toHaveLength(4);
@@ -138,12 +138,72 @@ describe("StageBar", () => {
     setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
     render(<StageBar />);
 
-    await user.click(step("research"));
-    expect(useUiStore.getState().tab).toBe("research");
+    await user.click(step("directions"));
+    expect(useUiStore.getState().tab).toBe("drafts");
     expect(useStudioStore.getState().toast).toBe("这一阶段还没开始");
 
     await user.click(step("brief"));
     expect(useUiStore.getState().tab).toBe("stage");
+  });
+
+  test("五个阶段的顺序与名字对齐服务端状态机（brief · directions · generate · revise · deliver）", () => {
+    expect(STAGES.map((stage) => stage.key)).toEqual(["brief", "directions", "generate", "revise", "deliver"]);
+  });
+
+  describe("阶段动作按钮", () => {
+    const actionBody = (fetchMock: ReturnType<typeof stubFetch>) =>
+      fetchMock.mock.calls
+        .filter(([url]) => String(url).endsWith("/actions"))
+        .map(([, init]) => JSON.parse(String(init?.body)));
+
+    test("简报阶段：确认需求 / 直接给方向；点击走 actions 并重拉项目快照", async () => {
+      const user = userEvent.setup();
+      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
+      const fetchMock = stubFetch((url) =>
+        String(url).endsWith("/actions") ? json({ ok: true, stage: "directions" }) : json(projectSnapshot({ project: projectSummary({ id: "p1" }) })),
+      );
+      render(<StageBar />);
+
+      expect(document.querySelector('[data-action="confirm_brief"]')).not.toBeNull();
+      expect(document.querySelector('[data-action="skip_brief"]')).not.toBeNull();
+
+      await user.click(screen.getByRole("button", { name: "确认需求" }));
+      expect(actionBody(fetchMock)).toEqual([{ type: "confirm_brief" }]);
+      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/projects/"))).toBe(true);
+    });
+
+    test("方向阶段只给「再来一批」；生成 / 修改 / 交付阶段没有动作按钮", () => {
+      setProject({ workflow: { stage: "directions", completed: ["brief"], artifacts: {}, updatedAt: "" } });
+      const { unmount } = render(<StageBar />);
+      expect(document.querySelector('[data-action="request_more_directions"]')).not.toBeNull();
+      expect(document.querySelector('[data-action="confirm_brief"]')).toBeNull();
+      unmount();
+
+      for (const stage of ["generate", "revise", "deliver"]) {
+        setProject({ workflow: { stage, completed: [], artifacts: {}, updatedAt: "" } });
+        const view = render(<StageBar />);
+        expect(document.getElementById("stageActions"), stage).toBeNull();
+        view.unmount();
+      }
+    });
+
+    test("没有会话（后端未连接）时不显示动作按钮", () => {
+      act(() => useSessionStore.setState({ sessionId: null }));
+      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
+      render(<StageBar />);
+      expect(document.getElementById("stageActions")).toBeNull();
+    });
+
+    test("服务端 409：toast 显示服务端文案，按钮恢复可点", async () => {
+      const user = userEvent.setup();
+      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
+      stubFetch(() => json({ error: "只能在「简报」阶段确认需求，当前是「方向」" }, 409));
+      render(<StageBar />);
+
+      await user.click(screen.getByRole("button", { name: "确认需求" }));
+      expect(useStudioStore.getState().toast).toMatch(/只能在「简报」阶段/);
+      expect(screen.getByRole("button", { name: "确认需求" })).toBeEnabled();
+    });
   });
 
   test("重命名：window.prompt 取消时不动，确认时 PATCH 项目", async () => {

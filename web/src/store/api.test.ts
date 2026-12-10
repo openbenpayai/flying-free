@@ -73,6 +73,7 @@ describe("api", () => {
     await api.answerChoice("s1", "c1", { cancel: true });
     await api.compact("s1");
     await api.setStage("s1", "research", "去查资料");
+    await api.workflowAction("s1", { type: "select_draft", draftId: "b" });
     await api.setSessionModel("s1", "anthropic", "claude");
     await api.deleteSession("s1");
 
@@ -85,6 +86,7 @@ describe("api", () => {
       ["/api/sessions/s1/choices/c1", "POST", { cancel: true }],
       ["/api/sessions/s1/actions", "POST", { type: "compact" }],
       ["/api/sessions/s1/actions", "POST", { type: "set_stage", stage: "research", instruction: "去查资料" }],
+      ["/api/sessions/s1/actions", "POST", { type: "select_draft", draftId: "b" }],
       ["/api/sessions/s1/actions", "POST", { type: "set_model", provider: "anthropic", model: "claude" }],
       ["/api/sessions/s1", "DELETE", null],
     ]);

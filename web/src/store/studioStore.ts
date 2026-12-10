@@ -20,6 +20,7 @@ import type {
   ModelInfo,
   ProjectSnapshot,
   ProjectSummary,
+  WorkflowActionBody,
 } from "./protocol.ts";
 
 export interface ToolInfo {
@@ -64,6 +65,8 @@ export interface StudioState {
   renameProject: (id: string, title: string) => Promise<void>;
   archiveProject: (id: string) => Promise<void>;
   selectDraft: (selected: string) => Promise<void>;
+  /** 阶段动作（确认需求 / 选定方向 / 再来一批）；成功后重拉项目快照，阶段条立刻跟上 */
+  workflowAction: (sessionId: string, action: WorkflowActionBody) => Promise<void>;
   setDefaultModel: (provider: string, model: string) => Promise<void>;
   toggleTool: (name: string, on: boolean) => Promise<void>;
   /** 设置 › 模型 改了端点之后重拉模型目录 */
@@ -221,6 +224,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (!id) return;
     const { drafts } = await api.selectDraft(id, selected);
     set((state) => (state.project ? { project: { ...state.project, drafts: drafts as Drafts } } : state));
+  },
+
+  workflowAction: async (sessionId, action) => {
+    await api.workflowAction(sessionId, action);
+    await get().refreshProject();
   },
 
   setDefaultModel: async (provider, model) => {

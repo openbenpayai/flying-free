@@ -1,13 +1,14 @@
 /**
  * 中栏头部：项目名 · 运行状态 · 阶段条（原型 `div.work-head`）。
  *
- * 阶段来自项目里的 `workflow-state.json`（与磁盘产物对账后的结果），
+ * 阶段来自项目快照里的 `workflow`（权威是服务端状态机，见 docs/workflow-design.md），
+ * 阶段停点上给出"确认需求 / 再来一批"等动作按钮，
  * 运行状态来自会话（`running` / 挂起的选择 / 连接状态）。
  */
 import { useEffect, useState, type JSX } from "react";
 import { IconPencil, IconStepCheck } from "../../common/icons.tsx";
 import { useSessionStore } from "../../store/sessionStore.ts";
-import { STAGES, type StageKey } from "../../store/protocol.ts";
+import { STAGES, type StageKey, type WorkflowActionBody } from "../../store/protocol.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
@@ -37,6 +38,9 @@ export const StageBar = (): JSX.Element => {
   const loading = useStudioStore((state) => state.loading);
   const error = useStudioStore((state) => state.error);
   const setTab = useUiStore((state) => state.setTab);
+  const workflowAction = useStudioStore((state) => state.workflowAction);
+  const sessionId = useSessionStore((state) => state.sessionId);
+  const [acting, setActing] = useState(false);
 
   const running = useSessionStore((state) => state.running);
   const runStartedAt = useSessionStore((state) => state.runStartedAt);
@@ -68,6 +72,29 @@ export const StageBar = (): JSX.Element => {
           : error
             ? { kind: "warn" as const, text: "读取项目失败" }
             : { kind: "idle" as const, text: loading ? "正在读取…" : project ? "就绪" : "未选择项目" };
+
+  /** 阶段停点上用户该点的按钮：服务端校验阶段，这里只决定显示哪些 */
+  const stageActions =
+    workflow?.stage === "brief"
+      ? ([
+          { label: "确认需求", action: { type: "confirm_brief" }, primary: true },
+          { label: "需求已清楚，直接给方向", action: { type: "skip_brief" }, primary: false },
+        ] as const)
+      : workflow?.stage === "directions"
+        ? ([{ label: "这批都不合适，再来一批", action: { type: "request_more_directions" }, primary: false }] as const)
+        : [];
+
+  const runAction = async (action: WorkflowActionBody): Promise<void> => {
+    if (!sessionId || acting) return;
+    setActing(true);
+    try {
+      await workflowAction(sessionId, action);
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : "操作失败");
+    } finally {
+      setActing(false);
+    }
+  };
 
   const title = project?.title ?? "未命名项目";
   const meta = project
@@ -143,6 +170,22 @@ export const StageBar = (): JSX.Element => {
           );
         })}
       </ol>
+
+      {project && sessionId && stageActions.length > 0 ? (
+        <div className="stage-actions" id="stageActions">
+          {stageActions.map((item) => (
+            <button
+              key={item.action.type}
+              className={`btn btn-sm${item.primary ? " btn-primary" : ""}`}
+              data-action={item.action.type}
+              disabled={acting}
+              onClick={() => void runAction(item.action)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 };

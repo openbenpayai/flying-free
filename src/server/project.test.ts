@@ -5,12 +5,13 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   ensureProject,
   isProjectId,
   listProjectFiles,
+  projectStateOf,
   listProjects,
   newProjectId,
   readDrafts,
@@ -33,7 +34,10 @@ const makeProject = async () => {
   return { root, workCwd, sessionsRoot, dir };
 };
 
-const write = (dir: string, name: string, content: string): Promise<void> => writeFile(join(dir, name), content, "utf8");
+const write = async (dir: string, name: string, content: string): Promise<void> => {
+  await mkdir(dirname(join(dir, name)), { recursive: true });
+  await writeFile(join(dir, name), content, "utf8");
+};
 
 test("research.json：正常解析；缺文件 / 坏 JSON / 空 lanes 都返回 null", async () => {
   const { dir } = await makeProject();
@@ -109,19 +113,48 @@ test("阶段对账：有产物就算完成，阶段不会早于产物", async ()
   await write(dir, "index.html", "<!doctype html><title>x</title>");
   const inferred = await readWorkflowEffective(dir);
   assert.equal(inferred.stage, "revise");
-  assert.deepEqual(inferred.completed, ["brief", "research", "directions"]);
+  assert.deepEqual(inferred.completed, ["brief", "directions", "generate"]);
 
   // 状态文件比产物更靠后时以文件为准
-  await writeWorkflow(dir, { stage: "deliver", completed: ["brief", "research", "directions", "revise"] });
+  await writeWorkflow(dir, { stage: "deliver", completed: ["brief", "directions", "generate", "revise"] });
   const ahead = await readWorkflowEffective(dir);
   assert.equal(ahead.stage, "deliver");
-  assert.deepEqual(ahead.completed, ["brief", "research", "directions", "revise"]);
+  assert.deepEqual(ahead.completed, ["brief", "directions", "generate", "revise"]);
 
   // 非法阶段被忽略：stage 退回产物证明的进度，completed 只保留合法的 + 产物推出来的
   await write(dir, "workflow-state.json", JSON.stringify({ stage: "nope", completed: ["brief", "bogus"] }));
   const bad = await readWorkflowEffective(dir);
   assert.equal(bad.stage, "revise");
-  assert.deepEqual(bad.completed, ["brief", "research", "directions"]);
+  assert.deepEqual(bad.completed, ["brief", "directions", "generate"]);
+});
+
+test("阶段：状态机的 .ff/state 文件是权威，压过产物推断与旧版根目录文件", async () => {
+  const { dir } = await makeProject();
+  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, "workflow-state.json", JSON.stringify({ stage: "deliver" }));
+  await write(
+    dir,
+    ".ff/state/workflow-state.json",
+    JSON.stringify({ version: 1, stage: "directions", enteredAt: 1000, runsInStage: 0, draftsReady: false, selectedDraftId: "B", recent: [], revision: 3 }),
+  );
+  const effective = await readWorkflowEffective(dir);
+  assert.equal(effective.stage, "directions", "有 index.html 也不能把阶段推到预览");
+  assert.deepEqual(effective.completed, ["brief"]);
+
+  const state = await projectStateOf(dir);
+  assert.equal(state.stage, "directions");
+  assert.equal(state.selectedDraft, "B");
+  assert.ok(!(state.files ?? []).some((file) => file.startsWith(".ff")), ".ff 不进模型看到的文件列表");
+});
+
+test("阶段：旧版 research 阶段并入 brief；.ff 不出现在文件树", async () => {
+  const { dir } = await makeProject();
+  await write(dir, "workflow-state.json", JSON.stringify({ stage: "research", completed: ["brief"] }));
+  await write(dir, ".ff/state/other.json", "{}");
+  const effective = await readWorkflowEffective(dir);
+  assert.equal(effective.stage, "brief");
+  const listing = await listProjectFiles(dir);
+  assert.ok(!listing.files.some((file) => file.path.startsWith(".ff")));
 });
 
 test("文件树：隐藏项 / node_modules / 符号链接不进列表，超过上限截断", async () => {
@@ -202,7 +235,7 @@ test("项目快照：一次性给齐面板要的东西；不存在的项目返�
   assert.equal(snapshot.page, "index.html");
   assert.equal(snapshot.video, null);
   assert.equal(snapshot.workflow.stage, "revise", "index.html 存在 → 阶段到「预览」");
-  assert.deepEqual(snapshot.workflow.completed, ["brief", "research", "directions"]);
+  assert.deepEqual(snapshot.workflow.completed, ["brief", "directions", "generate"]);
   assert.equal(snapshot.research?.lanes.length, 1);
   assert.equal(snapshot.drafts?.versions.length, 1);
   assert.ok(snapshot.files.some((file) => file.path === "index.html"));

@@ -15,6 +15,7 @@ import type {
   ProjectSnapshot,
   ProjectSummary,
   SessionSnapshot,
+  WorkflowActionBody,
 } from "./protocol.ts";
 
 export class ApiError extends Error {
@@ -124,6 +125,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ type: "set_stage", stage, instruction }),
     }),
+
+  /** 阶段动作：确认需求 / 选定方向 / 再来一批。阶段不对返回 409（`request` 会抛带服务端文案的错）。 */
+  workflowAction: (id: string, action: WorkflowActionBody): Promise<{ ok: boolean; stage: string }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify(action) }),
 
   setSessionModel: (id: string, provider: string, model: string): Promise<{ ok: boolean; provider: string; model: string }> =>
     request(`/api/sessions/${id}/actions`, {

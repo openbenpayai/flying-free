@@ -337,13 +337,20 @@ export interface DirListing {
 
 export const STAGES = [
   { key: "brief", label: "需求", tab: "stage" },
-  { key: "research", label: "资料", tab: "research" },
   { key: "directions", label: "选稿", tab: "drafts" },
+  { key: "generate", label: "生成", tab: "stage" },
   { key: "revise", label: "预览", tab: "stage" },
   { key: "deliver", label: "导出", tab: "stage" },
 ] as const;
 
 export type StageKey = (typeof STAGES)[number]["key"];
+
+/** 阶段状态机的 UI 动作（docs/workflow-design.md §7；`start_export` / `revert` 暂未实现）。 */
+export type WorkflowActionBody =
+  | { type: "confirm_brief" }
+  | { type: "skip_brief" }
+  | { type: "select_draft"; draftId: string }
+  | { type: "request_more_directions" };
 export type PanelTab = "stage" | "research" | "drafts" | "files";
 
 export const stageIndex = (stage: string | undefined): number => {

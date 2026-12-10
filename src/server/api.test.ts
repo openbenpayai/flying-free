@@ -413,3 +413,126 @@ test("会话绑项目：建会话写进项目目录；write_file 发 project_cha
     await h.close();
   }
 });
+
+/* ───────── 阶段状态机：/actions ───────── */
+
+const waitIdle = async (base: string, sessionId: string): Promise<void> => {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const snapshot = await call(base, `/api/sessions/${sessionId}`);
+    if (snapshot.body.running === false) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("会话一直没有空闲");
+};
+
+const startProjectSession = async (h: Harness) => {
+  await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+  const projectId = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+  const created = await call(h.base, "/api/sessions", { method: "POST", body: {} });
+  return { projectId, sessionId: created.body.id as string, projectDir: join(h.workCwd, projectId) };
+};
+
+const stageOf = async (h: Harness, projectId: string): Promise<string> =>
+  (await call(h.base, `/api/projects/${projectId}`)).body.workflow.stage;
+
+test("阶段：建会话后状态机落盘到 .ff/state，.ff 不出现在文件树；动作 confirm_brief → directions", async () => {
+  const h = await startHarness([fauxAssistantMessage("这是三个方向")]);
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const onDisk = JSON.parse(await readFile(join(projectDir, ".ff", "state", "workflow-state.json"), "utf8"));
+    assert.equal(onDisk.stage, "brief");
+    assert.equal(await stageOf(h, projectId), "brief");
+    const files = (await call(h.base, `/api/projects/${projectId}`)).body.files as { path: string }[];
+    assert.ok(!files.some((file) => file.path.startsWith(".ff")));
+
+    const confirm = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "confirm_brief" } });
+    assert.equal(confirm.status, 200);
+    assert.equal(confirm.body.stage, "directions");
+    assert.equal(confirm.body.transition.reason, "brief_confirmed");
+    await waitIdle(h.base, sessionId);
+
+    assert.equal(await stageOf(h, projectId), "directions");
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    const roles = (snapshot.body.messages as { role: string }[]).map((message) => message.role);
+    assert.ok(roles.includes("note"), "动作与迁移都要落 note");
+    assert.ok(roles.includes("user"), "用户做了什么要让模型知道");
+  } finally {
+    await h.close();
+  }
+});
+
+test("阶段：动作在错误阶段 409 且不改状态；未实现的动作 501；未知动作 400", async () => {
+  const h = await startHarness();
+  try {
+    const { projectId, sessionId } = await startProjectSession(h);
+    const wrong = await call(h.base, `/api/sessions/${sessionId}/actions`, {
+      method: "POST",
+      body: { type: "select_draft", draftId: "A" },
+    });
+    assert.equal(wrong.status, 409);
+    assert.match(wrong.body.error, /方向/);
+    assert.equal(await stageOf(h, projectId), "brief");
+
+    for (const type of ["start_export", "revert"]) {
+      const response = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type } });
+      assert.equal(response.status, 501, type);
+    }
+    const unknown = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "nope" } });
+    assert.equal(unknown.status, 400);
+  } finally {
+    await h.close();
+  }
+});
+
+test("阶段：select_draft 没有草稿 404 不迁移；有草稿则写回 drafts.json 并进入 generate；重复选 409", async () => {
+  const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("开始生成")]);
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+
+    assert.equal((await act({ type: "skip_brief" })).status, 200);
+    await waitIdle(h.base, sessionId);
+
+    const noDrafts = await act({ type: "select_draft", draftId: "b" });
+    assert.equal(noDrafts.status, 404);
+    assert.equal(await stageOf(h, projectId), "directions");
+
+    assert.equal((await act({ type: "select_draft", draftId: " " })).status, 400);
+
+    await writeFile(
+      join(projectDir, "drafts.json"),
+      JSON.stringify({ versions: [{ id: "a", name: "A" }, { id: "b", name: "B" }] }),
+    );
+    const picked = await act({ type: "select_draft", draftId: "b" });
+    assert.equal(picked.status, 200);
+    assert.equal(picked.body.stage, "generate");
+    await waitIdle(h.base, sessionId);
+
+    assert.equal(JSON.parse(await readFile(join(projectDir, "drafts.json"), "utf8")).selected, "b");
+    const state = JSON.parse(await readFile(join(projectDir, ".ff", "state", "workflow-state.json"), "utf8"));
+    assert.equal(state.stage, "generate");
+    assert.equal(state.selectedDraftId, "b");
+
+    assert.equal((await act({ type: "select_draft", draftId: "a" })).status, 409, "已经过了选稿阶段");
+  } finally {
+    await h.close();
+  }
+});
+
+test("阶段：新会话沿用项目已有的阶段（状态是项目级的，不随会话重置）", async () => {
+  const h = await startHarness([fauxAssistantMessage("方向")]);
+  try {
+    const { projectId, sessionId } = await startProjectSession(h);
+    await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "confirm_brief" } });
+    await waitIdle(h.base, sessionId);
+
+    const second = await call(h.base, "/api/sessions", { method: "POST", body: { projectId } });
+    assert.equal(second.status, 200);
+    assert.equal(await stageOf(h, projectId), "directions");
+    const wrong = await call(h.base, `/api/sessions/${second.body.id}/actions`, { method: "POST", body: { type: "confirm_brief" } });
+    assert.equal(wrong.status, 409);
+  } finally {
+    await h.close();
+  }
+});

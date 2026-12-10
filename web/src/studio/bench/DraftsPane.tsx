@@ -63,6 +63,8 @@ export const DraftsPane = (): JSX.Element => {
   const drafts = useStudioStore((state) => state.project?.drafts ?? null);
   const loading = useStudioStore((state) => state.loading);
   const selectDraft = useStudioStore((state) => state.selectDraft);
+  const workflowAction = useStudioStore((state) => state.workflowAction);
+  const workflowStage = useStudioStore((state) => state.project?.workflow.stage ?? null);
   const showToast = useStudioStore((state) => state.showToast);
 
   const picked = useUiStore((state) => state.picked);
@@ -96,7 +98,12 @@ export const DraftsPane = (): JSX.Element => {
     if (busy) return;
     setBusy(true);
     try {
-      await selectDraft(version.id);
+      // 选稿阶段：走阶段动作（写 drafts.json + 推进到「生成」 + 让 agent 知道）；其余阶段只改选中项
+      if (sessionId && workflowStage === "directions") {
+        await workflowAction(sessionId, { type: "select_draft", draftId: version.id });
+      } else {
+        await selectDraft(version.id);
+      }
       pickDraft(version.id);
       setCanvas({ kind: "draft", draftId: version.id, path: draftPath(version) });
     } catch (error) {

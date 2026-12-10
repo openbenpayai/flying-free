@@ -3,17 +3,19 @@
 `src/agent/`：在 [`@earendil-works/pi-agent-core`](https://github.com/earendil-works/pi) + `pi-ai` 1.6.0（精确锁）之上的一层薄装配。
 设计依据：`../flying-free-new/agent-design-v1.md`（及 tool / skill / workflow 设计 v0）。
 
+`src/studio/`：**阶段状态机**（五阶段、迁移表、阶段硬拦、UI 动作入口），实现版设计见 [docs/workflow-design.md](docs/workflow-design.md)。
+
 pi 拿走"循环 + provider"；这里自己写的是**会话、压缩、提示词、工具、回合级重试与溢出恢复**。
 
 `web/`：创作台前端（React 19 + Vite + zustand），由 `flying-free-new/studio-prototype` 的静态原型装配而来，
-设计依据 `../flying-free-new/front-design-v0.md`；**实现版设计文档：[docs/front-design.md](docs/front-design.md)**（内核那篇是 [docs/agent-design.md](docs/agent-design.md)）。
+设计依据 `../flying-free-new/front-design-v0.md`；**实现版设计文档：[docs/front-design.md](docs/front-design.md)**（内核那篇是 [docs/agent-design.md](docs/agent-design.md)；阶段状态机的设计稿见 [docs/workflow-design.md](docs/workflow-design.md)，尚未实现）。
 
 ## 跑起来
 
 ```bash
 npm install
 npm run typecheck              # 服务端 + 前端两套 tsconfig
-npm test                       # test:agent（node:test，58 个）+ test:web（vitest + jsdom，234 个）；都无网络
+npm test                       # test:agent（node:test，139 个）+ test:web（vitest + jsdom，273 个）；都无网络
 npm run cli -- --faux          # 端到端：发消息 → 流式 → 调工具 → 回填
 npm run cli -- --provider anthropic --model <id> --prompt "…"
 npm run server                 # REST + SSE，127.0.0.1:30140
@@ -43,7 +45,8 @@ key 跟着端点走：LLM 端点写在 `~/.flying-free/keys.json`（0600，`{"de
 | --- | --- |
 | 对话流（发消息 / SSE / 停止 / `ask_choice` 选择卡 / 工具卡片 / thinking / 压缩提示 / 重试与错误行） | **真实**：`sessionStore` + `sse.ts` + `eventReducer.ts` |
 | 运行状态、阶段条、模型名 | **真实**：`run_start` / `run_end` / `stage_changed` |
-| 项目列表 / 资料 / 选稿 / 文件树 / 原始数据 / 画布预览（页面 + 成片）/ 阶段条 | **真实**：读项目目录里的 `research.json` · `drafts.json` · `workflow-state.json` · 文件树（`/api/projects/*`） |
+| 项目列表 / 资料 / 选稿 / 文件树 / 原始数据 / 画布预览（页面 + 成片）/ 阶段条 | **真实**：读项目目录里的 `research.json` · `drafts.json` · 状态机的 `.ff/state/workflow-state.json` · 文件树（`/api/projects/*`） |
+| 阶段动作：确认需求 / 跳过 / 选定方向 / 再来一批 | **真实**：阶段条与选稿面板 → `POST /api/sessions/:id/actions`，服务端校验阶段（不对 409） |
 | 设置 › 模型（自配 LLM 端点：增 / 改 / 删，就地管理）· 密钥（TTS / 联网搜索）· 常规 › 内置工具 | **真实**：写 `~/.flying-free/settings.json` / `keys.json` / `app-keys.json` |
 | 工作目录选择器 / 首次引导 | **真实**：`/api/fs/dirs` 浏览本机目录 |
 | 设置 › 子代理 / 插件、导出进度 | 未接入（入口保留并明确标注；导出只提供 mp4 下载或把需求发给 agent） |
@@ -84,13 +87,15 @@ SSE 约定：先发 `event: open`；heartbeat 30s（`event: ping`）；`tool_upd
 项目目录约定（一个项目 = 工作目录下一个文件夹）：
 
 ```text
-<workCwd>/<projectId>/              产物：index.html · research.json · drafts.json · workflow-state.json · assets/ …
+<workCwd>/<projectId>/              产物：index.html · research.json · drafts.json · assets/ …
+<workCwd>/<projectId>/.ff/state/    阶段状态机状态（权威；模型不读不写；点开头不进文件面板）
 <workCwd>/<projectId>/.project.json 项目元信息（标题、归档）；点开头，文件面板不显示
 ~/.flying-free/projects/<projectId>/sessions/*.jsonl   会话记录（不放进项目目录，agent 看不到）
 ```
 
 agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `project_changed`，前端据此重拉快照（不轮询）。
-阶段以 `workflow-state.json` 为准，但会**与磁盘产物对账**：有 `index.html` 就算到「预览」，agent 忘了改状态文件也不会停在第一步。
+阶段以状态机为准：**只由确定性信号推进**（特定工具的 `tool_end`、UI 动作、导出结果），不解析模型的自然语言，agent 也碰不到状态文件。
+状态文件丢失时依次回退：transcript 里的 `note`（`stage_changed` / 动作）→ 旧版根目录 `workflow-state.json` 与磁盘产物对账（旧项目一次性迁移，`research` 并入 `brief`）。
 密钥只写不读：接口回给前端的永远是 `set` + 末四位。
 
 ## 模块
@@ -99,7 +104,7 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 | --- | --- |
 | `src/agent/types.ts` | pi 类型的再导出 + 三种自定义消息（`note` / `summary` / `projectState`）+ `convertToLlm` |
 | `src/agent/kernel.ts` | `createKernel(deps)`：`new Agent()` + 全部 hook（压缩视图、`<project_state>`、阶段硬拦、技能兜底、输出截断脱敏、回合上限） |
-| `src/agent/session.ts` | Session：run 生命周期、订阅者屏障（先落盘再推 UI）、send / steer / followUp / abort、回合级重试、溢出恢复、阶段 section、手动 compact |
+| `src/agent/session.ts` | Session：run 生命周期、订阅者屏障（先落盘再推 UI）、send / steer / followUp / abort、回合级重试、溢出恢复、阶段 section、`appendNote`（运行中也立刻落盘）、手动 compact |
 | `src/agent/store.ts` | JSONL 只追加 + 崩溃恢复（半截末行截断、缺 toolResult 补 `isError`、尾部失败消息只在内存弹出） |
 | `src/agent/compaction.ts` | `buildView` 纯函数 + 切点选择 + 摘要调用（`retryAssistantCall`） |
 | `src/agent/prompt.ts` | 稳定前缀、`sections.stage`、`<project_state>` 渲染 |
@@ -109,6 +114,8 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 | `src/agent/events.ts` | pi 的 10 种事件 → 我们的 SSE 协议；`SessionBus`（单调 id、2000 条缓冲、`Last-Event-ID` 续传） |
 | `src/agent/tools/` | 路径守卫、并发闸门、fs 四个、`ask_choice`（挂起等用户）、`read_skill` |
 | `src/agent/skills/` | 扫描 `SKILL.md`、frontmatter、内容 hash、技能索引 |
+| `src/studio/workflow.ts` | 阶段状态机：`StageSpec` 表、`WorkflowState` 原子落盘、`observe` 迁移表（幂等键去重）、`canCall` 阶段硬拦、`apply` 动作入口、`load` 恢复链 |
+| `src/studio/binding.ts` | 把状态机接到 Session：订阅 `tool_end`、迁移时落 note + 换 `stage` section + 发 `project_changed`、动作 → user 消息 |
 | `src/server/` | Hono 壳：`app.ts`（REST 路由 / SSE 合并 / 背压 / 心跳 / 续传 / 托管 `web/dist`）· `registry.ts`（会话注册表与空闲回收）· `project.ts`（项目目录读取、阶段对账、文件树）· `settings.ts`（全局设置 + 密钥掩码）· `dirs.ts`（目录浏览） |
 | `web/src/store/` | 三个 store：`sessionStore`（会话链路）· `studioStore`（项目 / 设置 / 模型 / 密钥，接 `/api/bootstrap`）· `uiStore`（纯界面状态 + 本机偏好）· `protocol.ts` · `api.ts` · `sse.ts` · `eventReducer.ts` |
 | `web/src/studio/` | 三栏：`sidebar` 项目栏 · `stage` 阶段条 · `chat` 对话流与输入台 · `bench` 工作台（预览 / 资料 / 选稿 / 文件 / 导出 / 放大预览） |
@@ -122,13 +129,14 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 
 | 命令 | 框架 | 用例 |
 | --- | --- | --- |
-| `npm run test:agent` | Node 自带 test runner（`src/**/*.test.ts`） | 85 |
-| `npm run test:web` | Vitest + jsdom + Testing Library（`web/src/**/*.test.{ts,tsx}`） | 261 |
-| `npm test` | 上面两段依次跑 | 346 |
+| `npm run test:agent` | Node 自带 test runner（`src/**/*.test.ts`） | 139 |
+| `npm run test:web` | Vitest + jsdom + Testing Library（`web/src/**/*.test.{ts,tsx}`） | 273 |
+| `npm test` | 上面两段依次跑 | 412 |
 
 前端测试覆盖：整棵树冒烟与发消息端到端、输入台 / 选择卡 / 工具卡片 / 对话流 / 阶段条 / 工作台各面板 / 设置 / 目录选择器的渲染与交互，
 以及 `sessionStore` / `studioStore` / `sse` / `api` / `uiStore` / `eventReducer` 的边界（幂等、乱序、乐观发送不自动重发、对账单飞、断线判定、快照刷新单飞）。
 服务端新增 `project.test.ts`（产物解析 / 阶段对账 / 文件树 / 项目列表）、`settings.test.ts`、`dirs.test.ts`、`api.test.ts`（真起 HTTP 跑数据面）。
+状态机新增 `studio/workflow.test.ts`（迁移表每条信号、幂等与重放、恢复链、动作校验、硬拦矩阵）与 `studio/binding.test.ts`（真 Session + faux 模型 + 桩工具：硬拦一次往返改对、全流程自动迁移、崩溃重建、run 挂起 / 中止时动作仍一致）。
 清单与测试暴露出的实现问题见 [docs/front-design.md §9](docs/front-design.md)。
 
 > 跑前端测试需要 Node 能加载 rolldown 的原生 binding（macOS 上签名不匹配时换用本机 Node 22 即可）。
@@ -141,7 +149,7 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 ## 本轮没做
 
 - 真实厂商请求的验证（第 7 步只跑到本地假端点；两条适配器路径、鉴权、usage / cost、429 重试都已验证，缺一次真 key 的端到端）。
-- studio / web 工具、`spawn_subagents`、阶段状态机（`guard` 与 `projectState` 已经是它的注入点）。
+- studio / web 工具、`spawn_subagents`（阶段状态机已落地；快照 / 版本回退与导出入口依赖 `build_page` / 渲染管线，见 [docs/workflow-design.md §8](docs/workflow-design.md)）。
 - HTML→MP4 的**导出**没有接：内核没有无头浏览器 / ffmpeg，导出卡只提供 mp4 下载，或把需求发给 agent。
 - 设置里的「子代理」「插件」两个分区保留但未接入（内核没有 `spawn_subagents` / 插件机制）。
 - TTS / 联网搜索的密钥已能保存，但内核还没有调用它们的工具。

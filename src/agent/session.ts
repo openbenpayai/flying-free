@@ -295,6 +295,21 @@ export class Session {
     this.publishMessageEnd(message, seq);
   }
 
+  /**
+   * 追加一条 note（只给 UI / 审计，不进模型）。
+   *
+   * **运行中也立刻落盘**，不走 steer 队列：steer 队列在 run 被中止时会丢消息，
+   * 而 note 是状态机重建阶段的依据，丢了状态文件与 transcript 就对不上了。
+   * note 不进模型（`convertToLlm` 过滤），直接追加对正在跑的循环没有影响
+   * （pi 在 run 开始时对 `state.messages` 做了快照）。
+   */
+  async appendNote(text: string, meta?: unknown): Promise<void> {
+    const message = noteMessage(text, meta);
+    this.agent.state.messages.push(message);
+    const seq = await this.persist(message);
+    this.publishMessageEnd(message, seq);
+  }
+
   /** 阶段切换：按名替换 system section；运行中排进 steer 队列（带正常事件 → 自动落盘）。 */
   async setStageSection(text: string, stage?: string): Promise<void> {
     const message = stageSectionMessage(text);
