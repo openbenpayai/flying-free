@@ -55,10 +55,12 @@ export class WorkflowBinding {
   /**
    * UI 动作。`beforeApply` 在校验通过之后、状态变更之前执行（如把选稿写回 drafts.json），
    * 它抛错就不迁移。校验失败抛 `WorkflowError`，**不改状态**。
+   * `silent`：不再把"用户做了什么"作为 user 消息发给模型——选择卡驱动的动作走这条
+   * （工具结果本身已经告诉模型用户选了什么，再补一条 user 消息会多跑一轮）。
    */
   async runAction(
     action: WorkflowAction,
-    options: { beforeApply?: () => Promise<void>; key?: string } = {},
+    options: { beforeApply?: () => Promise<void>; key?: string; silent?: boolean } = {},
   ): Promise<{ transition: Transition | null; stage: string }> {
     this.workflow.validate(action);
     await options.beforeApply?.();
@@ -68,7 +70,7 @@ export class WorkflowBinding {
       await this.syncTransition(result.transition);
     });
     // 模型需要知道用户做了什么；运行中排进 followUp 队列，不打断当前回合。空串 = 动作不过模型（如导出）
-    if (result.userText) void this.session.send(result.userText, "followUp").catch(() => undefined);
+    if (result.userText && !options.silent) void this.session.send(result.userText, "followUp").catch(() => undefined);
     return { transition: result.transition, stage: this.workflow.state.stage };
   }
 

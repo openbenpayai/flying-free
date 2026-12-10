@@ -10,6 +10,8 @@ export interface ChoiceOptionView {
   id: string;
   label: string;
   detail?: string;
+  /** 选中后由服务端执行的阶段动作（白名单见 `studio/workflow.ts` 的 `CHOICE_ACTIONS`）；只给前端做提示 */
+  action?: string;
 }
 
 /** 我们的 SSE 协议载荷（agent-design-v1 §12.1）。 */

@@ -43,7 +43,10 @@ export const ChoiceCard = ({ card }: { card: ChoiceCardModel }): JSX.Element => 
             >
               <span className={`choice-mark${card.allowMultiple ? " is-box" : ""}`} aria-hidden="true" />
               <span className="choice-text">
-                <span className="choice-label">{option.label}</span>
+                <span className="choice-label">
+                  {option.label}
+                  {option.action ? <span className="choice-action">推进到下一阶段</span> : null}
+                </span>
                 {option.detail ? <span className="choice-detail">{option.detail}</span> : null}
               </span>
             </button>

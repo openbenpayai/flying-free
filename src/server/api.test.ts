@@ -538,6 +538,106 @@ test("阶段：新会话沿用项目已有的阶段（状态是项目级的，�
   }
 });
 
+/* ───────── 选择卡驱动阶段动作（ask_choice 选项带 action） ───────── */
+
+const pendingChoiceId = async (h: Harness, sessionId: string): Promise<string> => {
+  let toolCallId = "";
+  await waitFor(async () => {
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    toolCallId = (snapshot.body.pendingChoices as string[])[0] ?? "";
+    return toolCallId !== "";
+  }, "ask_choice 挂起");
+  return toolCallId;
+};
+
+test("选择卡：选中带 action 的选项 → 服务端推进阶段，且不再补一条 user 消息", async () => {
+  const h = await startHarness([
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "这份理解对吗？",
+        options: [
+          { id: "ok", label: "确认无误", action: "confirm_brief" },
+          { id: "change", label: "需要调整" },
+        ],
+      }),
+    ]),
+    fauxAssistantMessage("好的，我来出方向"),
+  ]);
+  try {
+    const { projectId, sessionId } = await startProjectSession(h);
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "做一条小鱼游泳的短片" } });
+    const toolCallId = await pendingChoiceId(h, sessionId);
+
+    const answered = await call(h.base, `/api/sessions/${sessionId}/choices/${toolCallId}`, {
+      method: "POST",
+      body: { selectedIds: ["ok"] },
+    });
+    assert.equal(answered.status, 200);
+    await waitIdle(h.base, sessionId);
+
+    assert.equal(await stageOf(h, projectId), "directions");
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    const text = JSON.stringify(snapshot.body.messages);
+    assert.match(text, /确认无误/, "工具结果要告诉模型用户选了什么");
+    assert.ok(!text.includes("需求已确认，请给出方向草稿"), "选择卡驱动的动作不再补 user 消息");
+    assert.match(text, /好的，我来出方向/, "模型在同一轮里接着做下一阶段");
+  } finally {
+    await h.close();
+  }
+});
+
+test("选择卡：不带 action 的选项不动阶段；阶段不对时 409 且选择保持挂起", async () => {
+  const h = await startHarness([
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "这份理解对吗？",
+        options: [
+          { id: "ok", label: "确认无误", action: "confirm_brief" },
+          { id: "change", label: "需要调整" },
+        ],
+      }),
+    ]),
+    fauxAssistantMessage("好的"),
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "还要再确认一次吗？",
+        options: [
+          { id: "ok", label: "确认", action: "confirm_brief" },
+          { id: "change", label: "改一下" },
+        ],
+      }),
+    ]),
+    fauxAssistantMessage("收到"),
+  ]);
+  try {
+    const { projectId, sessionId } = await startProjectSession(h);
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "做一条短片" } });
+    const first = await pendingChoiceId(h, sessionId);
+
+    const plain = await call(h.base, `/api/sessions/${sessionId}/choices/${first}`, {
+      method: "POST",
+      body: { selectedIds: ["change"] },
+    });
+    assert.equal(plain.status, 200);
+    await waitIdle(h.base, sessionId);
+    assert.equal(await stageOf(h, projectId), "brief", "普通选项不推进阶段");
+
+    // 第二张卡在「简报」阶段又挂了 confirm_brief：先手动推进，再回答应该 409 且不解决
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "再确认一次" } });
+    const second = await pendingChoiceId(h, sessionId);
+    assert.equal((await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "confirm_brief" } })).status, 200);
+    const wrong = await call(h.base, `/api/sessions/${sessionId}/choices/${second}`, {
+      method: "POST",
+      body: { selectedIds: ["ok"] },
+    });
+    assert.equal(wrong.status, 409);
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    assert.ok((snapshot.body.pendingChoices as string[]).includes(second), "阶段不对时选择保持挂起，用户可以改选");
+  } finally {
+    await h.close();
+  }
+});
+
 /* ───────── 导出成片 ───────── */
 
 const waitFor = async (check: () => Promise<boolean>, what: string, timeoutMs = 4000): Promise<void> => {

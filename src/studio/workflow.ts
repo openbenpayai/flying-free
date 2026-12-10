@@ -36,15 +36,17 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     id: "brief",
     label: "简报",
     blockedTools: [...EXPENSIVE, "save_drafts"],
-    nextHint: "向用户问清需求缺口、收集资料，然后停下来等用户在界面上确认需求。",
+    nextHint: "向用户问清需求缺口、收集资料，然后用 ask_choice 请用户确认需求（确认选项带 action: confirm_brief）。",
     instruction: [
       "当前阶段：简报（第 1 / 5 阶段）",
       "目标：问清需求缺口，采集必要资料。",
       "产出物：brief.json、research.json（由系统汇总，不用你写）。",
       "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / ask_choice / spawn_subagents。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
-      "停点：需求问清、资料够用之后，简短说明理解到的需求，然后停下，等用户在界面上确认。",
-      "不要自己推进到下一阶段，也不要修改任何状态文件。",
+      "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户确认。",
+      "确认用的 ask_choice 至少两个选项：「确认无误」（action: confirm_brief）和「需要调整」（不带 action）。",
+      "用户选中带 action 的选项后，系统会自动推进到下一阶段并把结果告诉你，你接着做下一阶段的事。",
+      "不要再让用户去界面上点按钮，也不要自己推进到下一阶段、修改任何状态文件。",
     ].join("\n"),
   },
   directions: {
@@ -58,8 +60,8 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "产出物：drafts.json。",
       "可以做：read_file / list_dir / write_file / edit_file / web_* / ask_choice / spawn_subagents（并行起草）。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
-      "停点：草稿写好后停下，简述每个方向的差异，等用户在界面上选定。不要替用户选。",
-      "用户要求再来一批时，直接出新的一批草稿。",
+      "停点：草稿写好后停下，简述每个方向的差异，等用户在选稿面板选定。不要替用户选。",
+      "用户要求再来一批时，直接出新的一批草稿；也可以用 ask_choice 问，选项带 action: request_more_directions。",
     ].join("\n"),
   },
   generate: {
@@ -145,6 +147,16 @@ export type WorkflowAction =
   | { type: "request_more_directions" }
   /** 导出成片：**不过模型**（不产生 user 消息），只落 note + 换阶段指令；导出 job 由 server 起 */
   | { type: "start_export" };
+
+/**
+ * 允许挂在 `ask_choice` 选项上的阶段动作：模型问用户、用户选中后由服务端执行。
+ * 选稿（`select_draft`）与导出（`start_export`）有专门的 UI 面板，不走这条路。
+ */
+export const CHOICE_ACTIONS = ["confirm_brief", "skip_brief", "request_more_directions"] as const;
+export type ChoiceAction = (typeof CHOICE_ACTIONS)[number];
+
+export const isChoiceAction = (value: unknown): value is ChoiceAction =>
+  typeof value === "string" && (CHOICE_ACTIONS as readonly string[]).includes(value);
 
 export type WorkflowSignal =
   | { kind: "tool_end"; key: string; toolName: string; isError: boolean; details?: unknown }

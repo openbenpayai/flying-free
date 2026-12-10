@@ -2833,6 +2833,19 @@ svg {
   font-weight: 500;
 }
 
+/* 选项带阶段动作（确认需求 / 再来一批）：选中后服务端会推进阶段 */
+.choice-action {
+  margin-left: 8px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--stage-tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 999px;
+  vertical-align: 1px;
+}
+
 .choice-detail {
   font-size: 11.5px;
   line-height: 1.55;

@@ -71,7 +71,7 @@ import {
 } from "./settings.ts";
 import type { Session } from "../agent/session.ts";
 import { WorkflowBinding } from "../studio/binding.ts";
-import { Workflow, WorkflowError, type WorkflowAction } from "../studio/workflow.ts";
+import { Workflow, WorkflowError, isChoiceAction, type WorkflowAction } from "../studio/workflow.ts";
 import type { Api, Model, Models, MutableModels } from "../agent/types.ts";
 
 const HEARTBEAT_MS = 30_000;
@@ -783,6 +783,35 @@ export const createApp = (options: CreateAppOptions): Hono => {
       const session = registry.require(c.req.param("id"));
       const body = (await c.req.json()) as { selectedIds?: string[]; cancel?: boolean };
       const toolCallId = c.req.param("toolCallId");
+      const pending = session.choices.requestOf(toolCallId);
+      if (!pending) return json({ error: "这个选择已经结束或不存在" }, 409);
+
+      if (!body.cancel) {
+        // 选项上挂了阶段动作的：先执行动作（阶段不对就 409，选择保持挂起，用户可以改选别的）
+        const selectedIds = body.selectedIds ?? [];
+        const actions = [
+          ...new Set(
+            pending.options
+              .filter((option) => option.action !== undefined && selectedIds.includes(option.id))
+              .map((option) => option.action as string),
+          ),
+        ];
+        if (actions.length > 1) return json({ error: "一次只能执行一个阶段动作" }, 400);
+        if (actions.length === 1) {
+          const action = actions[0] as string;
+          if (!isChoiceAction(action)) return json({ error: `选项动作不可用：${action}` }, 400);
+          const binding = bindings.get(session);
+          if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
+          try {
+            // silent：工具结果已经告诉模型用户选了什么，不再补一条 user 消息
+            await binding.runAction({ type: action }, { key: `choice:${toolCallId}`, silent: true });
+          } catch (error) {
+            if (error instanceof WorkflowError) return json({ error: error.message }, error.status as 400);
+            return errorResponse(error);
+          }
+        }
+      }
+
       const ok = body.cancel
         ? session.choices.cancel(toolCallId)
         : session.choices.resolve(toolCallId, { selectedIds: body.selectedIds ?? [] });

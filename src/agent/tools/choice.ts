@@ -11,6 +11,11 @@ export interface ChoiceOption {
   id: string;
   label: string;
   detail?: string;
+  /**
+   * 选中这个选项后由服务端执行的阶段动作（白名单见 `studio/workflow.ts` 的 `CHOICE_ACTIONS`）。
+   * 不带 action 的选项只是普通回答，阶段不动。
+   */
+  action?: string;
 }
 
 export interface ChoiceRequest {
@@ -26,6 +31,7 @@ export interface ChoiceAnswer {
 }
 
 interface PendingChoice {
+  request: ChoiceRequest;
   resolve: (answer: ChoiceAnswer) => void;
   reject: (error: Error) => void;
   cleanup: () => void;
@@ -48,7 +54,7 @@ export class ChoiceRegistry {
         reject(abortError());
       };
       const cleanup = (): void => signal?.removeEventListener("abort", onAbort);
-      this.pending.set(toolCallId, { resolve, reject, cleanup });
+      this.pending.set(toolCallId, { request, resolve, reject, cleanup });
       signal?.addEventListener("abort", onAbort, { once: true });
       this.bus.publish({
         type: "choice_requested",
@@ -59,9 +65,15 @@ export class ChoiceRegistry {
           id: option.id,
           label: option.label,
           ...(option.detail === undefined ? {} : { detail: option.detail }),
+          ...(option.action === undefined ? {} : { action: option.action }),
         })),
       });
     });
+  }
+
+  /** 挂起中的请求（服务端在 resolve 之前读选项上的 `action`）；没有挂起返回 undefined。 */
+  requestOf(toolCallId: string): ChoiceRequest | undefined {
+    return this.pending.get(toolCallId)?.request;
   }
 
   resolve(toolCallId: string, answer: ChoiceAnswer): boolean {
@@ -95,6 +107,12 @@ const askChoiceParams = obj({
       id: str({ description: "选项 id" }),
       label: str({ description: "选项标题" }),
       detail: opt(str({ description: "选项补充说明" })),
+      action: opt(
+        str({
+          description:
+            "选中后由系统执行的阶段动作，只能填 confirm_brief / skip_brief / request_more_directions；普通选项不要填",
+        }),
+      ),
     }),
     { minItems: 2, description: "至少两个选项" },
   ),
@@ -103,7 +121,9 @@ const askChoiceParams = obj({
 export const askChoiceTool = (deps: ToolDeps): StudioTool<typeof askChoiceParams> => ({
   name: "ask_choice",
   label: "向用户提问",
-  description: "向用户提问并等待回答。只在需要用户做决定时用；用户取消时本次运行结束。",
+  description:
+    "向用户提问并等待回答。只在需要用户做决定时用；用户取消时本次运行结束。" +
+    "阶段停点（确认需求 / 再来一批）也用它：给对应选项带上 action，用户选中后系统自动推进阶段。",
   parameters: askChoiceParams,
   executionMode: "sequential",
   async execute(toolCallId, params, signal) {

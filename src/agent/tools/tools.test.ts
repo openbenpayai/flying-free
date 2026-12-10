@@ -162,9 +162,26 @@ test("ChoiceRegistry：发事件 → resolve / cancel / abort", async () => {
   const request = { question: "选哪个？", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] };
   const pending = choices.request("t1", request);
   assert.ok(events.some((event) => event.type === "choice_requested" && event.toolCallId === "t1"));
+  assert.deepEqual(choices.requestOf("t1"), request, "回答之前要能读到挂起的请求（服务端读选项上的 action）");
   assert.equal(choices.resolve("t1", { selectedIds: ["b"] }), true);
   assert.deepEqual(await pending, { selectedIds: ["b"] });
   assert.equal(choices.resolve("t1", { selectedIds: [] }), false);
+  assert.equal(choices.requestOf("t1"), undefined);
+
+  // 选项上的 action 会随事件带给前端
+  const withAction = choices.request("t4", {
+    question: "确认需求？",
+    options: [
+      { id: "ok", label: "确认无误", action: "confirm_brief" },
+      { id: "change", label: "需要调整" },
+    ],
+  });
+  const requested = events.find(
+    (event) => event.type === "choice_requested" && event.toolCallId === "t4",
+  );
+  assert.equal(requested?.type === "choice_requested" ? requested.options[0]?.action : undefined, "confirm_brief");
+  choices.cancel("t4");
+  await withAction;
 
   const cancelled = choices.request("t2", request);
   choices.cancel("t2");

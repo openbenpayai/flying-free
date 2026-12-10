@@ -102,6 +102,8 @@ export interface ChoiceOptionView {
   id: string;
   label: string;
   detail?: string;
+  /** 选中后由服务端执行的阶段动作（如 `confirm_brief`）；只用于界面提示 */
+  action?: string;
 }
 
 export interface UsageTotals {
