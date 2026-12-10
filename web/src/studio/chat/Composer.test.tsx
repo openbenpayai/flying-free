@@ -50,6 +50,9 @@ describe("Composer", () => {
     const fetchMock = stubFetch((url, init) => {
       if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
       if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") {
+        return json({ project: { id: "p-new", title: "做一页咖啡落地页", archived: false, createdAt: 1, updatedAt: 1 }, workflow: { stage: "brief", completed: [], artifacts: {} }, page: null, video: null, research: null, drafts: null, files: [] });
+      }
       if (String(url) === "/api/projects") return json({ projects: [] });
       if (String(url) === "/api/sessions" && init?.method === "POST") {
         return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });

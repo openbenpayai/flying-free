@@ -116,13 +116,16 @@ describe("studioStore", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    test("materializeProject：首次生成时用输入建项目，退出草稿态、返回 id", async () => {
+    test("materializeProject：首次生成时用输入建项目，退出草稿态、返回 id，并立刻拉快照", async () => {
       stubFetch((url, init) => {
         if (String(url) === "/api/projects" && init?.method === "POST") {
           expect(JSON.parse(String(init.body))).toEqual({ title: "做一页咖啡落地页" });
           return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
         }
         if (String(url) === "/api/settings") return json({ ...bootstrapBody().settings, projectId: "p-new" });
+        if (String(url) === "/api/projects/p-new") {
+          return json(projectSnapshot({ project: projectSummary({ id: "p-new", title: "做一页咖啡落地页" }) }));
+        }
         if (String(url) === "/api/projects") return json({ projects: [projectSummary({ id: "p-new", title: "做一页咖啡落地页" })] });
         return json(bootstrapBody());
       });
@@ -134,6 +137,9 @@ describe("studioStore", () => {
       expect(store().drafting).toBe(false);
       expect(store().settings?.projectId).toBe("p-new");
       expect(store().projects.map((project) => project.id)).toContain("p-new");
+      // 中栏靠这份快照显示标题，不再停在「未命名项目」
+      expect(store().project?.project.id).toBe("p-new");
+      expect(store().project?.project.title).toBe("做一页咖啡落地页");
     });
 
     test("openProject：拉快照 + 写设置的当前项目", async () => {

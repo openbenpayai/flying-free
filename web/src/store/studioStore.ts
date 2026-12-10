@@ -184,9 +184,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   materializeProject: async (title) => {
     const created = await api.createProject(title.trim() || undefined);
-    const settings = await api.getSettings();
-    const { projects } = await api.listProjects();
-    set({ settings, projects, project: null, drafting: false });
+    const [settings, { projects }, snapshot] = await Promise.all([
+      api.getSettings(),
+      api.listProjects(),
+      // 立刻拉项目快照：中栏标题 / 状态要马上从「未命名项目」变成真项目，不等会话事件
+      api.getProject(created.id),
+    ]);
+    set({ settings, projects, project: snapshot, drafting: false });
     return created.id;
   },
 
