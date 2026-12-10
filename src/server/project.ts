@@ -199,14 +199,31 @@ const asHighlights = (value: unknown): Record<string, string> | undefined => {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 };
 
+/**
+ * 顶层草稿数组的键：契约是 `versions`（见 directions 阶段指令）。
+ * 模型没被告知 schema 的年代常写成 `drafts` / `directions`，这里一并认，避免"草稿写了却选不了"。
+ */
+const DRAFT_ARRAY_KEYS = ["versions", "drafts", "directions"] as const;
+
+const pickDraftArray = (parsed: Record<string, unknown>): unknown[] | undefined => {
+  for (const key of DRAFT_ARRAY_KEYS) {
+    const value = parsed[key];
+    if (Array.isArray(value) && value.length > 0) return value;
+  }
+  return undefined;
+};
+
 export const readDrafts = async (projectDir: string): Promise<Drafts | null> => {
   const parsed = await readJson(join(projectDir, "drafts.json"));
-  if (!isRecord(parsed) || !Array.isArray(parsed.versions) || parsed.versions.length === 0) return null;
-  const versions: DraftVersion[] = parsed.versions.filter(isRecord).map((version, index) => {
+  if (!isRecord(parsed)) return null;
+  const raw = pickDraftArray(parsed);
+  if (!raw) return null;
+  const versions: DraftVersion[] = raw.filter(isRecord).map((version, index) => {
     const id = asString(version.id) ?? String.fromCharCode(97 + (index % 26));
     return {
       id,
-      name: asString(version.name) ?? id.toUpperCase(),
+      // name 是契约字段；模型偶尔写成 title / tagline，退一步认掉
+      name: asString(version.name) ?? asString(version.title) ?? asString(version.tagline) ?? id.toUpperCase(),
       ...(version.recommended === true ? { recommended: true } : {}),
       ...(asString(version.recommendReason) === undefined
         ? {}
@@ -228,11 +245,18 @@ export const readDrafts = async (projectDir: string): Promise<Drafts | null> => 
   };
 };
 
-/** 记录选中的方向（写回 drafts.json，agent 与 UI 都读它）。没有 drafts.json 时返回 null。 */
+/**
+ * 记录选中的方向（写回 drafts.json，agent 与 UI 都读它）。没有 drafts.json 时返回 null。
+ *
+ * 只在**原始 JSON** 上补 `selected`：不能写回归一化后的对象，否则模型写的其它字段
+ * （project / brief / facts / recommendation …）会被丢掉，容错读到的数组键也会被改写成 `versions`。
+ */
 export const selectDraft = async (projectDir: string, selected: string): Promise<Drafts | null> => {
+  const file = join(projectDir, "drafts.json");
   const drafts = await readDrafts(projectDir);
   if (!drafts) return null;
-  await writeJson(join(projectDir, "drafts.json"), { ...drafts, selected });
+  const raw = await readJson(file);
+  await writeJson(file, isRecord(raw) ? { ...raw, selected } : { ...drafts, selected });
   return { ...drafts, selected };
 };
 

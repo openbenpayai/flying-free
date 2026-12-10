@@ -18,6 +18,7 @@ import {
   initialViewState,
   markChoiceSubmitting,
   markOptimisticFailed,
+  mergeChoiceCards,
   type SessionViewState,
 } from "./eventReducer.ts";
 import type { ConnectionState, SessionStream } from "./sse.ts";
@@ -193,6 +194,8 @@ export const useSessionStore = create<SessionStore>((set, get) => {
             });
             return {
               ...rebuilt,
+              // 选择卡不能被对账降级：重建拿不到题干 / 选项时保留原来那张
+              choices: mergeChoiceCards(state.choices, rebuilt.choices),
               // 项目快照的刷新计数不归零：它和 transcript 无关
               projectVersion: state.projectVersion,
               // 导出 job 与 transcript 无关：对账不能把进度冲掉

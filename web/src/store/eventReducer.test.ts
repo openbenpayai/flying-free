@@ -10,6 +10,7 @@ import {
   initialViewState,
   markChoiceSubmitting,
   markOptimisticFailed,
+  mergeChoiceCards,
   type SessionViewState,
 } from "./eventReducer.ts";
 import type { AgentMessage, AssistantBlock, SessionEvent, SessionEventEnvelope } from "./protocol.ts";
@@ -273,6 +274,84 @@ test("导出：progress → done → error 的状态流转，完成时触发项�
   expect(state.exportJob).toBeNull();
   expect(state.exportError).toBe("导出已取消");
   expect(state.exportResult).toMatchObject({ mp4: "index.mp4" }); // 失败不清掉上一次的结果
+});
+
+test("挂起的选择：从 ask_choice 的 toolCall 参数复原题干与选项", () => {
+  const messages: AgentMessage[] = [
+    { role: "user", content: "出三个方向", timestamp: 1 },
+    assistant([
+      { type: "text", text: "三个方向都写好了" },
+      {
+        type: "toolCall",
+        id: "c1",
+        name: "ask_choice",
+        arguments: {
+          question: "选哪个方向继续做？",
+          options: [
+            { id: "A", label: "A · 纯排版", detail: "数字即主角", action: "select_draft:A" },
+            { id: "B", label: "B · 尺度对比" },
+            { id: "C", label: "C · 观测终端" },
+          ],
+        },
+      },
+    ]),
+  ];
+
+  const state = fromTranscript(messages, { pendingChoices: ["c1"], running: true });
+
+  const card = state.choices.c1;
+  expect(card?.question).toBe("选哪个方向继续做？");
+  expect(card?.allowMultiple).toBe(false);
+  expect(card?.options).toEqual([
+    { id: "A", label: "A · 纯排版", detail: "数字即主角", action: "select_draft:A" },
+    { id: "B", label: "B · 尺度对比" },
+    { id: "C", label: "C · 观测终端" },
+  ]);
+  expect(card?.resolved).toBe(false);
+  expect(state.items.some((item) => item.kind === "choice" && item.toolCallId === "c1")).toBe(true);
+});
+
+test("挂起的选择：拿不到 ask_choice 参数时退回占位卡", () => {
+  const messages: AgentMessage[] = [
+    { role: "user", content: "出三个方向", timestamp: 1 },
+    // 不是 ask_choice，或者参数形状不对
+    assistant([{ type: "toolCall", id: "t1", name: "write_file", arguments: { path: "a.txt" } }]),
+    assistant([{ type: "toolCall", id: "c2", name: "ask_choice", arguments: { question: "选哪个？" } }]),
+  ];
+
+  const state = fromTranscript(messages, { pendingChoices: ["t1", "c2", "unknown"], running: true });
+
+  for (const id of ["t1", "c2", "unknown"]) {
+    expect(state.choices[id]?.question).toBe("（正在等待你的选择…）");
+    expect(state.choices[id]?.options).toEqual([]);
+  }
+});
+
+test("mergeChoiceCards：重建退化成占位卡时保留原来那张", () => {
+  const good = {
+    toolCallId: "c1",
+    question: "选哪个方向继续做？",
+    allowMultiple: false,
+    options: [{ id: "A", label: "A" }],
+    resolved: false,
+    submitting: true,
+    selectedIds: ["A"],
+  };
+  const placeholder = {
+    toolCallId: "c1",
+    question: "（正在等待你的选择…）",
+    allowMultiple: false,
+    options: [],
+    resolved: false,
+  };
+
+  // 重建拿不到选项 → 保留原来的（连同提交中状态）
+  expect(mergeChoiceCards({ c1: good }, { c1: placeholder }).c1).toBe(good);
+  // 重建有选项 → 用重建的
+  const rebuilt = { ...placeholder, options: [{ id: "B", label: "B" }], question: "新题干" };
+  expect(mergeChoiceCards({ c1: good }, { c1: rebuilt }).c1).toBe(rebuilt);
+  // 原来没有的照常加入
+  expect(mergeChoiceCards({}, { c1: placeholder }).c1).toBe(placeholder);
 });
 
 test("reset 后从 transcript 重建（对账）", () => {

@@ -59,6 +59,10 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
   assert.match(STAGE_SPECS.brief.instruction, /confirm_brief/);
   assert.match(STAGE_SPECS.directions.instruction, /select_draft:<草稿 id>/);
   assert.match(STAGE_SPECS.directions.instruction, /request_more_directions/);
+  // drafts.json 的 schema 必须写在指令里：服务端 readDrafts 只认顶层 versions，
+  // 不写清楚模型就会写成 drafts[]，选稿时读不出来（"这个项目还没有草稿可选"）
+  assert.match(STAGE_SPECS.directions.instruction, /versions/);
+  assert.match(STAGE_SPECS.directions.instruction, /versions\[\]\.id/);
   assert.match(STAGE_SPECS.generate.instruction, /start_export/);
   assert.match(STAGE_SPECS.revise.instruction, /start_export/);
 });

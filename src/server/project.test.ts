@@ -3,7 +3,7 @@
  * 全是临时目录里的真文件，不 mock fs。
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -101,6 +101,54 @@ test("drafts.json：解析 + 选稿写回", async () => {
   const selected = await selectDraft(dir, "a");
   assert.equal(selected?.selected, "a");
   assert.equal((await readDrafts(dir))?.selected, "a", "选中要落盘");
+});
+
+test("drafts.json：顶层数组写成 drafts / directions 也认（模型没被告知 schema 时的常见漂移）", async () => {
+  const { dir } = await makeProject();
+  const model = {
+    project: "月球的质量有多少",
+    stage: "directions",
+    brief: { theme: "1.23%" },
+    drafts: [
+      { id: "A", name: "1.23%", tagline: "把答案放大成整屏唯一的数字" },
+      { id: "B", title: "81 个月球" },
+      { id: "C", tagline: "左右对照表" },
+    ],
+    recommendation: { note: "A 或 B 更适合做成短视频" },
+  };
+  await write(dir, "drafts.json", JSON.stringify(model));
+
+  const drafts = await readDrafts(dir);
+  assert.ok(drafts, "drafts[] 应该能读出来，而不是 null");
+  assert.deepEqual(
+    drafts.versions.map((version) => version.id),
+    ["A", "B", "C"],
+  );
+  assert.deepEqual(
+    drafts.versions.map((version) => version.name),
+    ["1.23%", "81 个月球", "左右对照表"],
+    "name 缺省时退到 title / tagline",
+  );
+
+  const selected = await selectDraft(dir, "B");
+  assert.equal(selected?.selected, "B");
+
+  // 写回只能补 selected：不能把 drafts[] 改写成 versions[]，也不能丢掉模型写的其它字段
+  const raw = JSON.parse(await readFile(join(dir, "drafts.json"), "utf8")) as Record<string, unknown>;
+  assert.equal(raw.selected, "B");
+  assert.ok(Array.isArray(raw.drafts), "顶层数组键不能被改写");
+  assert.equal(raw.versions, undefined);
+  assert.deepEqual(raw.project, model.project);
+  assert.deepEqual(raw.brief, model.brief);
+  assert.deepEqual(raw.recommendation, model.recommendation);
+});
+
+test("drafts.json：没有可用的草稿数组时仍然返回 null", async () => {
+  const { dir } = await makeProject();
+  await write(dir, "drafts.json", JSON.stringify({ versions: [] }));
+  assert.equal(await readDrafts(dir), null);
+  await write(dir, "drafts.json", JSON.stringify({ project: "x", drafts: "不是数组" }));
+  assert.equal(await readDrafts(dir), null);
 });
 
 test("阶段对账：有产物就算完成，阶段不会早于产物", async () => {

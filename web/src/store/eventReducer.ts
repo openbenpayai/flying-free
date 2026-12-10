@@ -639,21 +639,80 @@ export const fromTranscript = (
     }
     // system / projectState 不渲染
   }
-  // 挂起的选择：transcript 里没有，靠 pendingChoices + 已有 toolCall 复原不出题干，
-  // 所以只能标成"等待回答"，题干在收到 choice_requested 时才有（见 store 的 reconcile）
+  // 挂起的选择：题干与选项就在 `ask_choice` 的 toolCall 参数里（transcript 里有，上面已经存进
+  // `state.tools`），用它复原；实在拿不到才退化成"等待回答"占位。
   for (const toolCallId of options.pendingChoices ?? []) {
-    state.choices[toolCallId] = {
-      toolCallId,
-      question: "（正在等待你的选择…）",
-      allowMultiple: false,
-      options: [],
-      resolved: false,
-    };
+    state.choices[toolCallId] = choiceCardFromToolCall(toolCallId, state.tools[toolCallId]);
     if (!state.items.some((item) => item.kind === "choice" && item.toolCallId === toolCallId)) {
       state.items.push({ key: `choice-${toolCallId}`, kind: "choice", toolCallId });
     }
   }
   return state;
+};
+
+/** `ask_choice` 的 toolCall 参数（只读；形状以服务端 `askChoiceParams` 为准）。 */
+interface AskChoiceArgs {
+  question?: unknown;
+  allowMultiple?: unknown;
+  options?: unknown;
+}
+
+const asString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
+
+/**
+ * 从 `ask_choice` 的 toolCall 参数复原一张挂起的选择卡。
+ *
+ * `choice_requested` 是内存里的一次性增量事件：刷新 / `reset` / visibilitychange 对账之后不会再来，
+ * 只靠它的话重建出来的卡没有题干也没有选项（只能显示"（正在等待你的选择…）"）。
+ * transcript 是唯一真相，所以这里回读 toolCall 参数。
+ */
+const choiceCardFromToolCall = (toolCallId: string, tool: ToolCard | undefined): ChoiceCard => {
+  const placeholder: ChoiceCard = {
+    toolCallId,
+    question: "（正在等待你的选择…）",
+    allowMultiple: false,
+    options: [],
+    resolved: false,
+  };
+  if (tool?.toolName !== "ask_choice") return placeholder;
+  const args = (tool.args ?? {}) as AskChoiceArgs;
+  const question = asString(args.question);
+  if (question === undefined || !Array.isArray(args.options)) return placeholder;
+
+  const options: ChoiceOptionView[] = [];
+  for (const option of args.options) {
+    if (!option || typeof option !== "object") continue;
+    const { id, label, detail, action } = option as Record<string, unknown>;
+    const optionId = asString(id);
+    const optionLabel = asString(label);
+    if (optionId === undefined || optionLabel === undefined) continue;
+    const detailText = asString(detail);
+    const actionText = asString(action);
+    options.push({
+      id: optionId,
+      label: optionLabel,
+      ...(detailText === undefined ? {} : { detail: detailText }),
+      ...(actionText === undefined ? {} : { action: actionText }),
+    });
+  }
+  if (options.length === 0) return placeholder;
+  return { toolCallId, question, allowMultiple: args.allowMultiple === true, options, resolved: false };
+};
+
+/**
+ * 对账重建时用：重建结果里的选择卡如果退化成了占位卡（没题干 / 没选项），保留原来那张。
+ * 否则一次 revision 变化就会把一张能点的卡顶成"（正在等待你的选择…）"。
+ */
+export const mergeChoiceCards = (
+  previous: Record<string, ChoiceCard>,
+  rebuilt: Record<string, ChoiceCard>,
+): Record<string, ChoiceCard> => {
+  const merged: Record<string, ChoiceCard> = { ...rebuilt };
+  for (const [toolCallId, card] of Object.entries(rebuilt)) {
+    const before = previous[toolCallId];
+    if (before && card.options.length === 0 && before.options.length > 0) merged[toolCallId] = before;
+  }
+  return merged;
 };
 
 /** 乐观发送：先上屏，标 pending。 */
