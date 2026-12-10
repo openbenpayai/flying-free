@@ -13,6 +13,21 @@ export interface SessionView {
   hasRead(absolutePath: string): boolean;
 }
 
+/** TTS / 联网搜索的密钥与地址（`app-keys.json`）。每次调用时读，设置里改了立刻生效。 */
+export interface ServiceKeys {
+  ttsKey?: string;
+  ttsUrl?: string;
+  webSearchKey?: string;
+  webSearchUrl?: string;
+}
+
+/** 网络依赖，测试时替换。 */
+export interface NetDeps {
+  fetch?: typeof fetch;
+  /** 解析主机名的全部 IP（用来拦内网地址） */
+  lookup?: (hostname: string) => Promise<string[]>;
+}
+
 export interface ToolDeps {
   projectDir: string;
   session: SessionView;
@@ -22,6 +37,9 @@ export interface ToolDeps {
   /** 工具并发闸门；不给就按 `concurrency`（默认 4）建一个 */
   gate?: Semaphore;
   concurrency?: number;
+  /** 不给就读不到密钥：web_search / synth_voice 会报"未配置" */
+  appKeys?: () => Promise<ServiceKeys>;
+  net?: NetDeps;
 }
 
 /** 我们的工具 = pi 的 AgentTool + 使用前必须读的技能名（beforeToolCall 兜底用）。 */

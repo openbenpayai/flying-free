@@ -16,7 +16,7 @@ import type { SkillIndex } from "./skills/index.ts";
 import { createStreamFn, type StreamDefaults } from "./stream.ts";
 import { dropFailedTail, repairTranscript, SessionStore } from "./store.ts";
 import { ChoiceRegistry } from "./tools/choice.ts";
-import { createTools, type SessionView, type StudioTool } from "./tools/index.ts";
+import { createTools, type SessionView, type StudioTool, type ToolDeps } from "./tools/index.ts";
 import {
   addUsage,
   convertToLlm,
@@ -58,6 +58,10 @@ export interface SessionOptions {
   tools?: StudioTool<any>[];
   /** 停用的工具名（设置 › 常规 › 内置工具）；从默认工具集里剔掉 */
   disabledTools?: readonly string[];
+  /** TTS / 联网搜索的密钥（每次工具调用时现读） */
+  appKeys?: ToolDeps["appKeys"];
+  /** 网络依赖，测试替换 */
+  net?: ToolDeps["net"];
   skills?: SkillIndex;
   /** 不给就用 buildStablePrefix({ skills }) */
   systemPrompt?: string;
@@ -198,6 +202,8 @@ export class Session {
       session: view,
       bus: this.bus,
       choices: this.choices,
+      ...(this.options.appKeys === undefined ? {} : { appKeys: this.options.appKeys }),
+      ...(this.options.net === undefined ? {} : { net: this.options.net }),
       skills: this.options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
     };
   }

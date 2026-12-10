@@ -8,9 +8,11 @@ import type { StudioTool, ToolDeps } from "./deps.ts";
 import { editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts";
 import { createSemaphore, type Semaphore } from "./gate.ts";
 import { readSkillTool } from "./skill.ts";
+import { synthVoiceTool } from "./voice.ts";
+import { webFetchTool, webSearchTool } from "./web.ts";
 import { SessionBus } from "../events.ts";
 
-export type { SessionView, StudioTool, ToolDeps } from "./deps.ts";
+export type { NetDeps, ServiceKeys, SessionView, StudioTool, ToolDeps } from "./deps.ts";
 export { ChoiceRegistry, askChoiceTool } from "./choice.ts";
 export type { ChoiceAnswer, ChoiceOption, ChoiceRequest } from "./choice.ts";
 export { diffSummary, editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts";
@@ -18,6 +20,8 @@ export { createSemaphore } from "./gate.ts";
 export type { Semaphore } from "./gate.ts";
 export { abortError, isInside, resolveInside } from "./path-guard.ts";
 export { readSkillTool } from "./skill.ts";
+export { synthVoiceTool } from "./voice.ts";
+export { webFetchTool, webSearchTool } from "./web.ts";
 
 /** 给工具的 execute 套一层并发闸门：pi 的 parallel 模式本身没有上限。 */
 export const withGate = <T extends StudioTool<any>>(tool: T, gate: Semaphore): T => ({
@@ -41,6 +45,9 @@ export const createTools = (deps: ToolDeps): StudioTool<any>[] => {
     editFileTool(deps),
     askChoiceTool(deps),
     readSkillTool(deps),
+    webSearchTool(deps),
+    webFetchTool(deps),
+    synthVoiceTool(deps),
   ];
   return tools.map((tool) => withGate(tool, gate));
 };

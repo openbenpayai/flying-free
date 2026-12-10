@@ -601,7 +601,7 @@ const KeysPage = (): JSX.Element => {
       <section className="settings-group">
         <h3>独立服务密钥</h3>
         <p className="settings-note">
-          内核目前没有调用它们的工具，先按需保存，等对应工具接入后生效。
+          联网搜索已接入 agent（博查 / Tavily / Serper）；TTS 目前只适配 MiniMax，其它服务商先保存，适配后生效。
         </p>
         <div className="keys-grid" id="keysGrid">
           {groups.map((group) => (

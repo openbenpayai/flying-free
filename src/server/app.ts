@@ -712,6 +712,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         models: models as Models,
         skills,
         disabledTools: settings.disabledTools,
+        appKeys: () => readAppKeys(appKeysFile),
         projectState: () => projectStateOf(projectDir),
         guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },
       });
