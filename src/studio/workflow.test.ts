@@ -10,6 +10,7 @@ import {
   STATE_FILE,
   Workflow,
   WorkflowError,
+  parseChoiceAction,
   readStateFile,
   type Stage,
   type WorkflowAction,
@@ -47,6 +48,33 @@ test("五个阶段的指令各 ≤ 15 行，且不含工具参数 / 状态文件
     assert.ok(text.split("\n").length <= 15, `${stage} 超过 15 行`);
     assert.ok(text.startsWith("当前阶段："), `${stage} 缺少阶段标题`);
     assert.ok(!/workflow-state|\.ff\/|"type"\s*:/.test(text.replace("不要自己推进到下一阶段，也不要修改任何状态文件。", "")), `${stage} 含状态文件格式`);
+  }
+});
+
+test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选下一步", () => {
+  for (const stage of STAGES) {
+    assert.match(STAGE_SPECS[stage].instruction, /ask_choice/, `${stage} 的停点没有提到 ask_choice`);
+    assert.match(STAGE_SPECS[stage].instruction, /停点：/, `${stage} 缺少停点`);
+  }
+  assert.match(STAGE_SPECS.brief.instruction, /confirm_brief/);
+  assert.match(STAGE_SPECS.directions.instruction, /select_draft:<草稿 id>/);
+  assert.match(STAGE_SPECS.directions.instruction, /request_more_directions/);
+  assert.match(STAGE_SPECS.generate.instruction, /start_export/);
+  assert.match(STAGE_SPECS.revise.instruction, /start_export/);
+});
+
+/* ───────── 选择卡选项上的阶段动作 ───────── */
+
+test("parseChoiceAction：裸名字 → 动作；选稿带草稿 id；未知 / 缺参数 / 多余参数都拒绝", () => {
+  assert.deepEqual(parseChoiceAction("confirm_brief"), { type: "confirm_brief" });
+  assert.deepEqual(parseChoiceAction("skip_brief"), { type: "skip_brief" });
+  assert.deepEqual(parseChoiceAction("request_more_directions"), { type: "request_more_directions" });
+  assert.deepEqual(parseChoiceAction("start_export"), { type: "start_export" });
+  assert.deepEqual(parseChoiceAction("select_draft:B"), { type: "select_draft", draftId: "B" });
+  assert.deepEqual(parseChoiceAction("select_draft: 方向 A "), { type: "select_draft", draftId: "方向 A" });
+
+  for (const bad of ["", "select_draft", "select_draft:", "confirm_brief:extra", "start_export:9:16", "revert", "set_stage", undefined, null, 42]) {
+    assert.equal(parseChoiceAction(bad), undefined, String(bad));
   }
 });
 

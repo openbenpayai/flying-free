@@ -7,6 +7,17 @@ import { useState, type JSX } from "react";
 import type { ChoiceCard as ChoiceCardModel } from "../../../store/eventReducer.ts";
 import { useSessionStore } from "../../../store/sessionStore.ts";
 
+/**
+ * 选项上挂了阶段动作时的小标签（`action` 的白名单见 `studio/workflow.ts` 的 `parseChoiceAction`）。
+ * 选稿写成 `select_draft:<草稿 id>`，所以按前缀判断。
+ */
+const actionLabel = (action: string): string => {
+  if (action.startsWith("select_draft")) return "选定这个方向";
+  if (action === "start_export") return "开始导出";
+  if (action === "request_more_directions") return "重新出一批";
+  return "推进到下一阶段";
+};
+
 export const ChoiceCard = ({ card }: { card: ChoiceCardModel }): JSX.Element => {
   const answerChoice = useSessionStore((state) => state.answerChoice);
   const cancelChoice = useSessionStore((state) => state.cancelChoice);
@@ -45,7 +56,7 @@ export const ChoiceCard = ({ card }: { card: ChoiceCardModel }): JSX.Element => 
               <span className="choice-text">
                 <span className="choice-label">
                   {option.label}
-                  {option.action ? <span className="choice-action">推进到下一阶段</span> : null}
+                  {option.action ? <span className="choice-action">{actionLabel(option.action)}</span> : null}
                 </span>
                 {option.detail ? <span className="choice-detail">{option.detail}</span> : null}
               </span>

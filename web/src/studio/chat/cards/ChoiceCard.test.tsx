@@ -138,6 +138,25 @@ describe("ChoiceCard", () => {
     expect(option(/A 暖调叙事/)).toBeDisabled();
   });
 
+  test("带 action 的选项显示对应的小标签（选稿 / 导出 / 再来一批 / 推进阶段）；普通选项没有", () => {
+    renderCard(
+      card({
+        options: [
+          { id: "a", label: "A 暖调叙事", action: "select_draft:A" },
+          { id: "b", label: "这批都不合适，再来一批", action: "request_more_directions" },
+          { id: "c", label: "导出成片", action: "start_export" },
+          { id: "d", label: "确认无误", action: "confirm_brief" },
+          { id: "e", label: "继续修改" },
+        ],
+      }),
+    );
+    expect(screen.getByText("选定这个方向")).toBeInTheDocument();
+    expect(screen.getByText("重新出一批")).toBeInTheDocument();
+    expect(screen.getByText("开始导出")).toBeInTheDocument();
+    expect(screen.getByText("推进到下一阶段")).toBeInTheDocument();
+    expect(document.querySelectorAll(".choice-action")).toHaveLength(4);
+  });
+
   test("没连上后端时不发请求（sessionId 为空）", async () => {
     const user = userEvent.setup();
     useSessionStore.setState({ sessionId: null });

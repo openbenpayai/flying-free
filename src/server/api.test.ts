@@ -638,6 +638,126 @@ test("选择卡：不带 action 的选项不动阶段；阶段不对时 409 且�
   }
 });
 
+test("选择卡：选中 select_draft:<id> → 写回 drafts.json 并推进到「生成」；drafts.json 里没有的方向 400 且保持挂起", async () => {
+  const h = await startHarness([
+    fauxAssistantMessage("好的"),
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "选哪个方向？",
+        options: [
+          { id: "a", label: "A 暖调叙事", action: "select_draft:A" },
+          { id: "b", label: "B 深色科技感", action: "select_draft:B" },
+          { id: "more", label: "这批都不合适，再来一批", action: "request_more_directions" },
+        ],
+      }),
+    ]),
+    fauxAssistantMessage("好，开始生成"),
+  ]);
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "skip_brief" } });
+    await waitIdle(h.base, sessionId);
+    await writeFile(join(projectDir, "drafts.json"), JSON.stringify({ versions: [{ id: "A", name: "A" }] }));
+
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "给方向" } });
+    const toolCallId = await pendingChoiceId(h, sessionId);
+    const answer = (selectedIds: string[]) =>
+      call(h.base, `/api/sessions/${sessionId}/choices/${toolCallId}`, { method: "POST", body: { selectedIds } });
+
+    const missing = await answer(["b"]);
+    assert.equal(missing.status, 400, "drafts.json 里没有 B");
+    assert.match(missing.body.error, /没有这个方向/);
+    assert.equal(await stageOf(h, projectId), "directions", "失败的选择不改阶段");
+
+    const picked = await answer(["a"]);
+    assert.equal(picked.status, 200);
+    await waitIdle(h.base, sessionId);
+
+    assert.equal(await stageOf(h, projectId), "generate");
+    const drafts = JSON.parse(await readFile(join(projectDir, "drafts.json"), "utf8"));
+    assert.equal(drafts.selected, "A", "选稿要写回 drafts.json");
+    const text = JSON.stringify((await call(h.base, `/api/sessions/${sessionId}`)).body.messages);
+    assert.ok(!text.includes("我选方向 A"), "选择卡驱动的动作不再补 user 消息");
+  } finally {
+    await h.close();
+  }
+});
+
+test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修改阶段），完成后回到修改；阶段不对 409 且保持挂起", async () => {
+  const h = await startHarness(
+    [
+      fauxAssistantMessage([
+        fauxToolCall("ask_choice", {
+          question: "这份理解对吗？",
+          options: [
+            { id: "export", label: "导出成片", action: "start_export" },
+            { id: "tweak", label: "先改几处" },
+          ],
+        }),
+      ]),
+      fauxAssistantMessage("好的"),
+      fauxAssistantMessage("方向"),
+      fauxAssistantMessage("生成"),
+      fauxAssistantMessage([
+        fauxToolCall("ask_choice", {
+          question: "第一版好了，下一步？",
+          options: [
+            { id: "export", label: "导出成片", action: "start_export" },
+            { id: "tweak", label: "先改几处" },
+          ],
+        }),
+      ]),
+      fauxAssistantMessage("导出中"),
+    ],
+    {
+      exportVideo: async (options) => {
+        await writeFile(join(options.projectDir, "index.mp4"), "fake-mp4");
+        return {
+          mp4: "index.mp4",
+          width: 1080,
+          height: 1920,
+          fps: 30,
+          durationMs: 1000,
+          totalFrames: 30,
+          bytes: 8,
+          durationSource: "data-duration",
+          warnings: [],
+          elapsedMs: 5,
+        };
+      },
+    },
+  );
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+
+    // 简报阶段：选项上的 start_export 校验不过，选择保持挂起
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "做一条短片" } });
+    const early = await pendingChoiceId(h, sessionId);
+    const wrong = await call(h.base, `/api/sessions/${sessionId}/choices/${early}`, { method: "POST", body: { selectedIds: ["export"] } });
+    assert.equal(wrong.status, 409);
+    assert.ok(((await call(h.base, `/api/sessions/${sessionId}`)).body.pendingChoices as string[]).includes(early));
+    // 改选普通选项把这一轮收掉
+    assert.equal((await call(h.base, `/api/sessions/${sessionId}/choices/${early}`, { method: "POST", body: { selectedIds: ["tweak"] } })).status, 200);
+    await waitIdle(h.base, sessionId);
+
+    await toGenerate(h, projectDir, sessionId);
+    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "可以导出了吗" } });
+    const toolCallId = await pendingChoiceId(h, sessionId);
+
+    const started = await call(h.base, `/api/sessions/${sessionId}/choices/${toolCallId}`, { method: "POST", body: { selectedIds: ["export"] } });
+    assert.equal(started.status, 200);
+    assert.equal(await stageOf(h, projectId), "deliver", "起导出后进入交付");
+    await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
+    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "index.mp4");
+    // 导出 job 不经过 /actions
+    assert.ok(!(await act({ type: "cancel_export" })).body?.ok);
+  } finally {
+    await h.close();
+  }
+});
+
 /* ───────── 导出成片 ───────── */
 
 const waitFor = async (check: () => Promise<boolean>, what: string, timeoutMs = 4000): Promise<void> => {

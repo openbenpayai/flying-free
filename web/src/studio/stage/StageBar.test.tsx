@@ -150,60 +150,16 @@ describe("StageBar", () => {
     expect(STAGES.map((stage) => stage.key)).toEqual(["brief", "directions", "generate", "revise", "deliver"]);
   });
 
-  describe("阶段动作按钮", () => {
-    const actionBody = (fetchMock: ReturnType<typeof stubFetch>) =>
-      fetchMock.mock.calls
-        .filter(([url]) => String(url).endsWith("/actions"))
-        .map(([, init]) => JSON.parse(String(init?.body)));
-
-    test("简报阶段：确认需求 / 直接给方向；点击走 actions 并重拉项目快照", async () => {
-      const user = userEvent.setup();
-      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
-      const fetchMock = stubFetch((url) =>
-        String(url).endsWith("/actions") ? json({ ok: true, stage: "directions" }) : json(projectSnapshot({ project: projectSummary({ id: "p1" }) })),
-      );
-      render(<StageBar />);
-
-      expect(document.querySelector('[data-action="confirm_brief"]')).not.toBeNull();
-      expect(document.querySelector('[data-action="skip_brief"]')).not.toBeNull();
-
-      await user.click(screen.getByRole("button", { name: "确认需求" }));
-      expect(actionBody(fetchMock)).toEqual([{ type: "confirm_brief" }]);
-      expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith("/api/projects/"))).toBe(true);
-    });
-
-    test("方向阶段只给「再来一批」；生成 / 修改 / 交付阶段没有动作按钮", () => {
-      setProject({ workflow: { stage: "directions", completed: ["brief"], artifacts: {}, updatedAt: "" } });
-      const { unmount } = render(<StageBar />);
-      expect(document.querySelector('[data-action="request_more_directions"]')).not.toBeNull();
-      expect(document.querySelector('[data-action="confirm_brief"]')).toBeNull();
-      unmount();
-
-      for (const stage of ["generate", "revise", "deliver"]) {
-        setProject({ workflow: { stage, completed: [], artifacts: {}, updatedAt: "" } });
-        const view = render(<StageBar />);
-        expect(document.getElementById("stageActions"), stage).toBeNull();
-        view.unmount();
-      }
-    });
-
-    test("没有会话（后端未连接）时不显示动作按钮", () => {
-      act(() => useSessionStore.setState({ sessionId: null }));
-      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
-      render(<StageBar />);
-      expect(document.getElementById("stageActions")).toBeNull();
-    });
-
-    test("服务端 409：toast 显示服务端文案，按钮恢复可点", async () => {
-      const user = userEvent.setup();
-      setProject({ workflow: { stage: "brief", completed: [], artifacts: {}, updatedAt: "" } });
-      stubFetch(() => json({ error: "只能在「简报」阶段确认需求，当前是「方向」" }, 409));
-      render(<StageBar />);
-
-      await user.click(screen.getByRole("button", { name: "确认需求" }));
-      expect(useStudioStore.getState().toast).toMatch(/只能在「简报」阶段/);
-      expect(screen.getByRole("button", { name: "确认需求" })).toBeEnabled();
-    });
+  test("阶段条下面不再有阶段动作按钮：下一步由 agent 的 ask_choice 选择卡给（任何阶段都没有）", () => {
+    for (const stage of ["brief", "directions", "generate", "revise", "deliver"]) {
+      setProject({ workflow: { stage, completed: [], artifacts: {}, updatedAt: "" } });
+      const view = render(<StageBar />);
+      expect(document.getElementById("stageActions"), stage).toBeNull();
+      expect(document.querySelector("[data-action]"), stage).toBeNull();
+      expect(screen.queryByRole("button", { name: "确认需求" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /再来一批/ })).toBeNull();
+      view.unmount();
+    }
   });
 
   test("重命名：window.prompt 取消时不动，确认时 PATCH 项目", async () => {

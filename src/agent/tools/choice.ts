@@ -110,7 +110,7 @@ const askChoiceParams = obj({
       action: opt(
         str({
           description:
-            "选中后由系统执行的阶段动作，只能填 confirm_brief / skip_brief / request_more_directions；普通选项不要填",
+            "选中后由系统执行的阶段动作：confirm_brief / skip_brief / request_more_directions / start_export / select_draft:<草稿 id>（如 select_draft:B）；普通选项不要填",
         }),
       ),
     }),
@@ -123,7 +123,7 @@ export const askChoiceTool = (deps: ToolDeps): StudioTool<typeof askChoiceParams
   label: "向用户提问",
   description:
     "向用户提问并等待回答。只在需要用户做决定时用；用户取消时本次运行结束。" +
-    "阶段停点（确认需求 / 再来一批）也用它：给对应选项带上 action，用户选中后系统自动推进阶段。",
+    "阶段停点（确认需求 / 选定方向 / 再来一批 / 导出成片）也用它：给对应选项带上 action，用户选中后系统自动执行并推进阶段。",
   parameters: askChoiceParams,
   executionMode: "sequential",
   async execute(toolCallId, params, signal) {

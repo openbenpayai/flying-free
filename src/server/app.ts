@@ -48,6 +48,7 @@ import {
   inferReachedStage,
   projectStateOf,
   readProjectSnapshot,
+  readDrafts,
   readTextFile,
   resolveProjectFile,
   selectDraft,
@@ -71,7 +72,7 @@ import {
 } from "./settings.ts";
 import type { Session } from "../agent/session.ts";
 import { WorkflowBinding } from "../studio/binding.ts";
-import { Workflow, WorkflowError, isChoiceAction, type WorkflowAction } from "../studio/workflow.ts";
+import { Workflow, WorkflowError, parseChoiceAction, type WorkflowAction } from "../studio/workflow.ts";
 import type { Api, Model, Models, MutableModels } from "../agent/types.ts";
 
 const HEARTBEAT_MS = 30_000;
@@ -778,6 +779,36 @@ export const createApp = (options: CreateAppOptions): Hono => {
     }
   });
 
+  /**
+   * 选择卡选项上的阶段动作。和 UI 动作的差别：`silent`——工具结果已经告诉模型用户选了什么，
+   * 不再补一条 user 消息；导出直接起 job。校验不过抛错，选择保持挂起，用户可以改选别的。
+   */
+  const runChoiceAction = async (session: Session, action: WorkflowAction, key: string): Promise<void> => {
+    const binding = bindings.get(session);
+    if (!binding) throw new HttpError(500, "会话没有挂接阶段状态机");
+    if (action.type === "start_export") {
+      await exports.start(session, binding);
+      return;
+    }
+    await binding.runAction(action, {
+      key,
+      silent: true,
+      // 选稿同时写回 drafts.json（agent 下一轮读它）；没有草稿 / 没有这个方向就不迁移
+      ...(action.type === "select_draft"
+        ? {
+            beforeApply: async () => {
+              const drafts = await readDrafts(session.projectDir);
+              if (!drafts) throw new HttpError(404, "这个项目还没有草稿可选");
+              if (!drafts.versions.some((version) => version.id === action.draftId)) {
+                throw new HttpError(400, `drafts.json 里没有这个方向：${action.draftId}`);
+              }
+              await selectDraft(session.projectDir, action.draftId);
+            },
+          }
+        : {}),
+    });
+  };
+
   app.post("/api/sessions/:id/choices/:toolCallId", async (c) => {
     try {
       const session = registry.require(c.req.param("id"));
@@ -798,13 +829,10 @@ export const createApp = (options: CreateAppOptions): Hono => {
         ];
         if (actions.length > 1) return json({ error: "一次只能执行一个阶段动作" }, 400);
         if (actions.length === 1) {
-          const action = actions[0] as string;
-          if (!isChoiceAction(action)) return json({ error: `选项动作不可用：${action}` }, 400);
-          const binding = bindings.get(session);
-          if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
+          const action = parseChoiceAction(actions[0]);
+          if (!action) return json({ error: `选项动作不可用：${actions[0]}` }, 400);
           try {
-            // silent：工具结果已经告诉模型用户选了什么，不再补一条 user 消息
-            await binding.runAction({ type: action }, { key: `choice:${toolCallId}`, silent: true });
+            await runChoiceAction(session, action, `choice:${toolCallId}`);
           } catch (error) {
             if (error instanceof WorkflowError) return json({ error: error.message }, error.status as 400);
             return errorResponse(error);

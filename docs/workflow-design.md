@@ -27,10 +27,10 @@
 
 | 阶段 | 目标 | 硬拦（禁止调用） | 产出 | 退出信号 |
 | --- | --- | --- | --- | --- |
-| `brief` 简报 | 问清缺口、采集资料 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` | `brief.json` `research.json` | UI 动作 `confirm_brief` / `skip_brief` |
-| `directions` 方向 | 2–3 个方向草稿 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` | `drafts.json` | UI 动作 `select_draft` |
+| `brief` 简报 | 问清缺口、采集资料 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` | `brief.json` `research.json` | 动作 `confirm_brief` / `skip_brief`（选择卡） |
+| `directions` 方向 | 2–3 个方向草稿 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
 | `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `index.html` | `build_page` 成功且 `ok`（自动） |
-| `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 + 每轮快照 | UI 动作 `start_export` |
+| `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 + 每轮快照 | 动作 `start_export`（选择卡或导出条） |
 | `deliver` 交付 | 出片并核对规格 | — | `mp4` | 导出成功（工具或 UI） |
 
 要点：
@@ -64,7 +64,7 @@
 
 - 只写"目标 / 产出物 / 可以做 / 不要做 / 停点"。**不写**设计规范（在稳定前缀）、工具参数（schema 生成）、状态文件格式。
 - **不写"你已经完成了什么"**——那是 `<project_state>` 的事，每轮注入。
-- 停点靠**指令 + 硬拦**实现：状态机**不主动中断 run**，模型在停点自然停下，等用户消息或 UI 动作。
+- 停点靠**指令 + 硬拦**实现：状态机**不主动中断 run**，模型在停点用 `ask_choice` 问用户下一步（选项带 `action`，见 §7.1），或自然停下等用户消息。
 
 ## 4. 状态
 
@@ -184,6 +184,25 @@ canCall(tool: string): { block: boolean; reason?: string }
 - 动作只在**允许的阶段**有效
 **实现说明**：校验分两步——`validate()` 只查不改，`apply()` 内部再调一次。选稿在两步之间先把 `drafts.json` 写回（没有草稿就 404，不迁移）。动作的 user 消息走 `session.send(text, "followUp")`，运行中排队不打断当前回合。
 
+### 7.1 阶段停点走 `ask_choice`（阶段条不再放按钮）
+
+阶段停点上的"下一步"由模型用 `ask_choice` 问，用户在对话流的选择卡里选；选项可以挂一个阶段动作，回答选择时由服务端执行（`POST /api/sessions/:id/choices/:toolCallId`）：
+
+| 选项 `action` | 效果 |
+| --- | --- |
+| `confirm_brief` / `skip_brief` | `brief → directions` |
+| `select_draft:<草稿 id>`（如 `select_draft:B`） | 写回 `drafts.json` 的 `selected`，`directions → generate`；`drafts.json` 里没有这个 id 返回 400 |
+| `request_more_directions` | 不迁移，`runsInStage++`、`draftsReady = false` |
+| `start_export` | 起导出 job（与导出条同一个 `ExportManager`），`generate / revise → deliver` |
+
+规则：
+
+- 白名单与解析在 `studio/workflow.ts` 的 `CHOICE_ACTIONS` / `parseChoiceAction`；未知名字、缺参数、多余参数一律 400。
+- 一次回答只能执行一个阶段动作（选中多个带 action 的选项 → 400）。
+- 动作在**回答之前**执行：校验不过（阶段不对 409、没有 `index.html` 404、正在导出 409……）就**不解决这张卡**，用户可以改选别的。
+- 选择卡驱动的动作是 `silent` 的：工具结果已经告诉模型用户选了什么，不再补一条 user 消息（见 `binding.runAction` 的 `silent`）。
+- 阶段条（`web/src/studio/stage/StageBar.tsx`）只显示阶段与运行状态，**不再渲染阶段动作按钮**；选稿面板与导出条仍是独立入口，走 `/actions`。
+
 **实现说明（真实端点跑出来的坑）**：run 挂起在 `ask_choice` 上时，`steer` 队列里的消息要等选择卡被回答才会落盘，被中止就**直接丢掉**——第一次端到端验证时状态文件已到 `directions`，transcript 里却只有动作 note、没有迁移 note，阶段指令还停在"简报"。所以：
 
 - `note` 走 `Session.appendNote`：**运行中也立刻 push + 落盘 + 推事件**，不进 steer 队列。note 不进模型（`convertToLlm` 过滤），pi 在 run 开始时对 `state.messages` 做了快照，直接追加不影响正在跑的循环。
@@ -243,7 +262,7 @@ canCall(tool: string): { block: boolean; reason?: string }
 | `src/agent/session.ts` | 新增 `appendNote(text, meta)`：运行中也立刻落盘（不进 steer 队列，见 §7 的实现说明）；`setStageSection` 沿用 |
 | `src/agent/types.ts` | 无需改：`NoteMessage.meta` 已有。约定 `meta` 的 schema（§10） |
 | `src/agent/store.ts` | 补 `snapshot` / `revert` 的写入方（§8，后做） |
-| `web/` | 阶段条增加"确认需求 / 跳过 / 选定 / 开始导出"动作按钮；`workflow.stage` 来自快照，字段不变；若采纳 D1 要同步改 `STAGES` |
+| `web/` | 阶段条只显示阶段与运行状态（停点动作走 `ask_choice` 选择卡，见 §7.1）；`workflow.stage` 来自快照，字段不变 |
 
 `<project_state>`（`prompt.ts` 的 `ProjectState`）字段保持：`stage` `currentVersion` `files` `artifacts` `selectedDraft` `audio` `research`；`research` 上限 20 条，标题 + 一句话。
 

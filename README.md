@@ -46,7 +46,7 @@ key 跟着端点走：LLM 端点写在 `~/.flying-free/keys.json`（0600，`{"de
 | 对话流（发消息 / SSE / 停止 / `ask_choice` 选择卡 / 工具卡片 / thinking / 压缩提示 / 重试与错误行） | **真实**：`sessionStore` + `sse.ts` + `eventReducer.ts` |
 | 运行状态、阶段条、模型名 | **真实**：`run_start` / `run_end` / `stage_changed` |
 | 项目列表 / 资料 / 选稿 / 文件树 / 原始数据 / 画布预览（页面 + 成片）/ 阶段条 | **真实**：读项目目录里的 `research.json` · `drafts.json` · 状态机的 `.ff/state/workflow-state.json` · 文件树（`/api/projects/*`） |
-| 阶段动作：确认需求 / 跳过 / 选定方向 / 再来一批 | **真实**：阶段条与选稿面板 → `POST /api/sessions/:id/actions`，服务端校验阶段（不对 409） |
+| 阶段动作：确认需求 / 跳过 / 选定方向 / 再来一批 / 导出 | **真实**：阶段停点由 agent 的 `ask_choice` 选择卡给出（选项带 `action`，回答 `POST /api/sessions/:id/choices/:toolCallId` 时服务端执行并校验阶段，不对 409）；选稿面板与导出条仍走 `POST /api/sessions/:id/actions`。阶段条下面不再放动作按钮 |
 | 设置 › 模型（自配 LLM 端点：增 / 改 / 删，就地管理）· 密钥（TTS / 联网搜索）· 常规 › 内置工具 | **真实**：写 `~/.flying-free/settings.json` / `keys.json` / `app-keys.json` |
 | 工作目录选择器 / 首次引导 | **真实**：`/api/fs/dirs` 浏览本机目录 |
 | 设置 › 子代理（说明 + 开关） | **真实**：开关就是内置工具里的 `spawn_subagents`；对话里显示子任务条 |

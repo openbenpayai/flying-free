@@ -43,8 +43,8 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "产出物：brief.json、research.json（由系统汇总，不用你写）。",
       "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / ask_choice / spawn_subagents。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
-      "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户确认。",
-      "确认用的 ask_choice 至少两个选项：「确认无误」（action: confirm_brief）和「需要调整」（不带 action）。",
+      "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户选下一步。",
+      "确认用的 ask_choice 至少两个选项：「确认无误」（action: confirm_brief）、「需求已清楚，直接给方向」（action: skip_brief）和「需要调整」（不带 action）。",
       "用户选中带 action 的选项后，系统会自动推进到下一阶段并把结果告诉你，你接着做下一阶段的事。",
       "不要再让用户去界面上点按钮，也不要自己推进到下一阶段、修改任何状态文件。",
     ].join("\n"),
@@ -53,44 +53,52 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     id: "directions",
     label: "方向",
     blockedTools: EXPENSIVE,
-    nextHint: "给出 2–3 个方向草稿并写入 drafts.json，然后停下来等用户选定。",
+    nextHint:
+      "给出 2–3 个方向草稿并写入 drafts.json，然后用 ask_choice 让用户选方向（选项带 action: select_draft:<草稿 id>）或再来一批（action: request_more_directions）。",
     instruction: [
       "当前阶段：方向（第 2 / 5 阶段）",
       "目标：基于已确认的需求，给出 2–3 个方向草稿供用户选择。",
       "产出物：drafts.json。",
       "可以做：read_file / list_dir / write_file / edit_file / web_* / ask_choice / spawn_subagents（并行起草）。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
-      "停点：草稿写好后停下，简述每个方向的差异，等用户在选稿面板选定。不要替用户选。",
-      "用户要求再来一批时，直接出新的一批草稿；也可以用 ask_choice 问，选项带 action: request_more_directions。",
+      "停点：草稿写好后，简述每个方向的差异，然后调用 ask_choice 让用户选下一步。",
+      "选项：每个方向一个（label 写方向名，action 写 select_draft:<草稿 id>，如 select_draft:B），再加「这批都不合适，再来一批」（action: request_more_directions）。",
+      "选了方向，系统会推进到「生成」并把结果告诉你；选了「再来一批」，你就直接再出一批新草稿，再用 ask_choice 问。",
+      "不要替用户选，也不要自己推进到下一阶段、修改任何状态文件。",
     ].join("\n"),
   },
   generate: {
     id: "generate",
     label: "生成",
     blockedTools: ["render_video"],
-    nextHint: "先把已选方向做成第一版页面；导出由用户在界面上点，或用户明确要求后才做。",
+    nextHint: "先把已选方向做成第一版页面；做完用 ask_choice 让用户选下一步（导出成片带 action: start_export）。",
     instruction: [
       "当前阶段：生成（第 3 / 5 阶段）",
       "目标：把已选方向做成第一版可预览的页面。",
       "产出物：page.json、index.html。",
       "可以做：read_file / list_dir / write_file / edit_file / build_page / preview_sheet / synth_voice / synth_music / spawn_subagents。",
-      "不要做：不要导出视频——导出由用户在界面上点，或用户明确要求后才调 render_video。",
-      "停点：build_page 通过、你也看过拼图之后，停下来说明做了什么、还有哪些待确认，等用户反馈。",
-      "不要自己推进到下一阶段。",
+      "不要做：不要自己调 render_video 导出——导出由用户决定，见停点。",
+      "停点：build_page 通过、你也看过拼图之后，说明做了什么、还有哪些待确认，然后调用 ask_choice 让用户选下一步。",
+      "选项至少两个：「导出成片」（action: start_export）和「先改几处」（不带 action）。",
+      "选了导出，系统会起导出并推进到「交付」；选了别的，按用户的反馈继续。",
+      "不要自己推进到下一阶段，也不要修改任何状态文件。",
     ].join("\n"),
   },
   revise: {
     id: "revise",
     label: "修改",
     blockedTools: ["render_video"],
-    nextHint: "按用户的反馈修改页面；导出由用户在界面上点，或用户明确要求后才做。",
+    nextHint: "按用户的反馈修改页面；每轮改完用 ask_choice 让用户选下一步（导出成片带 action: start_export）。",
     instruction: [
       "当前阶段：修改（第 4 / 5 阶段）",
       "目标：按用户的反馈逐轮修改页面。",
       "产出物：更新后的 page.json、index.html。",
       "可以做：read_file / list_dir / write_file / edit_file / build_page / preview_sheet / synth_voice / synth_music / spawn_subagents。",
-      "不要做：不要主动导出视频——用户在界面上点导出，或明确要求后才调 render_video。",
-      "停点：每轮改完说明改了什么，等用户下一条反馈。",
+      "不要做：不要主动调 render_video 导出——导出由用户决定，见停点。",
+      "停点：每轮改完说明改了什么，然后调用 ask_choice 让用户选下一步。",
+      "选项至少两个：「导出成片」（action: start_export）和「继续修改」（不带 action）。",
+      "选了导出，系统会起导出并推进到「交付」；选了别的，等用户的下一条反馈。",
+      "不要自己推进到下一阶段，也不要修改任何状态文件。",
     ].join("\n"),
   },
   deliver: {
@@ -103,7 +111,9 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "目标：导出成片并核对规格。",
       "产出物：mp4。",
       "可以做：全部工具。",
-      "停点：导出完成后报告实测规格（时长、分辨率、体积），等用户反馈；需要改就回到修改。",
+      "停点：导出完成后报告实测规格（时长、分辨率、体积），再用 ask_choice 问用户下一步。",
+      "选项至少两个：「再改一轮」和「就这样，交付」（都不带 action）。",
+      "导出完成或失败后系统会把阶段退回「修改」，你按用户的反馈继续。",
     ].join("\n"),
   },
 };
@@ -150,13 +160,25 @@ export type WorkflowAction =
 
 /**
  * 允许挂在 `ask_choice` 选项上的阶段动作：模型问用户、用户选中后由服务端执行。
- * 选稿（`select_draft`）与导出（`start_export`）有专门的 UI 面板，不走这条路。
+ * 带参数的只有选稿，写成 `select_draft:<草稿 id>`（如 `select_draft:B`）；其余是不带参数的裸名字。
+ * 导出（`start_export`）也走这条路：选中后由服务端起导出 job。
  */
-export const CHOICE_ACTIONS = ["confirm_brief", "skip_brief", "request_more_directions"] as const;
+export const CHOICE_ACTIONS = ["confirm_brief", "skip_brief", "request_more_directions", "select_draft", "start_export"] as const;
 export type ChoiceAction = (typeof CHOICE_ACTIONS)[number];
 
 export const isChoiceAction = (value: unknown): value is ChoiceAction =>
   typeof value === "string" && (CHOICE_ACTIONS as readonly string[]).includes(value);
+
+/** 选项上的 `action` 字符串 → 阶段动作；未知名字 / 缺参数 / 多余参数都返回 undefined。 */
+export const parseChoiceAction = (value: unknown): WorkflowAction | undefined => {
+  if (typeof value !== "string") return undefined;
+  const separator = value.indexOf(":");
+  const name = separator === -1 ? value : value.slice(0, separator);
+  const argument = separator === -1 ? "" : value.slice(separator + 1).trim();
+  if (!isChoiceAction(name)) return undefined;
+  if (name === "select_draft") return argument === "" ? undefined : { type: "select_draft", draftId: argument };
+  return argument === "" ? { type: name } : undefined;
+};
 
 export type WorkflowSignal =
   | { kind: "tool_end"; key: string; toolName: string; isError: boolean; details?: unknown }
