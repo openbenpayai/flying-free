@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -130,6 +130,39 @@ test("list_dir：递归、不跟随符号链接", async () => {
   const recursive = await listDirTool(deps).execute("t", { path: ".", recursive: true });
   const paths = (recursive.details as { entries: { path: string }[] }).entries.map((entry) => entry.path);
   assert.deepEqual(paths.sort(), ["sub", "sub/a.txt"]);
+});
+
+test("list_dir：遍历途中文件被原子改名（.tmp 消失）不报错", async () => {
+  const { deps, projectDir } = await makeDeps();
+  const stateDir = join(projectDir, ".ff", "state");
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(join(stateDir, "workflow-state.json"), "{}");
+
+  // 模拟 Workflow 落盘：不断写 .tmp 再 rename 到正式文件，制造 readdir 与 stat 之间的消失竞态
+  const target = join(stateDir, "workflow-state.json");
+  const stopping = { done: false };
+  const writer = (async () => {
+    let i = 0;
+    while (!stopping.done) {
+      const tmp = `${target}.${process.pid}.tmp`;
+      await writeFile(tmp, `{"revision":${i++}}`);
+      await rename(tmp, target);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  })();
+
+  try {
+    for (let round = 0; round < 200; round++) {
+      const result = await listDirTool(deps).execute("t", { path: ".", recursive: true });
+      const listed = (result.details as { entries: { path: string }[] }).entries.map((entry) => entry.path);
+      // 正式文件始终在，临时文件不会残留成条目
+      assert.ok(listed.includes(".ff/state/workflow-state.json"));
+      assert.ok(!listed.some((path) => path.endsWith(".tmp")));
+    }
+  } finally {
+    stopping.done = true;
+    await writer;
+  }
 });
 
 test("并发闸门：上限生效，abort 时 acquire 直接 reject", async () => {

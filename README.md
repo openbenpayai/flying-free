@@ -107,7 +107,7 @@ agent 用 `write_file` / `edit_file` 直接维护这些文件，写完推 `proje
 | `src/agent/types.ts` | pi 类型的再导出 + 三种自定义消息（`note` / `summary` / `projectState`）+ `convertToLlm` |
 | `src/agent/kernel.ts` | `createKernel(deps)`：`new Agent()` + 全部 hook（压缩视图、`<project_state>`、阶段硬拦、技能兜底、输出截断脱敏、回合上限） |
 | `src/agent/session.ts` | Session：run 生命周期、订阅者屏障（先落盘再推 UI）、send / steer / followUp / abort、回合级重试、溢出恢复、阶段 section、`appendNote`（运行中也立刻落盘）、手动 compact |
-| `src/agent/store.ts` | JSONL 只追加 + 崩溃恢复（半截末行截断、缺 toolResult 补 `isError`、尾部失败消息只在内存弹出） |
+| `src/agent/store.ts` | JSONL 只追加 + 崩溃恢复（半截末行截断、缺 toolResult 补 `isError`、尾部失败消息只在内存弹出——向前找时跳过尾部 `note` / `system` 噪声） |
 | `src/agent/compaction.ts` | `buildView` 纯函数 + 切点选择 + 摘要调用（`retryAssistantCall`） |
 | `src/agent/prompt.ts` | 稳定前缀、`sections.stage`、`<project_state>` 渲染 |
 | `src/agent/stream.ts` | 唯一 provider 侧代码：包一层 `streamFn`（temperature / maxTokens / cacheRetention / timeout / retries / fetch），失败编码进流 |

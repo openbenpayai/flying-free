@@ -149,7 +149,7 @@ case "message_end": {
 
 1. 读 JSONL；**最后一行不完整（崩溃）就丢弃并 `truncate` 文件**。
 2. `repairTranscript`：assistant 里有 `toolCall` 但缺 `toolResult` → 给每个缺失的 id 补一条 `{content:"运行被中断，未执行", isError:true}` 并**落盘，不重跑**。补完后尾部是 `toolResult`，可以直接 `continue()` 续跑。
-3. `dropFailedTail`：尾部是 `stopReason: "error" | "aborted"` 的 assistant → **只在内存里弹出**，磁盘保留（排障要用）。
+3. `dropFailedTail`：尾部是 `stopReason: "error" | "aborted"` 的 assistant → **只在内存里弹出**，磁盘保留（排障要用）。向前找的时候跳过尾部噪声（`note` / `system` / `projectState`）：阶段迁移会在 run 内往尾部追加 `stage_changed` note 和阶段 section，只盯"最后一条"会漏弹；遇到 `toolResult` / `user` / `summary` / 正常 assistant 就停（弹掉已有结果的 assistant 会留下孤儿 toolResult）。
 4. **leading system message 落盘**（与 v1 的差异）：pi 的循环不为构造时的 leading system message 发事件，所以新会话在 `restore()` 里自己落盘一次；盘上缺它时在内存里补（幂等，不改写历史）。
 
 ### 5.4 run 生命周期
@@ -232,13 +232,15 @@ planRecovery(message, contextWindow):
 
 订阅者在 `message_end` 且 `stopReason === "error"` 时**只做标记**（`this.recovery = planRecovery(...)`），run 照常硬退出。真正的恢复在 run **落定之后**：
 
-**retry**：预算耗尽 → 发 `error{code:"retry_exhausted"}` 结束；否则发 `retry_scheduled{attempt, delayMs}` → `sleep(delayMs, signal)`（abort 立即返回 false）→ `dropFailedAssistant()`（内存弹出，磁盘保留）→ 发 `retry_started` → `continueRun()`。
+**retry**：预算耗尽 → 发 `error{code:"retry_exhausted"}` 结束；否则发 `retry_scheduled{attempt, delayMs}` → `sleep(delayMs, signal)`（abort 立即返回 false）→ `dropFailedAssistant()`（内存弹出，磁盘保留；向前跳过尾部 note / system 噪声）→ 发 `retry_started` → `continueRun(signal, plan.errorMessage)`。
 
 **overflow**：已重试过 → 发 `error{code:"context_overflow"}`；否则 `dropFailedAssistant()` → **强制压缩一次**（无视 0.8 阈值）→ 追加 `note("上一次请求因上下文溢出失败，已压缩")` → `continueRun()`。**只重试一次**。
 
 **fatal**：发 `error{code:"provider_error"}` 结束。
 
-`continueRun()` 的前置条件：`canContinue()` —— `convertToLlm(messages).at(-1)` 必须是 `user` / `toolResult`，否则发 `error{code:"cannot_continue"}`。
+`continueRun()` 的前置条件：`canContinue()` —— **与 pi 的实际约束对齐**（`pi-agent-core` 的 `Agent.continue()` / `runAgentLoopContinue`）：只拒绝两种 transcript——"没有可续的消息"（空 / 全是 system）与"尾部是 assistant"，否则发 `error{code:"cannot_continue"}`（文案带上尾部角色与原始 `errorMessage`）。
+
+> 尾部是 `system`（阶段 section 在 run 内 steer 进来）/ `note` / `summary` / `projectState` **可以续**：发给模型的视图由 `transformContext`（`buildView`：system 全部提到最前 + 尾部追加 `<project_state>` → user）决定，请求尾部不会停在 system 上；不支持中途 system 的 provider 还会 `collapseSystemMessages` 再折一次。早期版本这里要求 `convertToLlm(messages).at(-1)` 必须是 `user` / `toolResult`，比 pi 严一档，会把"阶段迁移后立刻遇到瞬时故障"的自动重试误判成不可恢复。
 
 **不在 `streamFn` 里做重试**：流一旦开始往外推增量，失败那次尝试的增量就收不回来了；流内重试会让 UI 看到"半截文本 + 重来一遍"。
 
@@ -509,7 +511,7 @@ await server.close();                                      // closeAllConnection
 
 ### 15.3 现有用例清单（58 个）
 
-#### `session.test.ts`（19）—— 会话与循环
+#### `session.test.ts`（22）—— 会话与循环
 
 | 用例 | 断言要点 |
 | --- | --- |
@@ -521,6 +523,9 @@ await server.close();                                      // closeAllConnection
 | abort：硬退出，不重试 | `run_end.stopReason === "aborted"`；无 `retry_scheduled`；无 `error` |
 | 回合级重试：失败消息留盘、内存弹出，重试后成功 | 有 `retry_scheduled{attempt:1}` + `retry_started`；内存里没有 error 的 assistant；**磁盘里有** `429 rate limit exceeded` |
 | 重试预算耗尽 → error 事件 | 3 次 503 → `error.code === "retry_exhausted"` |
+| 运行中阶段迁移后瞬时失败：跳过尾部阶段 section，照常重试成功 | 选择卡挂起时 `appendNote` + `setStageSection`（走 steer）→ 盘上 `toolResult → system → 失败 assistant`；仍有 `retry_started`、无 `error`、内存里没有失败 assistant |
+| 失败 assistant 之后状态机又补了 note：照样弹掉并续跑 | 失败消息一落盘就往尾部补 note → 仍 `retry_started`、无 `error`、最终成功 |
+| cannot_continue：尾部是 assistant 时带上原始错误 | 失败后追一条正常 assistant → `error.code === "cannot_continue"`；文案含 `assistant` 与原始 `429 rate limit exceeded` |
 | 上下文溢出：强制压缩 + note + 重试一次 | 有 `summary` 消息、有含"上下文溢出"的 `note`、有 `summary` 事件；最终成功 |
 | 不可重试的错误直接结束 | `invalid api key` → `error.code === "provider_error"`；无 `retry_scheduled` |
 | 先读后写由工具层强制 | 覆盖未读过的文件 → 文件不变；`tool_end` 结果 `/必须先 read_file/` |
@@ -546,7 +551,7 @@ await server.close();                                      // closeAllConnection
 | shouldCompact：优先用上一轮 usage，没有就按字符估算 | `usage.input + cacheRead` 决定；无 usage 时按 `chars/4` |
 | note 不参与视图里的保留区，但摘要之后的消息照常保留 | roles = `[user, note, user]` |
 
-#### `store.test.ts`（7）—— 持久化与恢复
+#### `store.test.ts`（10）—— 持久化与恢复
 
 | 用例 | 断言要点 |
 | --- | --- |
@@ -556,6 +561,9 @@ await server.close();                                      // closeAllConnection
 | 并发追加串行化，seq 不重复 | 20 个并发 `appendMessage` → seq 恰好是 1..20 |
 | repairTranscript：缺 toolResult 的 toolCall 补一条 isError，不重跑 | 2 个 toolCall 只有 1 个 toolResult → 补 1 条，`toolCallId === "t2"`、`isError`、尾部是 toolResult |
 | dropFailedTail：只弹出尾部失败 / 被中断的 assistant | `error` / `aborted` 弹出；`stop` 保留 |
+| dropFailedTail：尾部噪声（note / system / projectState）不挡住失败 assistant | `[user, failed, note, system]` → 弹出 failed、噪声保留 |
+| dropFailedTail：连续失败的 assistant 一并弹出，遇到 toolResult / user 就停 | 多条失败（中间夹 note）全弹；后面跟着 toolResult 的失败 assistant **不弹**（否则孤儿 toolResult） |
+| dropFailedTail：输入数组不被改写 | 调用后原数组长度不变 |
 | 文件不存在时创建并写入 meta | 空文件 → `records.length === 1` |
 
 #### `types.test.ts`（3）—— 消息映射

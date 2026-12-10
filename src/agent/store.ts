@@ -184,11 +184,35 @@ export const repairTranscript = (messages: readonly AgentMessage[]): RepairResul
   return { messages: [...messages, ...synthesized], synthesized };
 };
 
-/** 尾部是失败 / 被中断的 assistant 消息：加载时只在内存里弹出（磁盘保留，排障要用）。 */
+const isFailedAssistant = (message: AgentMessage | undefined): boolean =>
+  message?.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
+
+/**
+ * 尾部噪声：不会成为"发给模型的最后一条"，所以不该挡住失败 assistant 的弹出。
+ * - `note`：`convertToLlm` 直接过滤；
+ * - `system`：`buildView` 把所有 system 提到视图最前，尾部另有 `<project_state>`（→ user），
+ *   不支持中途 system 的 provider 还会 `collapseSystemMessages` 再折一次；
+ * - `projectState`：只活在视图层，永远不落盘。
+ *
+ * `toolResult` / `user` / `summary` / 正常 assistant 都**不是**噪声：扫到它们就停，
+ * 否则会把"已经有结果"的失败 assistant 弹掉，留下孤儿 toolResult。
+ */
+const isTailNoise = (message: AgentMessage): boolean =>
+  message.role === "note" || message.role === "system" || message.role === "projectState";
+
+/**
+ * 失败 / 被中断的 assistant 消息：加载与重试时只在内存里弹出（磁盘保留，排障要用）。
+ *
+ * 允许尾部噪声（note / system / projectState）挡在它后面——阶段迁移会在 run 内往尾部追加
+ * `stage_changed` note 和阶段 section，不跳过就会漏弹，导致下一次 `continue()` 撞上 assistant 尾部。
+ */
 export const dropFailedTail = (messages: readonly AgentMessage[]): AgentMessage[] => {
-  const tail = messages[messages.length - 1];
-  if (tail?.role === "assistant" && (tail.stopReason === "error" || tail.stopReason === "aborted")) {
-    return messages.slice(0, -1);
+  const kept = [...messages];
+  for (;;) {
+    let index = kept.length - 1;
+    while (index >= 0 && isTailNoise(kept[index] as AgentMessage)) index -= 1;
+    if (index < 0 || !isFailedAssistant(kept[index])) break;
+    kept.splice(index, 1);
   }
-  return [...messages];
+  return kept;
 };

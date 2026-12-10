@@ -114,6 +114,53 @@ test("dropFailedTail：只弹出尾部失败 / 被中断的 assistant", () => {
   assert.equal(dropFailedTail([user("a"), done]).length, 2);
 });
 
+test("dropFailedTail：尾部噪声（note / system / projectState）不挡住失败 assistant", () => {
+  const failed = {
+    role: "assistant",
+    content: [],
+    stopReason: "error",
+    errorMessage: "boom",
+  } as unknown as AgentMessage;
+  const note = { role: "note", text: "阶段：简报 → 方向", timestamp: 2 } as unknown as AgentMessage;
+  const stage = { role: "system", content: "", sections: { stage: "方向" }, timestamp: 3 } as unknown as AgentMessage;
+  const projectState = { role: "projectState", text: "<project_state/>", timestamp: 4 } as unknown as AgentMessage;
+
+  // 阶段迁移在 run 内往尾部追加 note + 阶段 section：失败的 assistant 仍然要弹掉
+  assert.deepEqual(dropFailedTail([user("a"), failed, note, stage]), [user("a"), note, stage]);
+  assert.deepEqual(dropFailedTail([user("a"), failed, note, stage, projectState]), [
+    user("a"),
+    note,
+    stage,
+    projectState,
+  ]);
+});
+
+test("dropFailedTail：连续失败的 assistant 一并弹出，遇到 toolResult / user 就停", () => {
+  const failed = (errorMessage: string): AgentMessage =>
+    ({ role: "assistant", content: [], stopReason: "error", errorMessage }) as unknown as AgentMessage;
+  const aborted = { role: "assistant", content: [], stopReason: "aborted" } as unknown as AgentMessage;
+  const note = { role: "note", text: "n", timestamp: 2 } as unknown as AgentMessage;
+  const toolResult = {
+    role: "toolResult",
+    toolCallId: "t1",
+    toolName: "read_file",
+    content: [{ type: "text", text: "内容" }],
+    isError: false,
+    timestamp: 3,
+  } as unknown as AgentMessage;
+
+  assert.deepEqual(dropFailedTail([user("a"), failed("1"), note, aborted, note]), [user("a"), note, note]);
+  // 已有 toolResult 的失败 assistant 不弹：弹了会留下孤儿 toolResult
+  assert.deepEqual(dropFailedTail([user("a"), failed("1"), toolResult]), [user("a"), failed("1"), toolResult]);
+});
+
+test("dropFailedTail：输入数组不被改写", () => {
+  const failed = { role: "assistant", content: [], stopReason: "error", errorMessage: "boom" } as unknown as AgentMessage;
+  const messages = [user("a"), failed];
+  dropFailedTail(messages);
+  assert.equal(messages.length, 2);
+});
+
 test("文件不存在时创建并写入 meta", async () => {
   const file = await tempFile();
   await writeFile(file, "");

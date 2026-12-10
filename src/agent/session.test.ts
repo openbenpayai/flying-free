@@ -63,6 +63,25 @@ const errorEvents = (events: SessionEvent[]) =>
 
 const runEnd = (events: SessionEvent[]) => events.find((event) => event.type === "run_end");
 
+/** 等某个事件真的发出来（比 setTimeout 猜时序可靠）。要在触发之前订阅。 */
+const waitForEvent = <T extends SessionEvent["type"]>(
+  session: Session,
+  type: T,
+  predicate?: (event: Extract<SessionEvent, { type: T }>) => boolean,
+): Promise<Extract<SessionEvent, { type: T }>> =>
+  new Promise((resolve) => {
+    const off = session.bus.subscribe(({ event }) => {
+      if (event.type !== type) return;
+      const typed = event as Extract<SessionEvent, { type: T }>;
+      if (predicate && !predicate(typed)) return;
+      off();
+      resolve(typed);
+    });
+  });
+
+const isFailedAssistantEnd = (event: SessionEvent): boolean =>
+  event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error";
+
 test("发消息 → 流式 → 落盘 → run_end；UI 看到 message_end 时已经落盘", async () => {
   const h = await harness();
   h.faux.setResponses([fauxAssistantMessage("你好")]);
@@ -195,6 +214,104 @@ test("重试预算耗尽 → error 事件", async () => {
     errorEvents(h.events).map((event) => event.code),
     ["retry_exhausted"],
   );
+});
+
+test("运行中阶段迁移后瞬时失败：跳过尾部阶段 section，照常重试成功", async () => {
+  const h = await harness();
+  h.faux.setResponses([
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "确认吗？",
+        options: [
+          { id: "yes", label: "确认无误" },
+          { id: "no", label: "再改改" },
+        ],
+      }),
+    ]),
+    // 下一轮撞上瞬时网络故障（ECONNRESET 在 pi-ai 里是可重试错误）
+    fauxAssistantMessage("写到一半", {
+      stopReason: "error",
+      errorMessage: "Trae CN: ECONNRESET: The socket connection was closed unexpectedly.",
+    }),
+    fauxAssistantMessage("重试成功"),
+  ]);
+
+  const requested = waitForEvent(h.session, "choice_requested");
+  const running = h.session.send("出简报");
+  const choice = await requested;
+  // 选择卡驱动的阶段动作（silent）：run 没落定，note 立刻落盘、阶段 section 进 steer 队列，
+  // 于是失败那条 assistant 之前躺着一条 system —— 正是线上那条 transcript 的形状
+  await h.session.appendNote("用户动作：confirm_brief");
+  await h.session.setStageSection("当前阶段：方向（第 2 / 5 阶段）", "directions");
+  h.session.choices.resolve(choice.toolCallId, { selectedIds: ["yes"] });
+  await running;
+
+  // 盘上顺序：toolResult → system（阶段 section）→ 失败的 assistant
+  const records = readFileSync(h.file, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { type: string; message?: AgentMessage });
+  const failedAt = records.findIndex(
+    (record) => record.message?.role === "assistant" && record.message.stopReason === "error",
+  );
+  assert.ok(failedAt > 0, "失败消息应该落盘");
+  assert.equal(records[failedAt - 1]?.message?.role, "system");
+
+  assert.ok(
+    h.events.some((event) => event.type === "retry_started"),
+    "尾部是阶段 section 时应该照常重试，而不是 cannot_continue",
+  );
+  assert.deepEqual(errorEvents(h.events), []);
+  assert.equal(textOf(lastAssistant(h.session)), "重试成功");
+  assert.equal(
+    h.session.messages.some((message) => message.role === "assistant" && message.stopReason === "error"),
+    false,
+  );
+});
+
+test("失败 assistant 之后状态机又补了 note：照样弹掉并续跑", async () => {
+  const h = await harness();
+  h.faux.setResponses([
+    fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" }),
+    fauxAssistantMessage("重试成功"),
+  ]);
+
+  // 失败消息一落盘（run 还没落定），状态机往尾部补一条 note：旧实现只弹"最后一条"会漏掉失败消息
+  const off = h.session.bus.subscribe(({ event }) => {
+    if (isFailedAssistantEnd(event)) void h.session.appendNote("用户动作：noop");
+  });
+  await h.session.send("hi");
+  off();
+
+  assert.ok(h.events.some((event) => event.type === "retry_started"));
+  assert.deepEqual(errorEvents(h.events), []);
+  assert.equal(textOf(lastAssistant(h.session)), "重试成功");
+});
+
+test("cannot_continue：尾部是 assistant 时带上原始错误", async () => {
+  const h = await harness();
+  h.faux.setResponses([
+    fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 rate limit exceeded" }),
+  ]);
+
+  // 失败后追一条正常 assistant 到尾部：没有任何东西可弹，canContinue 必须拒绝
+  const off = h.session.bus.subscribe(({ event }) => {
+    if (!isFailedAssistantEnd(event)) return;
+    h.session.agent.state.messages = [
+      ...h.session.agent.state.messages,
+      fauxAssistantMessage("不该出现在这里") as AgentMessage,
+    ];
+  });
+  await h.session.send("hi");
+  off();
+
+  const errors = errorEvents(h.events);
+  assert.deepEqual(
+    errors.map((event) => event.code),
+    ["cannot_continue"],
+  );
+  assert.match(errors[0]!.message, /assistant/);
+  assert.match(errors[0]!.message, /429 rate limit exceeded/);
 });
 
 test("上下文溢出：强制压缩 + note + 重试一次", async () => {

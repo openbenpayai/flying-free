@@ -437,13 +437,18 @@ export class Session {
     if (!(await sleep(delayMs, signal))) return false;
     this.dropFailedAssistant();
     this.bus.publish({ type: "retry_started", attempt: this.retryAttempt });
-    return this.continueRun(signal);
+    return this.continueRun(signal, plan.errorMessage);
   }
 
-  private async continueRun(signal: AbortSignal): Promise<boolean> {
+  private async continueRun(signal: AbortSignal, cause?: string): Promise<boolean> {
     if (signal.aborted) return false;
     if (!this.canContinue()) {
-      this.bus.publish({ type: "error", code: "cannot_continue", message: "transcript 尾部不是 user / toolResult，无法续跑" });
+      const tail = convertToLlm(this.agent.state.messages).at(-1)?.role ?? "空";
+      this.bus.publish({
+        type: "error",
+        code: "cannot_continue",
+        message: `transcript 尾部是 ${tail}，无法续跑${cause === undefined ? "" : `（原始错误：${cause}）`}`,
+      });
       return false;
     }
     try {
@@ -459,19 +464,24 @@ export class Session {
     }
   }
 
-  /** `continue()` 要求 transcript 尾部转成 LLM 消息后是 user / toolResult。 */
+  /**
+   * `agent.continue()` 的前置条件，**与 pi 的实际约束对齐**（`pi-agent-core/dist/agent.js` 的 `continue()`）：
+   * 只在"没有可续的消息"（空 / 全是 system）或"尾部是 assistant"时拒绝。
+   *
+   * 尾部是 `system` / `note` / `summary` / `projectState` 都放行：发给模型的视图由
+   * `transformContext`（`buildView`：system 全部提到最前 + 尾部追加 `<project_state>` → user）
+   * 决定，请求尾部不会停在 system 上；provider 侧 `resolveTranscript` 还会再折一次。
+   */
   private canContinue(): boolean {
-    const tail = convertToLlm(this.agent.state.messages).at(-1);
-    return tail?.role === "user" || tail?.role === "toolResult";
+    const messages = this.agent.state.messages;
+    if (messages.length === 0) return false;
+    if (messages.every((message) => message.role === "system")) return false;
+    return messages[messages.length - 1]?.role !== "assistant";
   }
 
-  /** 失败的 assistant 消息留盘、只在内存里弹出。 */
+  /** 失败的 assistant 消息留盘、只在内存里弹出（尾部有 note / system 噪声时也照样找得到）。 */
   private dropFailedAssistant(): void {
-    const messages = this.agent.state.messages;
-    const tail = messages[messages.length - 1];
-    if (tail?.role === "assistant" && (tail.stopReason === "error" || tail.stopReason === "aborted")) {
-      this.agent.state.messages = messages.slice(0, -1);
-    }
+    this.agent.state.messages = dropFailedTail(this.agent.state.messages);
   }
 
   private async createSummary(

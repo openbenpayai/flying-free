@@ -135,19 +135,39 @@ interface DirEntry {
   bytes?: number;
 }
 
+/** 原子写的中间文件（`x.json.<pid>.tmp`、`x.tmp-ab12`、`x.tmp`）：不属于项目产物，遍历时跳过。 */
+const isAtomicTempName = (name: string): boolean => name.includes(".tmp");
+
 const listEntries = async (root: string, recursive: boolean): Promise<DirEntry[]> => {
   const entries: DirEntry[] = [];
   const queue = [root];
   while (queue.length > 0 && entries.length < MAX_DIR_ENTRIES) {
     const current = queue.shift() as string;
-    for (const item of await readdir(current, { withFileTypes: true })) {
+    // 目录可能在遍历途中被删（子目录 / 状态文件原子写的中间态）：读不到就当空目录跳过
+    let items;
+    try {
+      items = await readdir(current, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    for (const item of items) {
       if (entries.length >= MAX_DIR_ENTRIES) break;
       const absolute = join(current, item.name);
       if (item.isDirectory()) {
         entries.push({ path: relative(root, absolute), type: "dir" });
         if (recursive) queue.push(absolute);
       } else if (item.isFile()) {
-        const info = await stat(absolute);
+        if (isAtomicTempName(item.name)) continue;
+        // readdir 与 stat 之间文件可能已被删除 / 改名（如 `.ff/state` 下原子写的 .tmp）：
+        // 这种「遍历途中消失」的条目直接跳过，不能让整次 list_dir 失败。
+        let info;
+        try {
+          info = await stat(absolute);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+          throw error;
+        }
         entries.push({ path: relative(root, absolute), type: "file", bytes: info.size });
       }
       // 符号链接不跟随：既不列内容也不递归，避免绕出项目目录
