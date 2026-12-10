@@ -51,6 +51,9 @@ export interface SessionStore extends SessionViewState {
   answerChoice: (toolCallId: string, selectedIds: string[]) => Promise<void>;
   cancelChoice: (toolCallId: string) => Promise<void>;
   compact: () => Promise<void>;
+  /** 导出成片：立刻进入"导出中"，进度由 `export_progress` 事件推进 */
+  startExport: (canvas?: string) => Promise<void>;
+  cancelExport: () => Promise<void>;
   retryFailed: (text: string) => Promise<void>;
   showToast: (text: string) => void;
   dispose: () => void;
@@ -192,6 +195,10 @@ export const useSessionStore = create<SessionStore>((set, get) => {
               ...rebuilt,
               // 项目快照的刷新计数不归零：它和 transcript 无关
               projectVersion: state.projectVersion,
+              // 导出 job 与 transcript 无关：对账不能把进度冲掉
+              exportJob: state.exportJob,
+              exportResult: state.exportResult,
+              exportError: state.exportError,
               lastSeq: Math.max(state.lastSeq, rebuilt.lastSeq),
               revision: snapshot.revision,
               loading: false,
@@ -286,6 +293,29 @@ export const useSessionStore = create<SessionStore>((set, get) => {
         items: state.items.filter((item) => !(item.kind === "user" && item.failed && item.text === text)),
       }));
       await get().send(text);
+    },
+
+    startExport: async (canvas) => {
+      const id = get().sessionId;
+      if (!id) return;
+      set({ exportJob: { phase: "preflight", done: 0, total: 0, text: "准备导出…" }, exportError: null, exportResult: null });
+      try {
+        await api.startExport(id, canvas);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "导出失败";
+        set({ exportJob: null, exportError: message });
+        get().showToast(message);
+      }
+    },
+
+    cancelExport: async () => {
+      const id = get().sessionId;
+      if (!id) return;
+      try {
+        await api.cancelExport(id);
+      } catch (error) {
+        get().showToast(error instanceof Error ? error.message : "取消失败");
+      }
     },
 
     showToast: (text) => {

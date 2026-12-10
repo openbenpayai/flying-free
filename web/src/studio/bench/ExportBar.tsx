@@ -1,21 +1,49 @@
 /**
- * 导出卡：后端**没有** HTML→MP4 的导出能力（内核只有文件工具，没有浏览器 / ffmpeg）。
- * 所以这里不伪造进度条：只说明现状——项目里已有 index.mp4 时给下载入口，
- * 没有时提示成片由 agent 生成（把请求发进对话）。
+ * 导出卡：headless Chrome 逐帧渲染 index.html + ffmpeg 编码（`render/export.ts`）。
+ * 进度来自 `export_progress` 事件；完成后项目快照会刷新（`project_changed`），给出下载入口。
  */
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 import { IconDownload } from "../../common/icons.tsx";
 import { projectFileUrl } from "../../store/api.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 
+const CANVASES = [
+  { value: "16:9", label: "16:9 横屏" },
+  { value: "9:16", label: "9:16 竖屏" },
+  { value: "1:1", label: "1:1 方形" },
+  { value: "4:5", label: "4:5 竖版" },
+] as const;
+
+const formatBytes = (bytes: number): string =>
+  bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
 export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element => {
   const projectId = useStudioStore((state) => state.project?.project.id ?? null);
   const video = useStudioStore((state) => state.project?.video ?? null);
   const page = useStudioStore((state) => state.project?.page ?? null);
-  const send = useSessionStore((state) => state.send);
+  const stage = useStudioStore((state) => state.project?.workflow.stage ?? null);
   const sessionId = useSessionStore((state) => state.sessionId);
-  const running = useSessionStore((state) => state.running);
+  const job = useSessionStore((state) => state.exportJob);
+  const result = useSessionStore((state) => state.exportResult);
+  const error = useSessionStore((state) => state.exportError);
+  const startExport = useSessionStore((state) => state.startExport);
+  const cancelExport = useSessionStore((state) => state.cancelExport);
+
+  const [canvas, setCanvas] = useState<string>("16:9");
+  const exporting = job !== null;
+  // 状态机只在「生成 / 修改」阶段放行导出；这里提前禁用并说明原因
+  const stageOk = stage === "generate" || stage === "revise";
+  const canExport = Boolean(sessionId && page && stageOk && !exporting);
+  const hint = !page ? "先生成 index.html" : !stageOk ? "先确认需求、选定方向，进入「生成」或「预览」阶段后再导出" : undefined;
+
+  const meta = exporting
+    ? job.text
+    : video
+      ? "index.mp4 已生成"
+      : page
+        ? "可以导出"
+        : "还没有页面";
 
   return (
     <div className="export-card" id="exportCard" hidden={hidden}>
@@ -23,11 +51,11 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
         <b>导出成片</b>
         <span className="spacer" />
         <span className="export-meta" id="exportMeta">
-          {video ? "index.mp4 已生成" : "尚未接入自动导出"}
+          {meta}
         </span>
       </div>
 
-      {video && projectId ? (
+      {video && projectId && !exporting ? (
         <a
           className="btn btn-primary btn-lg"
           id="exportDownload"
@@ -40,23 +68,51 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
         </a>
       ) : null}
 
-      {!video ? (
-        <div id="exportIdle">
+      <div id="exportIdle">
+        <label className="export-canvas">
+          画幅
+          <select id="exportCanvas" value={canvas} disabled={exporting} onChange={(event) => setCanvas(event.target.value)}>
+            {CANVASES.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {exporting ? (
+          <>
+            <progress id="exportProgress" value={job.total > 0 ? job.done : undefined} max={job.total > 0 ? job.total : undefined} />
+            <button className="btn btn-soft btn-lg" id="exportCancel" style={{ width: "100%" }} onClick={() => void cancelExport()}>
+              取消导出
+            </button>
+          </>
+        ) : (
           <button
             className="btn btn-soft btn-lg"
             id="exportBtn"
             style={{ width: "100%" }}
-            disabled={!sessionId || running || !page}
-            title={!page ? "先生成 index.html" : undefined}
-            onClick={() => void send("请把当前的 index.html 导出成 index.mp4 成片。")}
+            disabled={!canExport}
+            title={hint}
+            onClick={() => void startExport(canvas)}
           >
-            请 agent 导出成片
+            导出成片
           </button>
-          <p className="export-note">
-            服务端还没有接入渲染器（无头浏览器 / ffmpeg）。这一步会把需求发给 agent，由它决定怎么产出成片。
+        )}
+
+        {hint && !exporting ? <p className="export-note">{hint}</p> : null}
+        {error ? (
+          <p className="export-note" id="exportError">
+            {error}
           </p>
-        </div>
-      ) : null}
+        ) : null}
+        {result && !exporting ? (
+          <p className="export-note" id="exportSpec">
+            {`${result.width}×${result.height} · ${(result.durationMs / 1000).toFixed(1)} 秒 · ${result.totalFrames} 帧 · ${formatBytes(result.bytes)}`}
+            {result.warnings.length > 0 ? `。注意：${result.warnings.join("；")}` : ""}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 };

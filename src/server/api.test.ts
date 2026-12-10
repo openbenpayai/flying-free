@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../agent/models.ts";
+import { ExportError } from "../render/export.ts";
 import { createApp } from "./app.ts";
 import { SessionRegistry } from "./registry.ts";
 
@@ -25,7 +26,7 @@ interface Harness {
 
 const startHarness = async (
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0] = [],
-  options: { withFaux?: boolean } = {},
+  options: { withFaux?: boolean; exportVideo?: Parameters<typeof createApp>[0]["exportVideo"] } = {},
 ): Promise<Harness> => {
   const root = await mkdtemp(join(tmpdir(), "ff-api-"));
   const workCwd = join(root, "work");
@@ -54,6 +55,7 @@ const startHarness = async (
     credentials: new FileCredentialStore(keysFile),
     resolveModel: async () => faux.getModel(),
     webDist: null,
+    ...(options.exportVideo === undefined ? {} : { exportVideo: options.exportVideo }),
   });
   const { serve } = await import("@hono/node-server");
   const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
@@ -474,10 +476,9 @@ test("阶段：动作在错误阶段 409 且不改状态；未实现的动作 50
     assert.match(wrong.body.error, /方向/);
     assert.equal(await stageOf(h, projectId), "brief");
 
-    for (const type of ["start_export", "revert"]) {
-      const response = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type } });
-      assert.equal(response.status, 501, type);
-    }
+    // revert 依赖快照，还没实现
+    const response = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "revert" } });
+    assert.equal(response.status, 501);
     const unknown = await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "nope" } });
     assert.equal(unknown.status, 400);
   } finally {
@@ -532,6 +533,162 @@ test("阶段：新会话沿用项目已有的阶段（状态是项目级的，�
     assert.equal(await stageOf(h, projectId), "directions");
     const wrong = await call(h.base, `/api/sessions/${second.body.id}/actions`, { method: "POST", body: { type: "confirm_brief" } });
     assert.equal(wrong.status, 409);
+  } finally {
+    await h.close();
+  }
+});
+
+/* ───────── 导出成片 ───────── */
+
+const waitFor = async (check: () => Promise<boolean>, what: string, timeoutMs = 4000): Promise<void> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`等待超时：${what}`);
+};
+
+const toGenerate = async (h: Harness, projectDir: string, sessionId: string): Promise<void> => {
+  const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+  assert.equal((await act({ type: "skip_brief" })).status, 200);
+  await waitIdle(h.base, sessionId);
+  await writeFile(join(projectDir, "drafts.json"), JSON.stringify({ versions: [{ id: "a", name: "A" }] }));
+  assert.equal((await act({ type: "select_draft", draftId: "a" })).status, 200);
+  await waitIdle(h.base, sessionId);
+};
+
+test("导出：阶段不对 409；没有 index.html 404；成功 → 进度 / 完成事件、回到修改、项目快照有 index.mp4", async () => {
+  const progress: string[] = [];
+  const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("生成")], {
+    exportVideo: async (options) => {
+      options.onProgress?.({ phase: "preflight", done: 0, total: 0, text: "打开页面…" });
+      options.onProgress?.({ phase: "render", done: 30, total: 30, text: "渲染 30 / 30 帧" });
+      progress.push(String(options.canvas ?? "默认"));
+      await writeFile(join(options.projectDir, "index.mp4"), "fake-mp4");
+      return {
+        mp4: "index.mp4",
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        durationMs: 1000,
+        totalFrames: 30,
+        bytes: 8,
+        durationSource: "data-duration",
+        warnings: [],
+        elapsedMs: 5,
+      };
+    },
+  });
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+
+    const early = await act({ type: "start_export" });
+    assert.equal(early.status, 409, "简报阶段不能导出");
+    assert.match(early.body.error, /生成.*修改/);
+
+    await toGenerate(h, projectDir, sessionId);
+    const noPage = await act({ type: "start_export" });
+    assert.equal(noPage.status, 404);
+    assert.match(noPage.body.error, /index\.html/);
+    assert.equal(await stageOf(h, projectId), "generate", "失败的请求不改阶段");
+
+    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    const started = await act({ type: "start_export", canvas: "9:16" });
+    assert.equal(started.status, 200);
+    assert.equal(started.body.stage, "deliver");
+    assert.ok(typeof started.body.jobId === "string");
+    assert.deepEqual(progress, ["9:16"]);
+
+    await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
+    const project = await call(h.base, `/api/projects/${projectId}`);
+    assert.equal(project.body.video, "index.mp4");
+
+    const notes = (await call(h.base, `/api/sessions/${sessionId}`)).body.messages.filter((message: { role: string }) => message.role === "note");
+    const stages = notes.map((note: { meta: { type: string; to?: string } }) => note.meta).filter((meta: { type: string }) => meta.type === "stage_changed").map((meta: { to?: string }) => meta.to);
+    assert.deepEqual(stages.slice(-2), ["deliver", "revise"]);
+    assert.ok(notes.some((note: { meta: { action?: string } }) => note.meta.action === "start_export"));
+  } finally {
+    await h.close();
+  }
+});
+
+test("导出：项目级互斥（第二个 409 export_busy）；取消 → 失败事件并回到修改；没有 job 时取消 409", async () => {
+  let started = (): void => undefined;
+  const began = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("生成")], {
+    exportVideo: (options) =>
+      new Promise((_resolve, reject) => {
+        started();
+        options.signal?.addEventListener("abort", () => {
+          const error = new Error("导出已取消");
+          error.name = "ExportError";
+          reject(error);
+        });
+      }),
+  });
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+    await toGenerate(h, projectDir, sessionId);
+    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+
+    const first = await act({ type: "start_export" });
+    assert.equal(first.status, 200);
+    await began;
+    const second = await act({ type: "start_export" });
+    assert.equal(second.status, 409);
+    assert.match(second.body.error, /export_busy/);
+
+    assert.equal((await act({ type: "cancel_export" })).status, 200);
+    await waitFor(async () => (await stageOf(h, projectId)) === "revise", "取消后回到修改");
+    assert.equal((await act({ type: "cancel_export" })).status, 409, "job 已经结束");
+  } finally {
+    await h.close();
+  }
+});
+
+test("导出：导出失败（缺 ffmpeg）→ 错误事件带安装建议，阶段回到修改", async () => {
+  const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("生成")], {
+    exportVideo: async () => {
+      throw new ExportError("missing_deps", "导出需要的外部依赖缺失：ffmpeg", "ffmpeg：brew install ffmpeg");
+    },
+  });
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
+    await toGenerate(h, projectDir, sessionId);
+    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+
+    const controller = new AbortController();
+    const stream = await fetch(`${h.base}/api/sessions/${sessionId}/events`, { signal: controller.signal });
+    const reader = stream.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const readUntil = async (needle: string): Promise<boolean> => {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        if (buffer.includes(needle)) return true;
+        const { done, value } = await Promise.race([
+          reader.read(),
+          new Promise<{ done: true; value: undefined }>((resolve) => setTimeout(() => resolve({ done: true, value: undefined }), 200)),
+        ]);
+        if (value) buffer += decoder.decode(value, { stream: true });
+        if (done && !buffer.includes(needle)) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return buffer.includes(needle);
+    };
+    assert.ok(await readUntil("event: open"));
+
+    assert.equal((await act({ type: "start_export" })).status, 200);
+    assert.ok(await readUntil('"export_error"'), `应该收到 export_error，实际：${buffer.slice(-300)}`);
+    assert.match(buffer, /brew install ffmpeg/);
+    controller.abort();
+
+    await waitFor(async () => (await stageOf(h, projectId)) === "revise", "失败后回到修改");
   } finally {
     await h.close();
   }

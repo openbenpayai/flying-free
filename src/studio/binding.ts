@@ -7,7 +7,7 @@
  * 迁移的副作用排成一条链按序执行（运行中走 steer 队列，仍会落盘），避免交错。
  */
 import type { Session } from "../agent/session.ts";
-import { Workflow, type Transition, type WorkflowAction } from "./workflow.ts";
+import { Workflow, type Transition, type WorkflowAction, type WorkflowSignal } from "./workflow.ts";
 
 export class WorkflowBinding {
   readonly workflow: Workflow;
@@ -67,9 +67,16 @@ export class WorkflowBinding {
       await this.session.appendNote(result.note.text, result.note.meta);
       await this.syncTransition(result.transition);
     });
-    // 模型需要知道用户做了什么；运行中排进 followUp 队列，不打断当前回合
-    void this.session.send(result.userText, "followUp").catch(() => undefined);
+    // 模型需要知道用户做了什么；运行中排进 followUp 队列，不打断当前回合。空串 = 动作不过模型（如导出）
+    if (result.userText) void this.session.send(result.userText, "followUp").catch(() => undefined);
     return { transition: result.transition, stage: this.workflow.state.stage };
+  }
+
+  /** 状态机之外的信号（导出完成 / 失败）：处理后把迁移同步到 transcript。 */
+  async observe(signal: WorkflowSignal): Promise<Transition | null> {
+    const transition = this.workflow.observe(signal);
+    if (transition) await this.enqueue(() => this.syncTransition(transition));
+    return transition;
   }
 
   private enqueue(task: () => Promise<void>): Promise<void> {

@@ -186,7 +186,7 @@ for (const kind of ["anthropic", "openai"] as const) {
     const body = endpoint.captured[0]!.body;
     assert.equal(body.stream, true);
     const declared = (body.tools as any[]).map((tool) => tool.name ?? tool.function?.name);
-    assert.deepEqual(declared.sort(), ["ask_choice", "edit_file", "list_dir", "read_file", "read_skill", "spawn_subagents", "synth_voice", "web_fetch", "web_search", "write_file"]);
+    assert.deepEqual(declared.sort(), ["ask_choice", "edit_file", "list_dir", "read_file", "read_skill", "render_video", "spawn_subagents", "synth_voice", "web_fetch", "web_search", "write_file"]);
     assert.ok((body.max_tokens ?? body.max_completion_tokens) > 0);
     const systemText = JSON.stringify(kind === "anthropic" ? body.system : body.messages[0]);
     assert.match(systemText, /创作台/);

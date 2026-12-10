@@ -1,9 +1,9 @@
 /**
- * 导出卡（`ExportBar.tsx`）：后端没有导出能力——有 index.mp4 给下载，没有就只发消息给 agent。
+ * 导出卡（`ExportBar.tsx`）：画幅选择、开始 / 取消导出、进度、实测规格、下载入口。
  */
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { ExportBar } from "./ExportBar.tsx";
 import { connectSession, json, projectSnapshot, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -15,49 +15,118 @@ const setProject = (patch: Record<string, unknown> = {}): void => {
   });
 };
 
+const withStage = (stage: string, patch: Record<string, unknown> = {}): void => {
+  const base = projectSnapshot(patch);
+  setProject({ ...patch, workflow: { ...base.workflow, stage } });
+};
+
+const bodyOf = (fetchMock: ReturnType<typeof stubFetch>, suffix: string) => {
+  const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith(suffix));
+  return call ? JSON.parse(String(call[1]?.body)) : undefined;
+};
+
 describe("ExportBar", () => {
+  beforeEach(() => {
+    useSessionStore.setState({ exportJob: null, exportResult: null, exportError: null });
+  });
+
   test("hidden 时整块不显示", () => {
     render(<ExportBar hidden />);
     expect(document.getElementById("exportCard")).toHaveAttribute("hidden");
   });
 
-  test("没有成片：说明尚未接入，页面没生成时按钮禁用", () => {
+  test("没有页面：按钮禁用并说明先生成 index.html", () => {
     connectSession();
-    setProject();
+    withStage("revise");
     render(<ExportBar />);
-    expect(document.getElementById("exportMeta")).toHaveTextContent("尚未接入自动导出");
-    expect(screen.getByRole("button", { name: "请 agent 导出成片" })).toBeDisabled();
-    expect(screen.getByText(/服务端还没有接入渲染器/)).toBeInTheDocument();
+    expect(document.getElementById("exportMeta")).toHaveTextContent("还没有页面");
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
+    expect(screen.getByText("先生成 index.html")).toBeInTheDocument();
   });
 
-  test("有页面：点击把导出需求发给 agent", async () => {
+  test("阶段不对（需求 / 选稿）：禁用并说明先推进阶段", () => {
+    connectSession();
+    withStage("brief", { page: "index.html" });
+    render(<ExportBar />);
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
+    expect(screen.getByText(/进入「生成」或「预览」阶段后再导出/)).toBeInTheDocument();
+  });
+
+  test("有页面且在预览阶段：选画幅后点「导出成片」→ start_export，立刻进入导出中", async () => {
     const user = userEvent.setup();
     connectSession();
-    setProject({ page: "index.html" });
-    const fetchMock = stubFetch(() => json({ ok: true, running: true }));
+    withStage("revise", { page: "index.html" });
+    const fetchMock = stubFetch(() => json({ ok: true, jobId: "j1", stage: "deliver" }));
     render(<ExportBar />);
 
-    await user.click(screen.getByRole("button", { name: "请 agent 导出成片" }));
-    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
-    expect(JSON.parse(String(call?.[1]?.body)).text).toContain("index.mp4");
+    await user.selectOptions(document.getElementById("exportCanvas") as HTMLSelectElement, "9:16");
+    await user.click(screen.getByRole("button", { name: "导出成片" }));
+
+    expect(bodyOf(fetchMock, "/actions")).toEqual({ type: "start_export", canvas: "9:16" });
+    expect(useSessionStore.getState().exportJob).toMatchObject({ phase: "preflight" });
+    expect(screen.getByRole("button", { name: "取消导出" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导出成片" })).toBeNull();
   });
 
-  test("运行中不能重复发", () => {
+  test("导出中：显示进度条与文案，可取消", async () => {
+    const user = userEvent.setup();
     connectSession();
-    setProject({ page: "index.html" });
-    useSessionStore.setState({ running: true });
+    withStage("deliver", { page: "index.html" });
+    const fetchMock = stubFetch(() => json({ ok: true }));
+    act(() => useSessionStore.setState({ exportJob: { phase: "render", done: 30, total: 120, text: "渲染 30 / 120 帧" } }));
     render(<ExportBar />);
-    expect(screen.getByRole("button", { name: "请 agent 导出成片" })).toBeDisabled();
+
+    expect(document.getElementById("exportMeta")).toHaveTextContent("渲染 30 / 120 帧");
+    const progress = document.getElementById("exportProgress") as HTMLProgressElement;
+    expect(progress.value).toBe(30);
+    expect(progress.max).toBe(120);
+
+    await user.click(screen.getByRole("button", { name: "取消导出" }));
+    expect(bodyOf(fetchMock, "/actions")).toEqual({ type: "cancel_export" });
   });
 
-  test("有 index.mp4：给下载链接，不再显示发消息按钮", () => {
-    setProject({ page: "index.html", video: "index.mp4" });
+  test("导出完成：显示实测规格与下载入口", () => {
+    connectSession();
+    withStage("revise", { page: "index.html", video: "index.mp4" });
+    act(() =>
+      useSessionStore.setState({
+        exportResult: { mp4: "index.mp4", width: 1080, height: 1920, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 2_097_152, warnings: [] },
+      }),
+    );
     render(<ExportBar />);
 
-    expect(document.getElementById("exportMeta")).toHaveTextContent("index.mp4 已生成");
+    expect(document.getElementById("exportSpec")).toHaveTextContent("1080×1920 · 12.0 秒 · 360 帧 · 2.0 MB");
     const link = screen.getByRole("link", { name: /下载 index\.mp4/ });
     expect(link).toHaveAttribute("href", "/api/projects/p1/raw/index.mp4?download=1");
-    expect(link).toHaveAttribute("download", "index.mp4");
-    expect(screen.queryByRole("button", { name: "请 agent 导出成片" })).toBeNull();
+  });
+
+  test("导出失败：显示错误（带安装建议），可以重试", () => {
+    connectSession();
+    withStage("revise", { page: "index.html" });
+    act(() => useSessionStore.setState({ exportError: "导出需要的外部依赖缺失：ffmpeg\nffmpeg：brew install ffmpeg" }));
+    render(<ExportBar />);
+    expect(document.getElementById("exportError")).toHaveTextContent("brew install ffmpeg");
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeEnabled();
+  });
+
+  test("服务端拒绝（409）：toast 与错误行都有，按钮恢复可点", async () => {
+    const user = userEvent.setup();
+    connectSession();
+    withStage("revise", { page: "index.html" });
+    stubFetch(() => json({ error: "export_busy：这个项目正在导出" }, 409));
+    render(<ExportBar />);
+
+    await user.click(screen.getByRole("button", { name: "导出成片" }));
+    expect(useSessionStore.getState().exportJob).toBeNull();
+    expect(useSessionStore.getState().exportError).toMatch(/export_busy/);
+    expect(useSessionStore.getState().toast).toMatch(/export_busy/);
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeEnabled();
+  });
+
+  test("没有会话（后端未连接）时不能导出", () => {
+    useSessionStore.setState({ sessionId: null });
+    withStage("revise", { page: "index.html" });
+    render(<ExportBar />);
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
   });
 });

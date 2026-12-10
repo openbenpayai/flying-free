@@ -105,6 +105,20 @@ export interface SessionViewState {
   summary: { fromSeq: number; toSeq: number; keepTail: number } | null;
   /** 项目目录变了（`project_changed` / run 结束 / 阶段变了）：外层据此重拉项目快照 */
   projectVersion: number;
+  /** 导出 job 进行中的进度（没有在导出则为 null） */
+  exportJob: { phase: string; done: number; total: number; text: string } | null;
+  /** 最近一次导出成功的实测规格 */
+  exportResult: {
+    mp4: string;
+    width: number;
+    height: number;
+    fps: number;
+    durationMs: number;
+    totalFrames: number;
+    bytes: number;
+    warnings: string[];
+  } | null;
+  exportError: string | null;
 }
 
 export const initialViewState = (): SessionViewState => ({
@@ -126,6 +140,9 @@ export const initialViewState = (): SessionViewState => ({
   lastSeq: 0,
   summary: null,
   projectVersion: 0,
+  exportJob: null,
+  exportResult: null,
+  exportError: null,
 });
 
 const textOf = (message: AgentMessage): string => {
@@ -463,6 +480,32 @@ export const applyEvent = (state: SessionViewState, envelope: SessionEventEnvelo
 
     case "summary":
       next.summary = { fromSeq: event.covers.fromSeq, toSeq: event.covers.toSeq, keepTail: event.keepTail };
+      return next;
+
+    case "export_progress":
+      next.exportJob = { phase: event.phase, done: event.done, total: event.total, text: event.text };
+      next.exportError = null;
+      return next;
+
+    case "export_done":
+      next.exportJob = null;
+      next.exportError = null;
+      next.exportResult = {
+        mp4: event.mp4,
+        width: event.width,
+        height: event.height,
+        fps: event.fps,
+        durationMs: event.durationMs,
+        totalFrames: event.totalFrames,
+        bytes: event.bytes,
+        warnings: event.warnings,
+      };
+      next.projectVersion += 1;
+      return next;
+
+    case "export_error":
+      next.exportJob = null;
+      next.exportError = event.message;
       return next;
 
     case "stage_changed":

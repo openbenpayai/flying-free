@@ -313,7 +313,7 @@ test("apply：select_draft 缺 draftId 返回 400；未实现的动作返回 501
     (error: unknown) => error instanceof WorkflowError && error.status === 400,
   );
   assert.throws(
-    () => workflow.apply({ type: "start_export" } as unknown as WorkflowAction, key()),
+    () => workflow.apply({ type: "revert" } as unknown as WorkflowAction, key()),
     (error: unknown) => error instanceof WorkflowError && error.status === 501,
   );
 });
@@ -384,4 +384,75 @@ test("硬拦：迁移后立刻生效（brief 拦 build_page，到 generate 放�
   assert.equal(workflow.canCall("build_page").block, true);
   workflow.apply({ type: "select_draft", draftId: "A" }, key());
   assert.equal(workflow.canCall("build_page").block, false);
+});
+
+/* ───────── 导出 ───────── */
+
+test("导出：start_export 在生成 / 修改阶段进入交付，不过模型（没有 user 消息）", async () => {
+  for (const stage of ["generate", "revise"] as const) {
+    const { workflow } = await loadAt(stage);
+    const result = workflow.apply({ type: "start_export" }, key());
+    assert.equal(workflow.state.stage, "deliver");
+    assert.equal(result.transition?.reason, "export_requested");
+    assert.equal(result.userText, "", "导出不过模型");
+    assert.deepEqual(result.note.meta, { type: "action", action: "start_export" });
+  }
+});
+
+test("导出：start_export 在简报 / 方向 / 交付阶段 409，不改状态", async () => {
+  for (const stage of ["brief", "directions", "deliver"] as const) {
+    const { workflow } = await loadAt(stage);
+    const before = structuredClone(workflow.state);
+    assert.throws(
+      () => workflow.apply({ type: "start_export" }, key()),
+      (error: unknown) => error instanceof WorkflowError && error.status === 409,
+    );
+    assert.deepEqual(workflow.state, before);
+  }
+});
+
+test("导出：export_done / export_error 都回到修改；deliver 里重复 start_export 不迁移", async () => {
+  const done = await loadAt("revise");
+  done.workflow.apply({ type: "start_export" }, key());
+  const finished = done.workflow.observe({ kind: "export_done", key: key(), mp4: "index.mp4", durationMs: 12_000 }, 500);
+  assert.equal(finished?.to, "revise");
+  assert.deepEqual(done.workflow.state.lastExport, { at: 500, mp4: "index.mp4", durationMs: 12_000 });
+
+  const failed = await loadAt("revise");
+  failed.workflow.apply({ type: "start_export" }, key());
+  assert.equal(failed.workflow.observe({ kind: "export_error", key: key() })?.to, "revise");
+  assert.equal(failed.workflow.state.lastExport, undefined);
+});
+
+test("导出：render_video 工具成功（deliver → revise，记 lastExport）", async () => {
+  const { workflow } = await loadAt("revise");
+  workflow.apply({ type: "start_export" }, key());
+  const transition = workflow.observe(toolEnd("render_video", { details: { mp4: "index.mp4", durationMs: 8000 } }), 900);
+  assert.equal(transition?.to, "revise");
+  assert.deepEqual(workflow.state.lastExport, { at: 900, mp4: "index.mp4", durationMs: 8000 });
+});
+
+test("手写页面：生成阶段写出 index.html → 自动进入修改（没有 build_page 时的第一版）", async () => {
+  for (const toolName of ["write_file", "edit_file"]) {
+    const { workflow } = await loadAt("generate");
+    const transition = workflow.observe(toolEnd(toolName, { details: { path: "index.html", bytes: 120 } }));
+    assert.equal(transition?.to, "revise", toolName);
+    assert.equal(transition?.reason, "first_page_built");
+  }
+});
+
+test("手写页面：写别的文件、失败、已不在生成阶段，都不迁移", async () => {
+  const cases: Array<[Stage, ReturnType<typeof toolEnd>]> = [
+    ["generate", toolEnd("write_file", { details: { path: "frames/f01.html" } })],
+    ["generate", toolEnd("edit_file", { details: { path: "page.json" } })],
+    ["generate", toolEnd("write_file", { isError: true, details: { path: "index.html" } })],
+    ["generate", toolEnd("write_file")],
+    ["brief", toolEnd("write_file", { details: { path: "index.html" } })],
+    ["revise", toolEnd("write_file", { details: { path: "index.html" } })],
+  ];
+  for (const [stage, signal] of cases) {
+    const { workflow } = await loadAt(stage);
+    assert.equal(workflow.observe(signal), null);
+    assert.equal(workflow.state.stage, stage);
+  }
 });

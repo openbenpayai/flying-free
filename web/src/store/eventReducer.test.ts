@@ -245,6 +245,36 @@ test("子代理：end 先于 start 到达（乱序 / 重连）也能建出行", 
   expect(state.tools.p9?.subtasks?.[0]).toMatchObject({ label: "孤儿", state: "done" });
 });
 
+test("导出：progress → done → error 的状态流转，完成时触发项目重拉", () => {
+  let state = initialViewState();
+  state = feed(state, { type: "export_progress", phase: "render", done: 10, total: 100, text: "渲染 10 / 100 帧" });
+  expect(state.exportJob).toEqual({ phase: "render", done: 10, total: 100, text: "渲染 10 / 100 帧" });
+  expect(state.exportError).toBeNull();
+
+  const version = state.projectVersion;
+  state = feed(state, {
+    type: "export_done",
+    mp4: "index.mp4",
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    durationMs: 5000,
+    totalFrames: 150,
+    bytes: 4096,
+    warnings: ["按默认 5 秒导出"],
+  });
+  expect(state.exportJob).toBeNull();
+  expect(state.exportResult).toMatchObject({ mp4: "index.mp4", width: 1920, totalFrames: 150, warnings: ["按默认 5 秒导出"] });
+  expect(state.projectVersion).toBe(version + 1);
+
+  state = feed(state, { type: "export_progress", phase: "preflight", done: 0, total: 0, text: "打开页面…" });
+  expect(state.exportError).toBeNull();
+  state = feed(state, { type: "export_error", message: "导出已取消" });
+  expect(state.exportJob).toBeNull();
+  expect(state.exportError).toBe("导出已取消");
+  expect(state.exportResult).toMatchObject({ mp4: "index.mp4" }); // 失败不清掉上一次的结果
+});
+
 test("reset 后从 transcript 重建（对账）", () => {
   const messages: AgentMessage[] = [
     { role: "user", content: "做一页落地页", timestamp: 1 },

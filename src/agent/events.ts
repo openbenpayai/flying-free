@@ -62,6 +62,20 @@ export type SessionEvent =
       durationMs: number;
       error?: string;
     }
+  /** 导出 job（UI 的「导出成片」与模型的 render_video 共用同一条管线） */
+  | { type: "export_progress"; phase: string; done: number; total: number; text: string }
+  | {
+      type: "export_done";
+      mp4: string;
+      width: number;
+      height: number;
+      fps: number;
+      durationMs: number;
+      totalFrames: number;
+      bytes: number;
+      warnings: string[];
+    }
+  | { type: "export_error"; message: string }
   | { type: "skill_loaded"; name: string; hash: string; via: "read_skill" | "gate" }
   | { type: "retry_scheduled"; attempt: number; delayMs: number; errorMessage: string }
   | { type: "retry_started"; attempt: number }

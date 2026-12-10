@@ -56,6 +56,7 @@ import {
   type ProjectSnapshot,
   type ProjectSummary,
 } from "./project.ts";
+import { ExportManager } from "./export.ts";
 import { HttpError, SessionRegistry, type SessionRegistryOptions } from "./registry.ts";
 import {
   defaultAppKeysFile,
@@ -86,6 +87,8 @@ export interface ServerConfig {
   settingsFile?: string;
   /** TTS / 联网搜索密钥文件；默认 `~/.flying-free/app-keys.json` */
   appKeysFile?: string;
+  /** 测试用：换掉导出实现（默认 `render/export.ts` 的 `exportVideo`） */
+  exportVideo?: typeof import("../render/export.ts").exportVideo;
   registry?: SessionRegistryOptions;
   keysFile?: string;
   skillsDir?: string;
@@ -634,6 +637,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
   const bindings = new WeakMap<Session, WorkflowBinding>();
   /** 同一项目目录共用一个 Workflow：状态是项目级的，多个会话各持一份会互相覆盖 */
   const workflows = new Map<string, Workflow>();
+  const exports = new ExportManager({ ...(options.exportVideo === undefined ? {} : { run: options.exportVideo }) });
 
   const attachWorkflow = async (session: Session, projectDir: string): Promise<WorkflowBinding> => {
     let workflow = workflows.get(projectDir);
@@ -797,6 +801,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         stage?: string;
         instruction?: string;
         draftId?: string;
+        canvas?: string;
         provider?: string;
         model?: string;
       };
@@ -825,7 +830,21 @@ export const createApp = (options: CreateAppOptions): Hono => {
           return runWorkflowAction(session, { type: body.type });
         case "select_draft":
           return runWorkflowAction(session, { type: "select_draft", draftId: String(body.draftId ?? "") });
-        case "start_export":
+        case "start_export": {
+          const binding = bindings.get(session);
+          if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
+          try {
+            const result = await exports.start(session, binding, {
+              ...(typeof body.canvas === "string" ? { canvas: body.canvas } : {}),
+            });
+            return json({ ok: true, jobId: result.jobId, stage: result.stage });
+          } catch (error) {
+            if (error instanceof WorkflowError) return json({ error: error.message }, error.status as 400);
+            return errorResponse(error);
+          }
+        }
+        case "cancel_export":
+          return exports.cancel(session.sessionId) ? json({ ok: true }) : json({ error: "没有正在进行的导出" }, 409);
         case "revert":
           return json({ error: `动作尚未实现：${body.type}` }, 501);
         default:

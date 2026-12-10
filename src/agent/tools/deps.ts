@@ -54,6 +54,8 @@ export interface ToolDeps {
   appKeys?: () => Promise<ServiceKeys>;
   net?: NetDeps;
   subagents?: SubagentRuntime;
+  /** 测试用：换掉导出实现（默认是 `render/export.ts` 的 `exportVideo`） */
+  exportVideo?: (options: any) => Promise<any>;
 }
 
 /** 我们的工具 = pi 的 AgentTool + 使用前必须读的技能名（beforeToolCall 兜底用）。 */

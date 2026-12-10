@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import { obj } from "@earendil-works/pi-schema";
+import { obj, str } from "@earendil-works/pi-schema";
 import type { SessionEvent } from "../agent/events.ts";
 import { Session } from "../agent/session.ts";
 import type { StudioTool } from "../agent/tools/deps.ts";
@@ -33,7 +33,18 @@ const harness = async (initialStage: Stage = "brief", buildDetails: unknown = { 
   const models = createModels();
   models.setProvider(faux.provider);
   const calls: string[] = [];
+  const writeFile: StudioTool<any> = {
+    name: "write_file",
+    label: "write_file",
+    description: "x",
+    parameters: obj({ path: str({}), content: str({}) }),
+    execute: async (_id, params) => {
+      calls.push(`write_file:${params.path}`);
+      return { content: [{ type: "text", text: "已写入" }], details: { path: params.path, bytes: String(params.content).length, created: true } };
+    },
+  };
   const tools = [
+    writeFile,
     stubTool("build_page", buildDetails, calls),
     stubTool("save_drafts", {}, calls),
     stubTool("render_video", { mp4: "index.mp4", durationMs: 1000 }, calls),
@@ -198,6 +209,7 @@ test("全流程：confirm → select_draft → build_page 通过自动进入 rev
   await h.binding.settled();
 
   assert.deepEqual(h.calls, ["save_drafts", "build_page"]);
+  assert.equal(h.calls.filter((call) => call.startsWith("write_file")).length, 0);
   assert.equal(h.binding.workflow.state.stage, "revise");
   assert.equal((await readStateFile(h.projectDir))?.stage, "revise");
 
@@ -401,4 +413,61 @@ test("run 被中止：状态、transcript 的 note 与阶段指令仍然一致�
   await session.close();
   const again = await Workflow.load(h.projectDir, { transcript: [] });
   assert.equal(again.state.stage, "directions");
+});
+
+/* ───────── 导出 ───────── */
+
+test("start_export：只落 note、换阶段指令，不产生 user 消息、不开 run", async () => {
+  const h = await harness("revise");
+  const before = h.session.messages.length;
+  const result = await h.binding.runAction({ type: "start_export" }, { key: "export:1:start" });
+  await h.binding.settled();
+
+  assert.equal(result.stage, "deliver");
+  // 只多了两条 note 和一份新的阶段指令：没有 user 消息
+  assert.equal(h.session.messages.length, before + 3);
+  assert.equal(notesOf(h.session.messages).length, 2);
+  assert.ok(!h.session.messages.some((message) => message.role === "user"));
+  assert.deepEqual(notesOf(h.session.messages).map((note) => note.meta), [
+    { type: "action", action: "start_export" },
+    { type: "stage_changed", from: "revise", to: "deliver", reason: "export_requested" },
+  ]);
+  assert.match(stageSections(h.session.messages).at(-1) ?? "", /当前阶段：交付/);
+  assert.equal(h.events.filter((event) => event.type === "run_start").length, 0);
+});
+
+test("binding.observe：导出完成回到修改，落迁移 note 并换指令；重复投递不重复迁移", async () => {
+  const h = await harness("revise");
+  await h.binding.runAction({ type: "start_export" }, { key: "export:2:start" });
+  const first = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "index.mp4", durationMs: 3000 });
+  assert.equal(first?.to, "revise");
+  const again = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "index.mp4", durationMs: 3000 });
+  assert.equal(again, null);
+  await h.binding.settled();
+
+  assert.equal(h.binding.workflow.state.stage, "revise");
+  assert.equal(h.binding.workflow.state.lastExport?.mp4, "index.mp4");
+  const stages = notesOf(h.session.messages)
+    .map((note) => note.meta as { type: string; to?: string })
+    .filter((meta) => meta.type === "stage_changed")
+    .map((meta) => meta.to);
+  assert.deepEqual(stages, ["deliver", "revise"]);
+  assert.match(stageSections(h.session.messages).at(-1) ?? "", /当前阶段：修改/);
+});
+
+test("binding.observe：导出失败也回到修改", async () => {
+  const h = await harness("generate");
+  await h.binding.runAction({ type: "start_export" }, { key: "export:3:start" });
+  const transition = await h.binding.observe({ kind: "export_error", key: "export:3:error" });
+  assert.equal(transition?.to, "revise");
+  assert.equal(h.binding.workflow.state.lastExport, undefined);
+});
+
+test("手写 index.html：生成阶段 write_file 成功后自动进入修改", async () => {
+  const h = await harness("generate");
+  h.faux.setResponses([fauxAssistantMessage([fauxToolCall("write_file", { path: "index.html", content: "<!doctype html>" })]), fauxAssistantMessage("写好了")]);
+  await h.session.send("出第一版");
+  await idle(h.session);
+  await h.binding.settled();
+  assert.equal(h.binding.workflow.state.stage, "revise");
 });

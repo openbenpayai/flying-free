@@ -137,6 +137,20 @@ export type SessionEvent =
   | { type: "run_end"; stopReason: StopReason; usage: UsageTotals }
   | { type: "summary"; covers: { fromSeq: number; toSeq: number }; keepTail: number }
   | { type: "stage_changed"; stage: string }
+  /** 导出 job（UI 的「导出成片」与模型的 render_video 共用同一条管线） */
+  | { type: "export_progress"; phase: string; done: number; total: number; text: string }
+  | {
+      type: "export_done";
+      mp4: string;
+      width: number;
+      height: number;
+      fps: number;
+      durationMs: number;
+      totalFrames: number;
+      bytes: number;
+      warnings: string[];
+    }
+  | { type: "export_error"; message: string }
   /** 子代理（spawn_subagents）：每个子任务一对事件，归属于父工具卡片 */
   | { type: "subagent_start"; parentToolCallId: string; index: number; label: string }
   | {

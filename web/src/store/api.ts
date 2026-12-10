@@ -126,6 +126,13 @@ export const api = {
       body: JSON.stringify({ type: "set_stage", stage, instruction }),
     }),
 
+  /** 导出成片（headless Chrome + ffmpeg）。阶段不对 409、正在导出 409、没有 index.html 404；进度走 SSE。 */
+  startExport: (id: string, canvas?: string): Promise<{ ok: boolean; jobId: string; stage: string }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "start_export", ...(canvas ? { canvas } : {}) }) }),
+
+  cancelExport: (id: string): Promise<{ ok: boolean }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "cancel_export" }) }),
+
   /** 阶段动作：确认需求 / 选定方向 / 再来一批。阶段不对返回 409（`request` 会抛带服务端文案的错）。 */
   workflowAction: (id: string, action: WorkflowActionBody): Promise<{ ok: boolean; stage: string }> =>
     request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify(action) }),

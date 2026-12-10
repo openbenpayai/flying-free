@@ -137,12 +137,14 @@ export interface Transition {
   at: number;
 }
 
-/** 本轮实现的 UI 动作。`start_export` / `revert` 依赖导出与快照，见设计稿 §8。 */
+/** 本轮实现的 UI 动作。`revert` 依赖快照，见设计稿 §8。 */
 export type WorkflowAction =
   | { type: "confirm_brief" }
   | { type: "skip_brief" }
   | { type: "select_draft"; draftId: string }
-  | { type: "request_more_directions" };
+  | { type: "request_more_directions" }
+  /** 导出成片：**不过模型**（不产生 user 消息），只落 note + 换阶段指令；导出 job 由 server 起 */
+  | { type: "start_export" };
 
 export type WorkflowSignal =
   | { kind: "tool_end"; key: string; toolName: string; isError: boolean; details?: unknown }
@@ -166,7 +168,7 @@ export class WorkflowError extends Error {
 }
 
 export interface ApplyResult {
-  /** 要追加到 transcript 的 user 消息（模型需要知道用户做了什么） */
+  /** 要追加到 transcript 的 user 消息（模型需要知道用户做了什么）；空串 = 不过模型 */
   userText: string;
   /** 动作审计 note */
   note: { text: string; meta: NoteMeta };
@@ -279,6 +281,8 @@ const actionLabel = (action: WorkflowAction): string => {
       return `我选方向 ${action.draftId}。`;
     case "request_more_directions":
       return "这批方向都不合适，请再来一批。";
+    case "start_export":
+      return ""; // 导出不过模型：没有 user 消息
   }
 };
 
@@ -370,6 +374,12 @@ export class Workflow {
           if (ok && state.stage === "generate") return this.move("revise", "first_page_built", now);
           return null;
         }
+        // 没有 build_page 时，第一版页面是 agent 手写的 index.html：写出来就算「生成」完成
+        if ((signal.toolName === "write_file" || signal.toolName === "edit_file") && state.stage === "generate") {
+          const path = isRecord(signal.details) ? signal.details.path : undefined;
+          if (path === "index.html") return this.move("revise", "first_page_built", now);
+          return null;
+        }
         if (signal.toolName === "render_video") {
           if (state.stage !== "deliver") return null;
           const details = isRecord(signal.details) ? signal.details : {};
@@ -409,6 +419,9 @@ export class Workflow {
         state.runsInStage += 1;
         state.draftsReady = false;
         return null;
+      case "start_export":
+        // 已经在交付中（同一个导出 job 重复触发）不再迁移
+        return state.stage === "deliver" ? null : this.move("deliver", "export_requested", now);
     }
   }
 
@@ -443,6 +456,12 @@ export class Workflow {
         break;
       case "request_more_directions":
         if (stage !== "directions") throw new WorkflowError(409, `只能在「方向」阶段要求再来一批，当前是「${this.spec.label}」`);
+        break;
+      case "start_export":
+        // 设计稿是 revise → deliver；没有 build_page 时页面可能在「生成」阶段就写好了，所以也放行
+        if (stage !== "revise" && stage !== "generate") {
+          throw new WorkflowError(409, `只能在「生成」或「修改」阶段导出（先有页面），当前是「${this.spec.label}」`);
+        }
         break;
       default:
         throw new WorkflowError(501, `动作尚未实现：${(action as { type: string }).type}`);
