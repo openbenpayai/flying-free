@@ -1,0 +1,94 @@
+{
+  "name": "flying-free",
+  "version": "0.1.0",
+  "private": true,
+  "description": "flying-free agent 内核：pi-agent-core + pi-ai 之上的薄装配（会话、压缩、提示词、工具）",
+  "license": "MIT",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
+    "test": "npm run test:agent && npm run test:web",
+    "test:agent": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
+    "test:web": "vitest run --config web/vitest.config.ts",
+    "test:web:watch": "vitest --config web/vitest.config.ts",
+    "cli": "node --experimental-strip-types src/agent/cli.ts",
+    "server": "node --experimental-strip-types src/server/index.ts",
+    "dev:server": "node --experimental-strip-types --watch src/server/index.ts",
+    "dev:web": "vite --config web/vite.config.ts",
+    "build": "vite build --config web/vite.config.ts",
+    "start": "npm run build && npm run server",
+    "electron:dev": "npm run desktop:check && npm run build && electron .",
+    "electron:attach": "FLYING_FREE_ELECTRON_DEV_URL=http://127.0.0.1:5173 electron .",
+    "dist:mac": "npm run desktop:check && npm run build && npm run desktop:deps && electron-builder --mac",
+    "desktop:deps": "node scripts/prepare-desktop-deps.mjs",
+    "desktop:check": "node scripts/check-desktop-runtime.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.6.0",
+    "@earendil-works/pi-ai": "1.6.0",
+    "@earendil-works/pi-schema": "1.6.0",
+    "@hono/node-server": "2.1.11",
+    "hono": "5.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.14",
+    "@types/node": "22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0",
+    "jsdom": "^31.0.1",
+    "typescript": "5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "com.openbenpayai.flying-free",
+    "productName": "flying-free",
+    "directories": {
+      "output": "release"
+    },
+    "npmRebuild": false,
+    "asar": false,
+    "afterSign": "scripts/after-sign-adhoc.cjs",
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "web/dist/**/*",
+      "package.json",
+      "!**/*.test.ts",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "build-desktop/node_modules",
+        "to": "app/node_modules"
+      }
+    ],
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "electron/icon.icns",
+      "artifactName": "flying-free-arm64.dmg",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "electron/entitlements.mac.plist",
+      "entitlementsInherit": "electron/entitlements.mac.plist"
+    }
+  }
+}

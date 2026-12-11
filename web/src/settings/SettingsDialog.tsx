@@ -1,0 +1,775 @@
+/**
+ * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 插件 / 密钥 五个分区。
+ *
+ * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
+ * - 模型：用户自己配的 LLM 端点（地址 + 模型 id + 密钥），就地管理；**不展示能力 / 费用**；
+ * - 密钥：只管 TTS / 联网搜索（app-keys.json）——LLM 的密钥跟着端点走，在「模型」分区配；
+ * - 子代理：说明 + 开关（spawn_subagents）；插件：内核还没有对应机制，保留入口并标注未接入。
+ */
+import { useEffect, useRef, useState, type JSX } from "react";
+import {
+  IconBot,
+  IconCheck,
+  IconChip,
+  IconClose,
+  IconKey,
+  IconPlug,
+  IconPlus,
+  IconSliders,
+} from "../common/icons.tsx";
+import { THEMES } from "../data/themes.ts";
+import type { EndpointInput } from "../store/api.ts";
+import { useStudioStore } from "../store/studioStore.ts";
+import type { EndpointInfo } from "../store/protocol.ts";
+import { useUiStore, type SettingsTab } from "../store/uiStore.ts";
+
+const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
+  { id: "general", label: "常规", icon: <IconSliders size={15} /> },
+  { id: "models", label: "模型", icon: <IconChip size={15} /> },
+  { id: "agents", label: "子代理", icon: <IconBot size={15} /> },
+  { id: "plugins", label: "插件", icon: <IconPlug size={15} /> },
+  { id: "keys", label: "密钥", icon: <IconKey size={15} /> },
+];
+
+/** 选择器里不能用 `?? []`：每次都是新引用，zustand 会判定状态一直在变 → 无限重渲染。 */
+const NO_DISABLED: string[] = [];
+
+const Switch = ({ on, onToggle, label }: { on: boolean; onToggle: () => void; label: string }): JSX.Element => (
+  <button className={`switch${on ? " is-on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={onToggle}>
+    <i />
+  </button>
+);
+
+/* ───────── 常规 ───────── */
+
+const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: string) => void }): JSX.Element => {
+  const enterSend = useUiStore((state) => state.enterSend);
+  const setEnterSend = useUiStore((state) => state.setEnterSend);
+  const expandThinking = useUiStore((state) => state.expandThinking);
+  const cacheMissHint = useUiStore((state) => state.cacheMissHint);
+  const powerShell = useUiStore((state) => state.powerShell);
+  const toggleSwitch = useUiStore((state) => state.toggleSwitch);
+  const locale = useUiStore((state) => state.locale);
+  const setLocale = useUiStore((state) => state.setLocale);
+  const pushRegistered = useUiStore((state) => state.pushRegistered);
+  const registerPush = useUiStore((state) => state.registerPush);
+  const showToast = useUiStore((state) => state.showToast);
+
+  const tools = useStudioStore((state) => state.tools);
+  const disabledTools = useStudioStore((state) => state.settings?.disabledTools ?? NO_DISABLED);
+  const toggleTool = useStudioStore((state) => state.toggleTool);
+  const studioToast = useStudioStore((state) => state.showToast);
+
+  return (
+    <div className="settings-page" data-settings-page="general">
+      <section className="settings-group">
+        <h3>外观</h3>
+        <p className="settings-note">主题会立刻应用到整个创作台。</p>
+        <div className="theme-grid" id="themeGrid" role="radiogroup" aria-label="外观">
+          {THEMES.map((item) => (
+            <button
+              key={item.id}
+              className={`theme-tile${theme === item.id ? " is-active" : ""}`}
+              role="radio"
+              aria-checked={theme === item.id}
+              data-theme-pick={item.id}
+              onClick={() => onPickTheme(item.id)}
+            >
+              {item.id === "auto" ? (
+                <span className="theme-swatch" style={{ background: "var(--bg-panel)" }}>
+                  <span className="bar" style={{ background: "#ffffff", border: "1px solid rgba(128,128,128,.3)" }} />
+                  <span className="bar" style={{ background: "#1a1a1a" }} />
+                </span>
+              ) : (
+                <span className="theme-swatch" data-theme={item.id} style={{ background: "var(--bg-panel)" }}>
+                  <span className="bar" style={{ background: "var(--bg)", border: "1px solid var(--border)" }} />
+                  <span className="chip" style={{ background: "var(--accent)" }} />
+                </span>
+              )}
+              <span className="theme-name">
+                {item.name}
+                <IconCheck size={13} className="check" />
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>创作台</h3>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>发送按键</b>
+              <span>输入提示词时用哪个组合键发送</span>
+            </div>
+            <div className="seg" id="enterSendSeg">
+              <button
+                data-enter-send="enter"
+                className={enterSend === "enter" ? "is-active" : undefined}
+                onClick={() => {
+                  setEnterSend("enter");
+                  showToast("发送按键：Enter");
+                }}
+              >
+                Enter
+              </button>
+              <button
+                data-enter-send="ctrl"
+                className={enterSend === "ctrl" ? "is-active" : undefined}
+                onClick={() => {
+                  setEnterSend("ctrl");
+                  showToast("发送按键：Ctrl/Cmd + Enter");
+                }}
+              >
+                Ctrl/Cmd + Enter
+              </button>
+            </div>
+          </div>
+          <div className="settings-row">
+            <div>
+              <b>默认展开思考块</b>
+              <span>新会话里模型的思考过程默认展开</span>
+            </div>
+            <Switch on={expandThinking} onToggle={() => toggleSwitch("expandThinking")} label="默认展开思考块" />
+          </div>
+          <div className="settings-row">
+            <div>
+              <b>缓存未命中提示</b>
+              <span>会话因缓存失效变慢时给出提示</span>
+            </div>
+            <Switch on={cacheMissHint} onToggle={() => toggleSwitch("cacheMissHint")} label="缓存未命中提示" />
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>内置工具</h3>
+        <p className="settings-note">停用的工具不会出现在新会话的工具声明里；保存到本机设置。</p>
+        <div className="tool-chips" id="toolChips">
+          {tools.map((tool) => {
+            const on = !disabledTools.includes(tool.name);
+            return (
+              <button
+                key={tool.name}
+                className={`tool-chip${on ? " is-on" : ""}`}
+                aria-pressed={on}
+                title={tool.description}
+                onClick={() => {
+                  void toggleTool(tool.name, !on)
+                    .then(() => studioToast(`${tool.name}：${!on ? "已启用" : "已停用"}`))
+                    .catch((error: unknown) => studioToast(error instanceof Error ? error.message : "保存失败"));
+                }}
+              >
+                {tool.name}
+              </button>
+            );
+          })}
+          {tools.length === 0 ? <span className="settings-note">正在读取工具列表…</span> : null}
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>Shell 工具</h3>
+        <p className="settings-note">当前内核没有 shell 工具，这个开关只是记在本机偏好里。</p>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>使用 PowerShell 替代 Bash</b>
+              <span>仅在 Windows 上生效</span>
+            </div>
+            <Switch on={powerShell} onToggle={() => toggleSwitch("powerShell")} label="PowerShell" />
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>后台推送</h3>
+        <p className="settings-note">会话在后台完成时发送通知。iPhone 需先将本站添加到主屏幕（iOS 16.4+）。</p>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>推送通知</b>
+              <span id="pushStatus" style={pushRegistered ? { color: "var(--success)" } : undefined}>
+                {pushRegistered ? "✅ 推送已注册，后台通知就绪。" : "尚未注册"}
+              </span>
+            </div>
+            <button className="btn" id="pushBtn" onClick={registerPush}>
+              注册推送
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>语言</h3>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>界面语言</b>
+              <span>界面文案目前只有简体中文</span>
+            </div>
+            <div className="seg" id="localeSeg">
+              {(
+                [
+                  ["zh-CN", "简体中文"],
+                  ["zh-TW", "繁體中文"],
+                  ["en", "English"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  data-locale={id}
+                  className={locale === id ? "is-active" : undefined}
+                  onClick={() => {
+                    setLocale(id);
+                    showToast(`界面语言 ${label}（文案尚未本地化）`);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};
+
+/* ───────── 模型：用户自己配的 LLM 端点 ───────── */
+
+interface EndpointForm {
+  name: string;
+  baseUrl: string;
+  modelId: string;
+  apiKey: string;
+}
+
+const EMPTY_FORM: EndpointForm = { name: "", baseUrl: "", modelId: "", apiKey: "" };
+
+const formOf = (endpoint: EndpointInfo): EndpointForm => ({
+  name: endpoint.name ?? "",
+  baseUrl: endpoint.baseUrl,
+  modelId: endpoint.modelId,
+  apiKey: "",
+});
+
+/** 一个端点的表单：新增时是空表单，编辑时带上原值。密钥只发不收。 */
+const EndpointEditor = ({
+  endpoint,
+  onDone,
+}: {
+  /** null = 新增 */
+  endpoint: EndpointInfo | null;
+  onDone: () => void;
+}): JSX.Element => {
+  const createEndpoint = useStudioStore((state) => state.createEndpoint);
+  const updateEndpoint = useStudioStore((state) => state.updateEndpoint);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  const [form, setForm] = useState<EndpointForm>(() => (endpoint ? formOf(endpoint) : EMPTY_FORM));
+  /** 编辑时勾了"清除密钥"：留空不再是保留，而是清掉（本地 keyless 端点） */
+  const [clearKey, setClearKey] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const patch = (key: keyof EndpointForm, value: string): void =>
+    setForm((current) => ({ ...current, [key]: value }));
+
+  const submit = (): void => {
+    setBusy(true);
+    setError(null);
+    const input: EndpointInput = {
+      baseUrl: form.baseUrl.trim(),
+      modelId: form.modelId.trim(),
+      ...(form.name.trim() ? { name: form.name.trim() } : {}),
+      // 留空 = 保留已保存的密钥（编辑）/ 不设密钥（新增）；勾了清除才发空串
+      ...(clearKey ? { apiKey: "" } : form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+    };
+    void (async () => {
+      try {
+        if (endpoint) await updateEndpoint(endpoint.id, input);
+        else await createEndpoint(input);
+        showToast(endpoint ? "端点已保存" : "端点已添加");
+        onDone();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  const id = endpoint ? `endpoint-${endpoint.id}` : "endpoint-new";
+  return (
+    <div className="endpoint-editor" data-endpoint-editor={endpoint?.id ?? "new"}>
+      <div className="field-grid">
+        <div className="field">
+          <label htmlFor={`${id}-name`}>名称（可选）</label>
+          <input
+            id={`${id}-name`}
+            value={form.name}
+            placeholder="例如 DeepSeek"
+            spellCheck={false}
+            onChange={(event) => patch("name", event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor={`${id}-model`}>模型 id</label>
+          <input
+            id={`${id}-model`}
+            value={form.modelId}
+            placeholder="例如 deepseek-chat"
+            spellCheck={false}
+            onChange={(event) => patch("modelId", event.target.value)}
+          />
+        </div>
+        <div className="field is-wide">
+          <label htmlFor={`${id}-url`}>接口地址（OpenAI 兼容）</label>
+          <input
+            id={`${id}-url`}
+            value={form.baseUrl}
+            placeholder="例如 https://api.deepseek.com/v1"
+            spellCheck={false}
+            onChange={(event) => patch("baseUrl", event.target.value)}
+          />
+        </div>
+        <div className="field is-wide">
+          <label htmlFor={`${id}-key`}>API 密钥</label>
+          <input
+            id={`${id}-key`}
+            type="password"
+            value={form.apiKey}
+            disabled={clearKey}
+            placeholder={
+              endpoint?.key.set ? `已保存（${endpoint.key.hint}）— 留空则保留` : "粘贴密钥；本地端点可留空"
+            }
+            spellCheck={false}
+            onChange={(event) => patch("apiKey", event.target.value)}
+          />
+          <span className="hint">密钥只写入本机 keys.json，接口不会回传。</span>
+          {endpoint?.key.set ? (
+            <label className="endpoint-clear-key">
+              <input
+                type="checkbox"
+                checked={clearKey}
+                onChange={(event) => setClearKey(event.target.checked)}
+              />
+              <span>清除已保存的密钥（本地端点不需要鉴权时用）</span>
+            </label>
+          ) : null}
+        </div>
+      </div>
+      <div className="detail-foot">
+        <button className="btn btn-sm" disabled={busy} onClick={onDone}>
+          取消
+        </button>
+        <span className="spacer" />
+        {error ? <span className="saved is-error">{error}</span> : null}
+        <button
+          className="btn btn-primary"
+          data-endpoint-save
+          disabled={busy || !form.baseUrl.trim() || !form.modelId.trim()}
+          onClick={submit}
+        >
+          {endpoint ? "保存" : "添加"}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const ModelsPage = (): JSX.Element => {
+  const endpoints = useStudioStore((state) => state.endpoints);
+  const models = useStudioStore((state) => state.models);
+  const settings = useStudioStore((state) => state.settings);
+  const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
+  const deleteEndpoint = useStudioStore((state) => state.deleteEndpoint);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  /** 正在编辑的端点 id；`"new"` = 新增；null = 都收起 */
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+
+  const remove = (endpoint: EndpointInfo): void => {
+    setRemoving(endpoint.id);
+    void deleteEndpoint(endpoint.id)
+      .then(() => showToast(`已删除 ${endpoint.name ?? endpoint.modelId}`))
+      .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "删除失败"))
+      .finally(() => setRemoving(null));
+  };
+
+  return (
+    <div className="settings-page" data-settings-page="models">
+      <section className="settings-group">
+        <h3>LLM 端点</h3>
+        <p className="settings-note">
+          模型完全由你自己配：填接口地址与模型 id，保存后新会话就能用。密钥只存在本机 keys.json，接口不会回传。
+        </p>
+        <div className="endpoint-list" id="endpointList">
+          {endpoints.map((endpoint) => (
+            <div className="endpoint-item" data-endpoint={endpoint.id} key={endpoint.id}>
+              {editing === endpoint.id ? (
+                <EndpointEditor endpoint={endpoint} onDone={() => setEditing(null)} />
+              ) : (
+                <div className="endpoint-row">
+                  <div className="endpoint-main">
+                    <b>{endpoint.name ?? endpoint.modelId}</b>
+                    <span>
+                      {endpoint.modelId} · {endpoint.baseUrl}
+                    </span>
+                  </div>
+                  <span className={`key-state${endpoint.key.set ? " is-set" : ""}`}>
+                    {endpoint.key.set ? `已保存（${endpoint.key.hint}）` : "无密钥"}
+                  </span>
+                  <button className="btn btn-sm" data-endpoint-manage={endpoint.id} onClick={() => setEditing(endpoint.id)}>
+                    管理
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    data-endpoint-remove={endpoint.id}
+                    disabled={removing === endpoint.id}
+                    onClick={() => remove(endpoint)}
+                  >
+                    删除
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+          {endpoints.length === 0 ? (
+            <p className="settings-note" data-endpoint-empty>
+              还没有端点。点下面的「添加端点」配第一个。
+            </p>
+          ) : null}
+        </div>
+        {editing === "new" ? (
+          <EndpointEditor endpoint={null} onDone={() => setEditing(null)} />
+        ) : (
+          <button className="btn btn-sm" id="endpointAdd" onClick={() => setEditing("new")}>
+            <IconPlus size={13} />
+            <span>添加端点</span>
+          </button>
+        )}
+      </section>
+
+      <section className="settings-group">
+        <h3>默认模型</h3>
+        <p className="settings-note">新会话使用；可用模型共 {models.length} 个。</p>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>新会话使用</b>
+              <span>
+                {settings?.defaultModel
+                  ? `${settings.defaultModel.provider} / ${settings.defaultModel.model}`
+                  : "自动（第一个可用模型）"}
+              </span>
+            </div>
+            <div className="seg" id="defaultModelSeg">
+              {models.slice(0, 4).map((model) => (
+                <button
+                  key={`${model.provider}:${model.id}`}
+                  className={settings?.defaultModel?.model === model.id ? "is-active" : undefined}
+                  onClick={() => {
+                    void setDefaultModel(model.provider, model.id)
+                      .then(() => showToast(`默认模型：${model.name}`))
+                      .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "保存失败"));
+                  }}
+                >
+                  {model.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+};
+
+/* ───────── 子代理 / 插件：未接入 ───────── */
+
+const NotWiredPage = ({ kind }: { kind: "plugins" }): JSX.Element => (
+  <div className="settings-page" data-settings-page={kind}>
+    <section className="settings-group">
+      <h3>插件</h3>
+      <p className="settings-note" id={`${kind}Note`}>
+        当前内核还没有插件机制，这个分区未接入。
+      </p>
+      <div className="blank">
+        <div>
+          <p>未接入</p>
+        </div>
+      </div>
+    </section>
+  </div>
+);
+
+/* ───────── 子代理：说明 + 开关（开关就是「常规 › 内置工具」里的 spawn_subagents） ───────── */
+
+const AgentsPage = (): JSX.Element => {
+  const disabledTools = useStudioStore((state) => state.settings?.disabledTools ?? NO_DISABLED);
+  const toggleTool = useStudioStore((state) => state.toggleTool);
+  const showToast = useStudioStore((state) => state.showToast);
+  const on = !disabledTools.includes("spawn_subagents");
+
+  return (
+    <div className="settings-page" data-settings-page="agents">
+      <section className="settings-group">
+        <h3>并行子代理</h3>
+        <p className="settings-note" id="agentsNote">
+          agent 可以用 <code>spawn_subagents</code> 把互相独立的子任务（并行调研、并行出帧）同时交给几个子代理，
+          只把每个的结论摘要带回对话，省上下文。对话里会显示子任务条：名字 · 状态 · 耗时。
+        </p>
+        <ul className="settings-list" id="agentsFacts">
+          <li>同时最多跑 3 个（agent 可调到 5），一次最多 8 个子任务。</li>
+          <li>子代理用当前会话的模型，只有读文件 / 联网工具；出帧类任务才可写文件。</li>
+          <li>子代理不能提问、不能再起子代理；点「停止」会一起取消。</li>
+          <li>每个子代理的完整记录在会话目录的 <code>sub/</code> 下，不进主对话。</li>
+        </ul>
+        <label className="settings-row">
+          <input
+            type="checkbox"
+            id="agentsToggle"
+            checked={on}
+            onChange={() =>
+              void toggleTool("spawn_subagents", !on).catch((cause: unknown) =>
+                showToast(cause instanceof Error ? cause.message : "保存失败"),
+              )
+            }
+          />
+          <span>允许 agent 使用并行子代理</span>
+        </label>
+      </section>
+    </div>
+  );
+};
+
+/* ───────── 密钥 ───────── */
+
+const KeysPage = (): JSX.Element => {
+  const appKeys = useStudioStore((state) => state.appKeys);
+  const updateAppKeys = useStudioStore((state) => state.updateAppKeys);
+  const showToast = useStudioStore((state) => state.showToast);
+
+  const [secrets, setSecrets] = useState<Record<string, string>>({ tts: "", search: "" });
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+
+  // 首次拿到掩码时把地址填进输入框（只初始化一次，之后以用户输入为准）
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => {
+    if (hydrated || !appKeys) return;
+    setUrls({ tts: appKeys.ttsUrl, search: appKeys.webSearchUrl });
+    setHydrated(true);
+  }, [appKeys, hydrated]);
+
+  const saveGroup = (id: "tts" | "search"): void => {
+    const keyField = id === "tts" ? "ttsKey" : "webSearchKey";
+    const urlField = id === "tts" ? "ttsUrl" : "webSearchUrl";
+    const patch: Record<string, unknown> = { [urlField]: (urls[id] ?? "").trim() };
+    const secret = (secrets[id] ?? "").trim();
+    if (secret) patch[keyField] = secret;
+    setBusy(id);
+    setError(null);
+    void updateAppKeys(patch)
+      .then(() => {
+        setSecrets((current) => ({ ...current, [id]: "" }));
+        showToast("密钥已保存");
+      })
+      .catch((cause: unknown) =>
+        setError({ id, message: cause instanceof Error ? cause.message : String(cause) }),
+      )
+      .finally(() => setBusy(null));
+  };
+
+  const clearGroup = (id: "tts" | "search"): void => {
+    setBusy(id);
+    setError(null);
+    void updateAppKeys({ [id === "tts" ? "ttsKey" : "webSearchKey"]: "" })
+      .then(() => showToast("密钥已清除"))
+      .catch((cause: unknown) => setError({ id, message: cause instanceof Error ? cause.message : String(cause) }))
+      .finally(() => setBusy(null));
+  };
+
+  const groups = [
+    {
+      id: "tts" as const,
+      title: "TTS（视频朗读）",
+      state: appKeys?.ttsKey ?? { set: false },
+      placeholder: "例如 https://api.minimax.cn/v1/t2a_v2",
+      providersLabel: "常用 TTS 服务",
+      providersHint: "点击地址可填入上方「地址」框。密钥格式见各项标注。",
+      providers: [
+        { name: "MiniMax（国内）", url: "https://api.minimax.cn/v1/t2a_v2", fmt: "API Key" },
+        {
+          name: "阿里云 CosyVoice（百炼）",
+          url: "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer",
+          fmt: "DashScope API Key",
+        },
+        { name: "火山引擎（豆包）", url: "https://openspeech.bytedance.com/api/v1/tts", fmt: "appid:token" },
+        { name: "腾讯云", url: "https://tts.tencentcloudapi.com", fmt: "SecretId:SecretKey" },
+      ],
+    },
+    {
+      id: "search" as const,
+      title: "联网搜索",
+      state: appKeys?.webSearchKey ?? { set: false },
+      placeholder: "例如 https://api.bocha.cn/v1/web-search",
+      providersLabel: "常用联网搜索服务",
+      providersHint: "点击地址可填入上方「地址」框。密钥格式见各项标注。",
+      providers: [
+        { name: "博查 Bocha（国内）", url: "https://api.bocha.cn/v1/web-search", fmt: "API Key" },
+        { name: "Tavily", url: "https://api.tavily.com/search", fmt: "API Key" },
+        { name: "Serper（Google）", url: "https://google.serper.dev/search", fmt: "API Key" },
+      ],
+    },
+  ];
+
+  return (
+    <div className="settings-page" data-settings-page="keys">
+      <p className="settings-intro">
+        这里是 TTS 与联网搜索的 key + 地址，只存在本机 <code>~/.flying-free/app-keys.json</code>（0600）。
+        接口只回传"是否已保存"和末四位。LLM 的密钥跟着端点走，在「模型」分区配。
+      </p>
+
+      <section className="settings-group">
+        <h3>独立服务密钥</h3>
+        <p className="settings-note">
+          联网搜索已接入 agent（博查 / Tavily / Serper）；TTS 目前只适配 MiniMax，其它服务商先保存，适配后生效。
+        </p>
+        <div className="keys-grid" id="keysGrid">
+          {groups.map((group) => (
+            <div className="key-card" key={group.id}>
+              <div className="key-card-head">
+                <b>{group.title}</b>
+                <span className="spacer" />
+                {group.state.set ? (
+                  <span className="key-state is-set">已保存（{group.state.hint}）</span>
+                ) : (
+                  <span className="key-state">未保存</span>
+                )}
+              </div>
+              <div className="key-field">
+                <label>地址</label>
+                <input
+                  data-key-url-input={group.id}
+                  value={urls[group.id] ?? ""}
+                  placeholder={group.placeholder}
+                  spellCheck={false}
+                  onChange={(event) => setUrls((current) => ({ ...current, [group.id]: event.target.value }))}
+                />
+              </div>
+              <div className="key-field">
+                <label>API 密钥</label>
+                <input
+                  data-key-secret={group.id}
+                  type="password"
+                  value={secrets[group.id] ?? ""}
+                  placeholder={group.state.set ? `已保存（${group.state.hint}）— 输入新值可替换` : "粘贴密钥"}
+                  spellCheck={false}
+                  onChange={(event) => setSecrets((current) => ({ ...current, [group.id]: event.target.value }))}
+                />
+              </div>
+              <div className="key-actions">
+                <button className="btn btn-sm" disabled={busy === group.id || !group.state.set} onClick={() => clearGroup(group.id)}>
+                  清除
+                </button>
+                <span className="spacer" />
+                {error?.id === group.id ? <span className="saved is-error">{error.message}</span> : null}
+                <button className="btn btn-primary" disabled={busy === group.id} onClick={() => saveGroup(group.id)}>
+                  保存
+                </button>
+              </div>
+              <div className="providers">
+                <span className="providers-label">{group.providersLabel}</span>
+                {group.providers.map((provider) => (
+                  <button
+                    key={provider.url}
+                    className="provider"
+                    onClick={() => {
+                      setUrls((current) => ({ ...current, [group.id]: provider.url }));
+                      showToast("已填入地址");
+                    }}
+                  >
+                    <span>{provider.name}</span>
+                    <code>{provider.url}</code>
+                    <span className="fmt">{provider.fmt}</span>
+                  </button>
+                ))}
+                <span className="providers-hint">{group.providersHint}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+/* ───────── 壳 ───────── */
+
+export const SettingsDialog = ({
+  theme,
+  onPickTheme,
+}: {
+  theme: string;
+  onPickTheme: (id: string) => void;
+}): JSX.Element => {
+  const open = useUiStore((state) => state.settingsOpen);
+  const closeSettings = useUiStore((state) => state.closeSettings);
+  const tab = useUiStore((state) => state.settingsTab);
+  const setSettingsTab = useUiStore((state) => state.setSettingsTab);
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [tab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") closeSettings();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, closeSettings]);
+
+  return (
+    <div className={`sheet${open ? " is-open" : ""}`} id="settings" role="dialog" aria-modal="true" aria-label="设置">
+      <div className="sheet-backdrop" data-close-sheet="settings" onClick={closeSettings} />
+      <div className="sheet-panel settings-panel">
+        <div className="settings-head">
+          <b>设置</b>
+          <nav className="settings-tabs" id="settingsTabs" aria-label="设置分区">
+            {SETTINGS_TABS.map((item) => (
+              <button
+                key={item.id}
+                className={`settings-tab${tab === item.id ? " is-active" : ""}`}
+                data-settings-tab={item.id}
+                onClick={() => setSettingsTab(item.id)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+          <button className="icon-btn" data-close-sheet="settings" aria-label="关闭" onClick={closeSettings}>
+            <IconClose />
+          </button>
+        </div>
+
+        <div className="settings-body" ref={bodyRef}>
+          {tab === "general" ? <GeneralPage theme={theme} onPickTheme={onPickTheme} /> : null}
+          {tab === "models" ? <ModelsPage /> : null}
+          {tab === "agents" ? <AgentsPage /> : null}
+          {tab === "plugins" ? <NotWiredPage kind="plugins" /> : null}
+          {tab === "keys" ? <KeysPage /> : null}
+        </div>
+      </div>
+    </div>
+  );
+};

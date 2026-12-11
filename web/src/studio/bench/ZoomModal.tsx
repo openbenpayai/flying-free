@@ -1,0 +1,164 @@
+/**
+ * 放大预览（原型 `div.modal`）：同一份项目文件，放大到浮层里再看。
+ */
+import { useEffect, useRef, type JSX } from "react";
+import { IconClose } from "../../common/icons.tsx";
+import { projectFileUrl } from "../../store/api.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
+
+export const ZoomModal = (): JSX.Element => {
+  const open = useUiStore((state) => state.modalOpen);
+  const closeModal = useUiStore((state) => state.closeModal);
+  const canvasMode = useUiStore((state) => state.canvasMode);
+  const setCanvasMode = useUiStore((state) => state.setCanvasMode);
+  const canvas = useUiStore((state) => state.canvas);
+  const setCanvas = useUiStore((state) => state.setCanvas);
+  const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
+  const showToast = useUiStore((state) => state.showToast);
+
+  const projectId = useStudioStore((state) => state.project?.project.id ?? null);
+  const page = useStudioStore((state) => state.project?.page ?? null);
+  const video = useStudioStore((state) => state.project?.video ?? null);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef<HTMLDivElement>(null);
+
+  // 外框卡片贴着 16:9 的画面走（宽度由可用空间算），画面区不留白边；再按卡片宽度等比缩放 1280×720
+  useEffect(() => {
+    if (!open) return;
+    const stage = stageRef.current;
+    const card = cardRef.current;
+    const bar = barRef.current;
+    const view = viewRef.current;
+    const scale = scaleRef.current;
+    if (!stage || !card || !bar || !view || !scale) return;
+    const fit = (): void => {
+      const availableWidth = stage.clientWidth;
+      // 卡片 = 外框条 + 画面 + 上下边框；画面区要正好 16:9
+      const availableHeight = stage.clientHeight - bar.offsetHeight - 2;
+      if (!availableWidth || availableHeight <= 0) return;
+      card.style.width = `${Math.floor(Math.min(availableWidth, (availableHeight * 16) / 9))}px`;
+      const width = view.clientWidth;
+      const height = view.clientHeight;
+      if (!width || !height) return;
+      scale.style.transform = `scale(${Math.min(width / 1280, height / 720)})`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [open, canvasMode, canvas?.path]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") closeModal();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, closeModal]);
+
+  const target =
+    canvas ??
+    (canvasMode === "video" && video
+      ? { kind: "video" as const, path: video }
+      : page
+        ? { kind: "page" as const, path: page }
+        : null);
+  const isVideo = target?.kind === "video";
+  const src = projectId && target ? projectFileUrl(projectId, target.path) : "";
+
+  return (
+    <div className={`modal${open ? " is-open" : ""}`} id="modal" role="dialog" aria-modal="true" aria-label="放大预览">
+      <div className="modal-backdrop" id="modalBackdrop" onClick={closeModal} />
+      <div className="modal-panel">
+        <div className="modal-head">
+          <b id="modalTitle">{target?.path ?? "放大预览"}</b>
+          <span className="spacer" />
+          <div className="seg" id="modalSeg">
+            <span className="seg-item" title={page ? undefined : "还没有页面"}>
+              <button
+                data-canvas="page"
+                disabled={!page}
+                className={canvasMode === "page" ? "is-active" : undefined}
+                onClick={() => {
+                  setCanvasMode("page");
+                  if (page) setCanvas({ kind: "page", path: page });
+                }}
+              >
+                页面
+              </button>
+            </span>
+            <span className="seg-item" title={video ? undefined : "还没有成片，先在画布下方导出"}>
+              <button
+                data-canvas="video"
+                disabled={!video}
+                className={canvasMode === "video" ? "is-active" : undefined}
+                onClick={() => {
+                  setCanvasMode("video");
+                  if (video) setCanvas({ kind: "video", path: video });
+                }}
+              >
+                成片
+              </button>
+            </span>
+          </div>
+          <button className="icon-btn" id="modalClose" aria-label="关闭" onClick={closeModal}>
+            <IconClose />
+          </button>
+        </div>
+        <div className="modal-hint">
+          网页音频受浏览器自动播放限制，需要在页面上点一下才会出声；要直接有声请播放成片 mp4。
+        </div>
+        <div className="modal-body">
+          <div className="modal-stage" id="modalStage" ref={stageRef}>
+            <div className="frame" id="modalCard" ref={cardRef}>
+              <div className="frame-bar" ref={barRef}>
+                <div className="frame-dots">
+                  <i />
+                  <i />
+                  <i />
+                </div>
+                <div className="frame-url" id="modalUrl">
+                  {target?.path ?? ""}
+                </div>
+              </div>
+              <div className={`frame-view${isVideo ? "" : " is-page"}`} id="modalFrameView" ref={viewRef}>
+                <div className="frame-scale" id="modalScale" ref={scaleRef}>
+                  {open && target ? (
+                    isVideo ? (
+                      <video id="modalVideo" src={src} controls playsInline preload="metadata" />
+                    ) : (
+                      <iframe id="modalFrame" title="放大预览" scrolling="no" src={src} />
+                    )
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="player" id="modalPlayer">
+            <span className="player-count" id="modalCount">
+              {target?.path ?? ""}
+            </span>
+            <span className="spacer" />
+            <button
+              className="btn btn-sm btn-soft"
+              id="modalAskBtn"
+              onClick={() => {
+                setDraftPrompt("关于这一帧：");
+                closeModal();
+                showToast("已填入输入框");
+              }}
+            >
+              改这帧
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

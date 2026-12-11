@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          cache: npm
+
+      - run: npm ci
+
+      # tsc over both tsconfigs (src + web). The server runs as TypeScript
+      # source via --experimental-strip-types, so `erasableSyntaxOnly` mistakes
+      # (enums, namespaces, parameter properties) only show up here.
+      - run: npm run typecheck
+
+      # Agent kernel tests (node --test) + web tests (vitest).
+      - run: npm test
+
+      # The packaged desktop app ships web/dist; a broken Vite build must not
+      # reach a release build.
+      - run: npm run build

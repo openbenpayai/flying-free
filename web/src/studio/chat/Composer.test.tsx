@@ -1,0 +1,200 @@
+/**
+ * 输入台（`Composer.tsx`）：发送 / 停止、Enter 与 Ctrl+Enter 两种发送方式、输入法组字、模型选择（真实列表）。
+ *
+ * 会话链路用假 fetch / 假 EventSource，不碰网络。
+ */
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { Composer } from "./Composer.tsx";
+import { connectSession, json, settings, stubFetch } from "../../test/helpers.ts";
+import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { useUiStore } from "../../store/uiStore.ts";
+
+const textarea = (): HTMLTextAreaElement => screen.getByRole("textbox") as HTMLTextAreaElement;
+const sendButton = (): HTMLButtonElement => screen.getByRole("button", { name: /生成|停止/ }) as HTMLButtonElement;
+
+const seedModels = (patch: Record<string, unknown> = {}): void => {
+  act(() => {
+    useStudioStore.setState({
+      settings: settings() as never,
+      models: [
+        { provider: "anthropic", providerName: "Anthropic", id: "claude", name: "Claude", baseUrl: "https://api.anthropic.com", contextWindow: 200_000, maxTokens: 8192 },
+        { provider: "openai", providerName: "OpenAI", id: "gpt-5", name: "GPT-5", baseUrl: "https://api.openai.com/v1", contextWindow: 400_000, maxTokens: 128_000 },
+      ] as never,
+      loading: false,
+      ...patch,
+    });
+  });
+};
+
+describe("Composer", () => {
+  beforeEach(() => {
+    connectSession();
+    stubFetch(() => json({ ok: true, running: true }));
+  });
+
+  test("没连上后端（sessionId 为空、非草稿）时生成按钮禁用", () => {
+    useSessionStore.setState({ sessionId: null });
+    render(<Composer />);
+    expect(sendButton()).toBeDisabled();
+  });
+
+  test("草稿态首次生成：先建项目 + 建会话再发消息", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings() as never, drafting: true, project: null, projects: [], loading: false });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    const fetchMock = stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") {
+        return json({ project: { id: "p-new", title: "做一页咖啡落地页", archived: false, createdAt: 1, updatedAt: 1 }, workflow: { stage: "brief", completed: [], artifacts: {} }, page: null, video: null, research: null, drafts: null, files: [] });
+      }
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      if (String(url) === "/api/sessions" && init?.method === "POST") {
+        return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });
+      }
+      if (String(url) === "/api/sessions/s-new") return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", revision: 0, running: false, messages: [], pendingChoices: [] });
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    await user.type(textarea(), "做一页咖啡落地页");
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls).toContain("/api/projects");
+    expect(urls.some((url) => url.endsWith("/messages"))).toBe(true);
+    expect(useStudioStore.getState().settings?.projectId).toBe("p-new");
+  });
+
+  test("空文本不能发送；输入后按钮可用，Enter 发送并清空输入框", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ ok: true, running: true }));
+    render(<Composer />);
+
+    expect(sendButton()).toBeDisabled();
+    await user.type(textarea(), "做一页落地页");
+    expect(sendButton()).toBeEnabled();
+
+    await user.keyboard("{Enter}");
+
+    // 乐观发送：消息立刻上屏（pending）
+    const state = useSessionStore.getState();
+    expect(state.items).toHaveLength(1);
+    expect(state.items[0]).toMatchObject({ kind: "user", text: "做一页落地页", pending: true });
+    expect(textarea().value).toBe("");
+
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    expect(call).toBeDefined();
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "做一页落地页", policy: "followUp" });
+  });
+
+  test("Shift + Enter 只换行，不发送", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "第一行");
+    await user.keyboard("{Shift>}{Enter}{/Shift}");
+    await user.type(textarea(), "第二行");
+
+    expect(useSessionStore.getState().items).toHaveLength(0);
+    expect(textarea().value).toBe("第一行\n第二行");
+  });
+
+  test("输入法组字中的 Enter 不发送", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "ni");
+    textarea().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+
+    expect(useSessionStore.getState().items).toHaveLength(0);
+    expect(textarea().value).toBe("ni");
+  });
+
+  test("发送按键切到 Ctrl/Cmd + Enter：裸 Enter 换行，带修饰键才发送", async () => {
+    const user = userEvent.setup();
+    useUiStore.getState().setEnterSend("ctrl");
+    render(<Composer />);
+
+    expect(screen.getByText("Ctrl/Cmd + Enter 发送")).toBeInTheDocument();
+    expect(textarea().placeholder).toContain("Ctrl/Cmd + Enter");
+
+    await user.type(textarea(), "a");
+    await user.keyboard("{Enter}");
+    expect(useSessionStore.getState().items).toHaveLength(0);
+
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(useSessionStore.getState().items).toHaveLength(1);
+  });
+
+  test("运行中按钮变「停止」，点它走 abort 而不是发送", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubFetch(() => json({ ok: true }));
+    useSessionStore.setState({ running: true });
+    render(<Composer />);
+
+    expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /停止/ }));
+
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    expect(urls.some((url) => url.endsWith("/abort"))).toBe(true);
+    expect(urls.some((url) => url.endsWith("/messages"))).toBe(false);
+  });
+
+  test("建议 chip 填入文案：追加到已有内容后面并聚焦", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "补充：");
+    // 外部写 draftPrompt（Hero 的 chip / 预览的「改这帧」）→ Composer 的 effect 消费掉
+    act(() => {
+      useUiStore.getState().setDraftPrompt("做一页落地页");
+    });
+
+    expect(textarea().value).toBe("做一页落地页 补充：");
+    expect(useUiStore.getState().draftPrompt).toBe(null);
+  });
+
+  test("模型按钮显示可用模型，点开列出全部并写默认模型", async () => {
+    const user = userEvent.setup();
+    seedModels();
+    const fetchMock = stubFetch(() => json(settings({ defaultModel: { provider: "openai", model: "gpt-5" } })));
+    render(<Composer />);
+
+    expect(screen.getByText("Claude")).toBeInTheDocument();
+    await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
+
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(2);
+    expect(options[0]).toHaveAttribute("aria-selected", "true");
+
+    await user.click(options[1] as HTMLElement);
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/settings" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ defaultModel: { provider: "openai", model: "gpt-5" } });
+    expect(useStudioStore.getState().toast).toBe("默认模型：GPT-5");
+  });
+
+  test("没有可用模型：提示去配置模型", async () => {
+    const user = userEvent.setup();
+    seedModels({ models: [] });
+    render(<Composer />);
+
+    expect(screen.getByText("未配置模型")).toBeInTheDocument();
+    await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
+    expect(screen.getByText("还没有可用的模型")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "去配置模型" }));
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe("models");
+  });
+
+  test("会话换了模型后按钮跟着变", () => {
+    seedModels();
+    useSessionStore.setState({ model: "gpt-5" });
+    render(<Composer />);
+    expect(screen.getByText("GPT-5")).toBeInTheDocument();
+  });
+});

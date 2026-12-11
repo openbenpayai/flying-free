@@ -1,0 +1,211 @@
+/**
+ * REST 客户端。所有请求都走同源 `/api`（dev 由 Vite 代理，生产由 Hono 自己托管）。
+ *
+ * 401 统一拦截跳登录（front-design-v0 §6）——当前后端没有鉴权，这里只是留好口子。
+ */
+import type {
+  AppSettings,
+  Bootstrap,
+  CreatedSession,
+  DirListing,
+  Drafts,
+  EndpointInfo,
+  MaskedAppKeys,
+  ModelInfo,
+  ProjectSnapshot,
+  ProjectSummary,
+  SessionSnapshot,
+  WorkflowActionBody,
+} from "./protocol.ts";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+let onUnauthorized: (() => void) | undefined;
+
+/** 注册 401 的统一处理（App 里跳登录）。 */
+export const setUnauthorizedHandler = (handler: (() => void) | undefined): void => {
+  onUnauthorized = handler;
+};
+
+const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    });
+  } catch (error) {
+    // 网络层失败：结果不明，不能当成功也不能自动重发
+    throw new ApiError(0, error instanceof Error ? error.message : "网络请求失败");
+  }
+  if (response.status === 401) {
+    onUnauthorized?.();
+    throw new ApiError(401, "未登录");
+  }
+  const text = await response.text();
+  const body: unknown = text ? safeParse(text) : undefined;
+  if (!response.ok) {
+    const message =
+      body && typeof body === "object" && "error" in body && typeof body.error === "string"
+        ? body.error
+        : `请求失败（${response.status}）`;
+    throw new ApiError(response.status, message);
+  }
+  return body as T;
+};
+
+const safeParse = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
+export interface CreateSessionInput {
+  projectId?: string;
+  projectDir?: string;
+  provider?: string;
+  model?: string;
+  /** 接回指定的会话（服务端从内存 / 磁盘 JSONL 打开；不属于这个项目或不存在 → 404） */
+  sessionId?: string;
+  /** 接回这个项目最近一次有对话的会话；一个都没有就新建 */
+  resume?: boolean;
+}
+
+/** 端点表单：`apiKey` 省略 = 保留原密钥；`id` 只在新增时给（省略由服务端生成）。 */
+export interface EndpointInput {
+  id?: string;
+  name?: string;
+  baseUrl: string;
+  modelId: string;
+  modelName?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  apiKey?: string;
+}
+
+/** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。 */
+export const projectFileUrl = (projectId: string, path: string, download = false): string =>
+  `/api/projects/${encodeURIComponent(projectId)}/raw/${path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}${download ? "?download=1" : ""}`;
+
+export const api = {
+  /* ───────── 会话 ───────── */
+
+  createSession: (input: CreateSessionInput = {}): Promise<CreatedSession> =>
+    request<CreatedSession>("/api/sessions", { method: "POST", body: JSON.stringify(input) }),
+
+  getSession: (id: string): Promise<SessionSnapshot> => request<SessionSnapshot>(`/api/sessions/${id}`),
+
+  sendMessage: (id: string, text: string, policy: "steer" | "followUp" = "followUp"): Promise<{ ok: boolean; running: boolean }> =>
+    request(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify({ text, policy }) }),
+
+  abort: (id: string): Promise<{ ok: boolean }> => request(`/api/sessions/${id}/abort`, { method: "POST" }),
+
+  answerChoice: (
+    id: string,
+    toolCallId: string,
+    answer: { selectedIds?: string[]; cancel?: boolean },
+  ): Promise<{ ok: boolean }> =>
+    request(`/api/sessions/${id}/choices/${toolCallId}`, { method: "POST", body: JSON.stringify(answer) }),
+
+  compact: (id: string): Promise<{ ok: boolean; compacted: boolean }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "compact" }) }),
+
+  setStage: (id: string, stage: string, instruction: string): Promise<{ ok: boolean }> =>
+    request(`/api/sessions/${id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ type: "set_stage", stage, instruction }),
+    }),
+
+  /** 导出成片（headless Chrome + ffmpeg）。阶段不对 409、正在导出 409、没有 index.html 404；进度走 SSE。 */
+  startExport: (id: string, canvas?: string): Promise<{ ok: boolean; jobId: string; stage: string }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "start_export", ...(canvas ? { canvas } : {}) }) }),
+
+  cancelExport: (id: string): Promise<{ ok: boolean }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "cancel_export" }) }),
+
+  /** 阶段动作：确认需求 / 选定方向 / 再来一批。阶段不对返回 409（`request` 会抛带服务端文案的错）。 */
+  workflowAction: (id: string, action: WorkflowActionBody): Promise<{ ok: boolean; stage: string }> =>
+    request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify(action) }),
+
+  setSessionModel: (id: string, provider: string, model: string): Promise<{ ok: boolean; provider: string; model: string }> =>
+    request(`/api/sessions/${id}/actions`, {
+      method: "POST",
+      body: JSON.stringify({ type: "set_model", provider, model }),
+    }),
+
+  deleteSession: (id: string): Promise<{ ok: boolean }> => request(`/api/sessions/${id}`, { method: "DELETE" }),
+
+  /* ───────── 首屏与设置 ───────── */
+
+  bootstrap: (): Promise<Bootstrap> => request<Bootstrap>("/api/bootstrap"),
+
+  getSettings: (): Promise<AppSettings> => request<AppSettings>("/api/settings"),
+
+  patchSettings: (patch: Record<string, unknown>): Promise<AppSettings> =>
+    request<AppSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+
+  listDirs: (path?: string): Promise<DirListing> =>
+    request<DirListing>(`/api/fs/dirs${path === undefined || path === "" ? "" : `?path=${encodeURIComponent(path)}`}`),
+
+  createDir: (path: string, name: string): Promise<{ path: string }> =>
+    request<{ path: string }>("/api/fs/dirs", { method: "POST", body: JSON.stringify({ path, name }) }),
+
+  /* ───────── 模型与密钥 ───────── */
+
+  listModels: (): Promise<{ models: ModelInfo[] }> => request<{ models: ModelInfo[] }>("/api/models"),
+
+  listEndpoints: (): Promise<{ endpoints: EndpointInfo[] }> => request<{ endpoints: EndpointInfo[] }>("/api/endpoints"),
+
+  /** 新增端点；`id` 由服务端按名字生成。密钥只发不收。 */
+  createEndpoint: (input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>
+    request("/api/endpoints", { method: "POST", body: JSON.stringify(input) }),
+
+  /** 改端点；`apiKey` 省略 = 保留原密钥，给空串 = 清除密钥。 */
+  updateEndpoint: (id: string, input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>
+    request(`/api/endpoints/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) }),
+
+  /** 删端点（连 keys.json 里的密钥一起清）；返回更新后的设置。 */
+  deleteEndpoint: (id: string): Promise<AppSettings> =>
+    request(`/api/endpoints/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  getAppKeys: (): Promise<MaskedAppKeys> => request<MaskedAppKeys>("/api/settings/keys"),
+
+  updateAppKeys: (patch: Record<string, unknown>): Promise<MaskedAppKeys> =>
+    request<MaskedAppKeys>("/api/settings/keys", { method: "PUT", body: JSON.stringify(patch) }),
+
+  /* ───────── 项目 ───────── */
+
+  listProjects: (includeArchived = false): Promise<{ projects: ProjectSummary[] }> =>
+    request<{ projects: ProjectSummary[] }>(`/api/projects${includeArchived ? "?archived=1" : ""}`),
+
+  createProject: (title?: string): Promise<{ id: string; dir: string; createdAt: number }> =>
+    request("/api/projects", { method: "POST", body: JSON.stringify(title === undefined ? {} : { title }) }),
+
+  getProject: (id: string): Promise<ProjectSnapshot> => request<ProjectSnapshot>(`/api/projects/${encodeURIComponent(id)}`),
+
+  patchProject: (id: string, patch: { title?: string; archived?: boolean }): Promise<{ id: string; title: string | null; archived: boolean }> =>
+    request(`/api/projects/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+
+  selectDraft: (id: string, selected: string): Promise<{ drafts: Drafts }> =>
+    request(`/api/projects/${encodeURIComponent(id)}/drafts/select`, {
+      method: "POST",
+      body: JSON.stringify({ selected }),
+    }),
+
+  readProjectFile: (id: string, path: string): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> =>
+    request(`/api/projects/${encodeURIComponent(id)}/files/content?path=${encodeURIComponent(path)}`),
+};
