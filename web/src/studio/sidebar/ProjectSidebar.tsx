@@ -1,6 +1,6 @@
 /**
  * 左侧项目栏：新建 + 工作目录下的真实项目列表（`GET /api/projects`）。
- * 点项目 → 切到那个项目（换会话）；归档 → 写 `.project.json` 的 `archived`。
+ * 点项目 → 切到那个项目，并接回它的历史会话（服务端从磁盘 JSONL 打开）；归档 → 写 `.project.json` 的 `archived`。
  */
 import type { JSX } from "react";
 import { IconArchive, IconPlus, IconRefresh } from "../../common/icons.tsx";
@@ -53,6 +53,7 @@ export const ProjectSidebar = (): JSX.Element => {
       try {
         await openProject(project.id);
         dispose();
+        // sessionId: null = 不用 localStorage 里那个（它是别的项目的）；boot 会让服务端接回这个项目的历史会话
         await boot({ sessionId: null, projectId: project.id });
       } catch (error) {
         showToast(error instanceof Error ? error.message : "打开项目失败");

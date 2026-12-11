@@ -21,6 +21,7 @@ interface Harness {
   appKeysFile: string;
   keysFile: string;
   faux: ReturnType<typeof fauxProvider>;
+  registry: SessionRegistry;
   close: () => Promise<void>;
 }
 
@@ -70,6 +71,7 @@ const startHarness = async (
     appKeysFile,
     keysFile,
     faux,
+    registry,
     close: async () => {
       await registry.closeAll();
       (server as { closeAllConnections?: () => void }).closeAllConnections?.();
@@ -411,6 +413,92 @@ test("会话绑项目：建会话写进项目目录；write_file 发 project_cha
     // 项目快照能立刻看到产物
     const project = await call(h.base, `/api/projects/${projectId}`);
     assert.equal(project.body.page, "index.html");
+  } finally {
+    await h.close();
+  }
+});
+
+/* ───────── 接回历史（resume）───────── */
+
+test("接回历史：刷新页面 / 服务重启后 resume 接回磁盘上最近一次有对话的会话，空壳会话跳过", async () => {
+  const h = await startHarness([fauxAssistantMessage("好的")]);
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    const projectId = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+
+    const created = await call(h.base, "/api/sessions", { method: "POST", body: {} });
+    assert.equal(created.body.resumed, false, "不带 resume 就是新建");
+    const sessionId = created.body.id as string;
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "做一页咖啡上市页" } });
+    await waitIdle(h.base, sessionId);
+
+    // 再白建一个空壳（刷新页面的老行为留下的那种）：只有 system / note，更新时间更晚
+    const shell = (await call(h.base, "/api/sessions", { method: "POST", body: {} })).body.id as string;
+    assert.notEqual(shell, sessionId);
+    const shellText = JSON.stringify((await call(h.base, `/api/sessions/${shell}`)).body.messages);
+    assert.ok(!shellText.includes("做一页咖啡上市页"));
+
+    // 服务重启：内存里的会话全没了
+    await h.registry.closeAll();
+    assert.equal((await call(h.base, `/api/sessions/${sessionId}`)).status, 404);
+
+    const resumed = await call(h.base, "/api/sessions", { method: "POST", body: { resume: true } });
+    assert.equal(resumed.status, 200);
+    assert.equal(resumed.body.id, sessionId, "接回的是有对话的那个，不是更晚的空壳");
+    assert.equal(resumed.body.resumed, true);
+
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    assert.equal(snapshot.status, 200);
+    assert.match(JSON.stringify(snapshot.body.messages), /做一页咖啡上市页/, "历史从 JSONL 回到了 transcript");
+    assert.equal(snapshot.body.projectId, projectId);
+  } finally {
+    await h.close();
+  }
+});
+
+test("接回历史：内存里还开着的会话原样给回，状态机不重复挂（不会多落 note）", async () => {
+  const h = await startHarness([fauxAssistantMessage("好的")]);
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    await call(h.base, "/api/projects", { method: "POST", body: {} });
+    const sessionId = (await call(h.base, "/api/sessions", { method: "POST", body: {} })).body.id as string;
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "做一页" } });
+    await waitIdle(h.base, sessionId);
+
+    const before = (await call(h.base, `/api/sessions/${sessionId}`)).body.messages as unknown[];
+    const again = await call(h.base, "/api/sessions", { method: "POST", body: { resume: true } });
+    assert.equal(again.body.id, sessionId);
+    assert.equal(again.body.resumed, true);
+
+    const after = (await call(h.base, `/api/sessions/${sessionId}`)).body.messages as unknown[];
+    assert.equal(after.length, before.length, "重复接回不能再往 transcript 里追加 system / note");
+  } finally {
+    await h.close();
+  }
+});
+
+test("接回历史：没有任何对话时沿用已有的空会话；换项目不会接回别的项目的会话", async () => {
+  const h = await startHarness();
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    const first = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+    const second = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+
+    const a = (await call(h.base, "/api/sessions", { method: "POST", body: { projectId: first } })).body.id as string;
+    // 项目一个对话都没有：resume 沿用前端记住的那个（属于本项目），而不是每次都新建一个空壳
+    const again = await call(h.base, "/api/sessions", { method: "POST", body: { projectId: first, sessionId: a, resume: true } });
+    assert.equal(again.body.id, a);
+    assert.equal(again.body.resumed, true);
+
+    // 别的项目的会话：不接（当成不存在），按本项目新建
+    const other = await call(h.base, "/api/sessions", { method: "POST", body: { projectId: second, sessionId: a, resume: true } });
+    assert.equal(other.status, 200);
+    assert.notEqual(other.body.id, a);
+    assert.equal(other.body.projectId, second);
+
+    // 只给 sessionId（不带 resume）且不属于本项目 → 404；id 不合法 → 400
+    assert.equal((await call(h.base, "/api/sessions", { method: "POST", body: { projectId: second, sessionId: a } })).status, 404);
+    assert.equal((await call(h.base, "/api/sessions", { method: "POST", body: { sessionId: "../../etc/passwd" } })).status, 400);
   } finally {
     await h.close();
   }

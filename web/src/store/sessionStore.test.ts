@@ -83,7 +83,9 @@ describe("sessionStore", () => {
 
     test("记住的会话还在：直接续上，不新建", async () => {
       window.localStorage.setItem("studio:session", "old");
-      const fetchMock = stubFetch(() => json(snapshot({ id: "old", revision: 5 })));
+      const fetchMock = stubFetch(() =>
+        json(snapshot({ id: "old", revision: 5, messages: [{ role: "user", content: "做一页落地页", timestamp: 1 }] })),
+      );
 
       await store().boot();
 
@@ -92,17 +94,113 @@ describe("sessionStore", () => {
       expect(store().revision).toBe(5);
     });
 
-    test("记住的会话被回收（404）：清掉记录并新建", async () => {
+    test("记住的会话还在但只有 system / note（刷新时白建的空壳）：让服务端按项目接回真正的历史", async () => {
+      window.localStorage.setItem("studio:session", "shell");
+      const fetchMock = stubFetch((url) => {
+        if (String(url) === "/api/sessions/shell") {
+          return json(snapshot({ id: "shell", messages: [{ role: "system", content: "前缀", timestamp: 0 }] }));
+        }
+        if (String(url) === "/api/sessions") {
+          return json({ id: "history", projectId: "p", projectDir: "/tmp/p", model: "m", revision: 7, resumed: true });
+        }
+        return json(
+          snapshot({ id: "history", revision: 7, messages: [{ role: "user", content: "做一页落地页", timestamp: 1 }] }),
+        );
+      });
+
+      await store().boot();
+
+      const created = fetchMock.mock.calls.find(([url]) => String(url) === "/api/sessions");
+      expect(JSON.parse(String(created?.[1]?.body))).toEqual({ sessionId: "shell", resume: true });
+      expect(store().sessionId).toBe("history");
+      expect(store().items.map((item) => item.text)).toEqual(["做一页落地页"]);
+    });
+
+    test("记住的会话还在且正在运行（还没有落盘对话）：直接续上，不断流", async () => {
+      window.localStorage.setItem("studio:session", "live");
+      const fetchMock = stubFetch(() => json(snapshot({ id: "live", running: true })));
+
+      await store().boot();
+
+      expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual(["/api/sessions/live"]);
+      expect(store().sessionId).toBe("live");
+      expect(store().running).toBe(true);
+    });
+
+    test("记住的会话被回收（404）：让服务端按项目从磁盘接回历史，而不是白建空会话", async () => {
       window.localStorage.setItem("studio:session", "gone");
-      stubFetch((url) => {
+      const fetchMock = stubFetch((url, init) => {
         if (String(url) === "/api/sessions/gone") return json({ error: "会话不存在" }, 404);
+        if (String(url) === "/api/sessions") {
+          return json({ id: "history", projectId: "p", projectDir: "/tmp/p", model: "m", revision: 7, resumed: true });
+        }
+        return json(
+          snapshot({
+            id: "history",
+            revision: 7,
+            messages: [{ role: "user", content: "做一页落地页", timestamp: 1 }],
+          }),
+        );
+      });
+
+      await store().boot();
+
+      const created = fetchMock.mock.calls.find(([url]) => String(url) === "/api/sessions");
+      expect(JSON.parse(String(created?.[1]?.body))).toEqual({ sessionId: "gone", resume: true });
+      expect(store().sessionId).toBe("history");
+      expect(window.localStorage.getItem("studio:session")).toBe("history");
+      // 历史来自服务端接回的 transcript：刷新页面后对话流还在
+      expect(store().items.map((item) => item.text)).toEqual(["做一页落地页"]);
+    });
+
+    test("没有任何历史：服务端新建空会话", async () => {
+      const fetchMock = stubFetch((url) => {
         if (String(url) === "/api/sessions") return json({ id: "new", projectId: "p", projectDir: "/tmp/p", model: "m", revision: 1 });
         return json(snapshot({ id: "new" }));
       });
 
       await store().boot();
+
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ resume: true });
       expect(store().sessionId).toBe("new");
-      expect(window.localStorage.getItem("studio:session")).toBe("new");
+      expect(store().items).toHaveLength(0);
+    });
+
+    test("切项目（sessionId: null）：不带 localStorage 里那个会话，只按项目接回历史", async () => {
+      window.localStorage.setItem("studio:session", "other-project-session");
+      const fetchMock = stubFetch((url) => {
+        if (String(url) === "/api/sessions") {
+          return json({ id: "s2", projectId: "p2", projectDir: "/tmp/p2", model: "m", revision: 3, resumed: true });
+        }
+        return json(snapshot({ id: "s2", projectId: "p2", projectDir: "/tmp/p2", revision: 3 }));
+      });
+
+      await store().boot({ sessionId: null, projectId: "p2" });
+
+      const calls = fetchMock.mock.calls.map(([url]) => String(url));
+      expect(calls).toEqual(["/api/sessions", "/api/sessions/s2"]);
+      expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ projectId: "p2", resume: true });
+      expect(store().sessionId).toBe("s2");
+      expect(store().projectId).toBe("p2");
+      expect(window.localStorage.getItem("studio:session")).toBe("s2");
+    });
+
+    test("记住的会话属于别的项目：不能拿来当当前项目的对话，交给服务端按项目接回", async () => {
+      window.localStorage.setItem("studio:session", "old");
+      const fetchMock = stubFetch((url) => {
+        if (String(url) === "/api/sessions/old") return json(snapshot({ id: "old", projectId: "p1", revision: 5 }));
+        if (String(url) === "/api/sessions") {
+          return json({ id: "s2", projectId: "p2", projectDir: "/tmp/p2", model: "m", revision: 1, resumed: true });
+        }
+        return json(snapshot({ id: "s2", projectId: "p2", projectDir: "/tmp/p2" }));
+      });
+
+      await store().boot({ projectId: "p2" });
+
+      expect(store().sessionId).toBe("s2");
+      expect(store().projectId).toBe("p2");
+      const created = fetchMock.mock.calls.find(([url]) => String(url) === "/api/sessions");
+      expect(JSON.parse(String(created?.[1]?.body))).toEqual({ projectId: "p2", sessionId: "old", resume: true });
     });
 
     test("记住的会话出错（非 404）：进 bootError，不新建", async () => {
@@ -217,6 +315,26 @@ describe("sessionStore", () => {
       await store().reconcile();
       expect(store().toast).toBe("炸了");
       expect(store().items).toHaveLength(1);
+    });
+
+    test("会话被回收（404）：重新 boot 让服务端按项目接回历史，而不是停在空对话", async () => {
+      const fetchMock = stubFetch((url) => {
+        if (String(url) === "/api/sessions/s1") return json({ error: "会话不存在或已回收" }, 404);
+        if (String(url) === "/api/sessions") {
+          return json({ id: "history", projectId: "p", projectDir: "/tmp/p", model: "m", revision: 9, resumed: true });
+        }
+        return json(
+          snapshot({ id: "history", revision: 9, messages: [{ role: "user", content: "做一页落地页", timestamp: 1 }] }),
+        );
+      });
+      useSessionStore.setState({ sessionId: "s1", projectId: "p", revision: 1, items: [{ key: "k", kind: "user", text: "旧" }] });
+
+      await store().reconcile();
+
+      expect(store().sessionId).toBe("history");
+      expect(store().items.map((item) => item.text)).toEqual(["做一页落地页"]);
+      const created = fetchMock.mock.calls.find(([url]) => String(url) === "/api/sessions");
+      expect(JSON.parse(String(created?.[1]?.body))).toEqual({ projectId: "p", resume: true });
     });
   });
 

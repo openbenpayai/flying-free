@@ -42,9 +42,13 @@ import { createDirectory, DirError, listDirectories } from "./dirs.ts";
 import {
   ensureProject,
   isProjectId,
+  isSessionId,
+  latestConversationSession,
   listProjects,
   newProjectId,
   projectDirOf,
+  projectSessionsDir,
+  sessionFileOf,
   inferReachedStage,
   projectStateOf,
   readProjectSnapshot,
@@ -655,6 +659,18 @@ export const createApp = (options: CreateAppOptions): Hono => {
     return binding;
   };
 
+  /** 正在挂接状态机的会话：并发请求同一个会话时只挂一次（挂两遍会重复落 note / 阶段 section）。 */
+  const attaching = new Map<string, Promise<WorkflowBinding>>();
+  const attachOnce = async (session: Session, projectDir: string): Promise<WorkflowBinding> => {
+    const bound = bindings.get(session);
+    if (bound) return bound;
+    const pending = attaching.get(session.sessionId);
+    if (pending) return pending;
+    const task = attachWorkflow(session, projectDir).finally(() => attaching.delete(session.sessionId));
+    attaching.set(session.sessionId, task);
+    return task;
+  };
+
   const runWorkflowAction = async (session: Session, action: WorkflowAction): Promise<Response> => {
     const binding = bindings.get(session);
     if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
@@ -680,7 +696,16 @@ export const createApp = (options: CreateAppOptions): Hono => {
 
   /* ───────── 会话 ───────── */
 
-  /** 新建会话（只建，不发消息）。projectId 省略时用设置里的当前项目。 */
+  /**
+   * 新建会话，或接回这个项目已有的会话（只开，不发消息）。projectId 省略时用设置里的当前项目。
+   *
+   * - `resume: true`：**接回这个项目的历史**。项目一个会话就够，历史在
+   *   `<sessionsRoot>/<projectId>/sessions/*.jsonl`；内存里的会话被回收（空闲 30 分钟）或服务重启之后
+   *   靠它找回来。挑的顺序：磁盘上最近一次真正有对话的会话（只有 system / note 的空壳跳过）→
+   *   前端给的 `sessionId`（必须属于本项目）→ 内存里还开着的本项目会话 → 新建。
+   * - 只给 `sessionId`（不带 `resume`）：必须接回这一个，不存在 / 属于别的项目 → 404。
+   * - 都不给：新建（保持旧行为）。
+   */
   app.post("/api/sessions", async (c) => {
     try {
       const body = (await c.req.json().catch(() => ({}))) as {
@@ -688,8 +713,9 @@ export const createApp = (options: CreateAppOptions): Hono => {
         projectDir?: string;
         provider?: string;
         model?: string;
+        sessionId?: string;
+        resume?: boolean;
       };
-      const id = randomUUID();
       const settings = await settingsStore.read();
       let projectId = body.projectId ?? settings.projectId ?? "default";
       let projectDir = body.projectDir;
@@ -698,9 +724,52 @@ export const createApp = (options: CreateAppOptions): Hono => {
         projectDir = projectDir ?? projectDirOf(settings.workCwd, projectId);
         await ensureProject(projectDir, projectId);
       } else {
-        projectId = projectId === "default" ? `studio-${Date.now().toString(36)}` : projectId;
+        // 没有工作目录 / id 不合法：退回应用自己的项目根。id 必须是安全的文件夹名（挡住 `../` 之类）
+        projectId = isProjectId(projectId) && projectId !== "default" ? projectId : `studio-${Date.now().toString(36)}`;
         projectDir = projectDir ?? join(projectsRoot, projectId);
         await ensureProject(projectDir, projectId);
+      }
+      const dir = projectDir as string;
+
+      const wanted = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+      if (wanted && !isSessionId(wanted)) throw new HttpError(400, `会话 id 不合法：${wanted}`);
+      /** 这个会话属于当前项目吗（内存里开着 / 磁盘上有记录）；别人的会话一律当不存在。 */
+      const belongs = (id: string): boolean => {
+        const live = registry.get(id);
+        if (live) return live.projectId === projectId;
+        return existsSync(sessionFileOf(projectsRoot, projectId, id));
+      };
+
+      let id: string = randomUUID();
+      let resumed = false;
+      if (body.resume === true) {
+        const latest = await latestConversationSession(projectsRoot, projectId);
+        const open = [...registry.ids()].reverse().find((candidate) => registry.get(candidate)?.projectId === projectId);
+        const pick = latest ?? (wanted && belongs(wanted) ? wanted : undefined) ?? open;
+        if (pick) {
+          id = pick;
+          resumed = true;
+        }
+      } else if (wanted) {
+        if (!belongs(wanted)) throw new HttpError(404, `会话不存在或已回收：${wanted}`);
+        id = wanted;
+        resumed = true;
+      }
+
+      // 内存里已经开着的会话直接给：不需要模型，状态机也只挂一次（挂两遍会重复落 note / 阶段 section）
+      const live = registry.get(id);
+      if (live) {
+        await attachOnce(live, live.projectDir);
+        return json({
+          id: live.sessionId,
+          projectId: live.projectId,
+          projectDir: live.projectDir,
+          workCwd: settings.workCwd,
+          model: live.model.id,
+          provider: live.model.provider,
+          revision: live.revision,
+          resumed,
+        });
       }
 
       const provider = body.provider ?? settings.defaultModel?.provider;
@@ -708,28 +777,46 @@ export const createApp = (options: CreateAppOptions): Hono => {
       const model = await options.resolveModel(provider, modelId);
       // 阶段硬拦：workflow 在会话打开后才加载（要读 transcript 做兜底），这里先挂一个惰性代理
       const lazy: { workflow?: Workflow } = {};
-      const session = await registry.open(id, {
-        projectId,
-        projectDir,
-        workCwd: settings.workCwd,
-        sessionsDir: join(projectsRoot, projectId, "sessions"),
-        model,
-        models: models as Models,
-        skills,
-        disabledTools: settings.disabledTools,
-        appKeys: () => readAppKeys(appKeysFile),
-        projectState: () => projectStateOf(projectDir),
-        guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },
-      });
-      lazy.workflow = (await attachWorkflow(session, projectDir)).workflow;
+      const openSession = async (sessionId: string): Promise<Session> => {
+        const session = await registry.open(sessionId, {
+          projectId,
+          projectDir: dir,
+          workCwd: settings.workCwd,
+          sessionsDir: projectSessionsDir(projectsRoot, projectId),
+          model,
+          models: models as Models,
+          skills,
+          disabledTools: settings.disabledTools,
+          appKeys: () => readAppKeys(appKeysFile),
+          projectState: () => projectStateOf(dir),
+          guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },
+        });
+        lazy.workflow = (await attachOnce(session, dir)).workflow;
+        return session;
+      };
+
+      let session: Session;
+      try {
+        session = await openSession(id);
+      } catch (error) {
+        // 接回历史失败（记录坏了 / 读不了）不该把用户挡在门外：退回一个全新会话
+        if (body.resume !== true) throw error;
+        console.error("[sessions] 接回历史失败，改开新会话：", error instanceof Error ? error.message : error);
+        await registry.close(id).catch(() => undefined);
+        id = randomUUID();
+        resumed = false;
+        session = await openSession(id);
+      }
+
       return json({
         id: session.sessionId,
         projectId,
-        projectDir,
+        projectDir: dir,
         workCwd: settings.workCwd,
-        model: model.id,
-        provider: model.provider,
+        model: session.model.id,
+        provider: session.model.provider,
         revision: session.revision,
+        resumed,
       });
     } catch (error) {
       return errorResponse(error);

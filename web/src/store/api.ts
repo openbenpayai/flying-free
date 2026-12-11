@@ -75,6 +75,10 @@ export interface CreateSessionInput {
   projectDir?: string;
   provider?: string;
   model?: string;
+  /** 接回指定的会话（服务端从内存 / 磁盘 JSONL 打开；不属于这个项目或不存在 → 404） */
+  sessionId?: string;
+  /** 接回这个项目最近一次有对话的会话；一个都没有就新建 */
+  resume?: boolean;
 }
 
 /** 端点表单：`apiKey` 省略 = 保留原密钥；`id` 只在新增时给（省略由服务端生成）。 */

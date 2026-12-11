@@ -38,12 +38,12 @@ export const App = (): JSX.Element => {
         openCwdGate();
         return;
       }
-      // 1) 记住过会话（刷新页面）：续上
+      // 1) 记住过会话（刷新页面）：续上；它已被回收 / 属于别的项目就交给 boot 按项目从磁盘接回历史
       const remembered = window.localStorage.getItem("studio:session");
       // 2) 当前项目已有历史（目录已存在）：接回来，不会新建文件夹
       const currentProject = settings.projectId && project ? settings.projectId : null;
       if (remembered || currentProject) {
-        await boot(remembered ? { sessionId: remembered } : { sessionId: null, projectId: currentProject ?? undefined });
+        await boot({ sessionId: remembered, ...(currentProject ? { projectId: currentProject } : {}) });
         return;
       }
       // 3) 全新状态：进草稿态，不建任何文件夹；首次生成才建项目

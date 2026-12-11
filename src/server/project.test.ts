@@ -3,13 +3,15 @@
  * 全是临时目录里的真文件，不 mock fs。
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   ensureProject,
   isProjectId,
+  isSessionId,
+  latestConversationSession,
   listProjectFiles,
   projectStateOf,
   listProjects,
@@ -235,7 +237,7 @@ test("readTextFile：只读文本，越界与二进制都拒绝", async () => {
   await assert.rejects(() => readTextFile(dir, "../../etc/passwd"), /越出项目目录/);
 });
 
-test("项目列表：按更新时间倒序，标题取会话首条用户消息，归档默认不列", async () => {
+test("项目列表：按更新时间倒序，标题取会话首条用户消息（空壳会话不算），归档默认不列", async () => {
   const { workCwd, sessionsRoot, dir } = await makeProject();
   await ensureProject(dir, "p1");
   await writeFile(
@@ -248,6 +250,19 @@ test("项目列表：按更新时间倒序，标题取会话首条用户消息�
     ].join("\n"),
     "utf8",
   );
+  // 刷新页面白建的空壳会话：更新时间更晚，但不能把标题顶成「未命名项目」
+  const empty = join(sessionsRoot, "p1", "sessions", "empty.jsonl");
+  await writeFile(
+    empty,
+    [
+      JSON.stringify({ type: "meta", version: 1, sessionId: "empty", projectId: "p1", createdAt: 9 }),
+      JSON.stringify({ type: "message", seq: 1, ts: 9, message: { role: "system", content: "前缀", timestamp: 9 } }),
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const later = new Date(Date.now() + 60_000);
+  await utimes(empty, later, later);
 
   const second = join(workCwd, "p2");
   await ensureProject(second, "p2");
@@ -299,6 +314,70 @@ test("项目 id 校验：挡住斜杠、点开头与超长名字", () => {
   assert.equal(isProjectId("a/b"), false);
   assert.equal(isProjectId(""), false);
   assert.equal(isProjectId("x".repeat(65)), false);
+});
+
+test("会话 id 校验：UUID / s1 都行，路径穿越与空串不行", () => {
+  assert.equal(isSessionId("01e36f9c-fc69-4129-815f-53192ce29e4e"), true);
+  assert.equal(isSessionId("s1"), true);
+  assert.equal(isSessionId("../../etc/passwd"), false);
+  assert.equal(isSessionId("a/b"), false);
+  assert.equal(isSessionId(".hidden"), false);
+  assert.equal(isSessionId(""), false);
+});
+
+test("接回历史：最近一次有对话的会话；只有 system / note 的空壳会话与坏文件都跳过", async () => {
+  const { sessionsRoot } = await makeProject();
+  const sessionsDir = join(sessionsRoot, "p1", "sessions");
+  const record = (message: Record<string, unknown>, seq: number): string =>
+    JSON.stringify({ type: "message", seq, ts: seq, message });
+
+  // 老会话：真聊过
+  await writeFile(
+    join(sessionsDir, "old.jsonl"),
+    [
+      JSON.stringify({ type: "meta", version: 1, sessionId: "old", projectId: "p1", createdAt: 1 }),
+      record({ role: "system", content: "前缀", timestamp: 0 }, 1),
+      record({ role: "user", content: "做一页咖啡上市页", timestamp: 1 }, 2),
+      record({ role: "assistant", content: [{ type: "text", text: "好的" }], timestamp: 2 }, 3),
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  // 刷新页面时白建的空壳：只有 system / note，更新时间更晚
+  const empty = join(sessionsDir, "empty.jsonl");
+  await writeFile(
+    empty,
+    [
+      JSON.stringify({ type: "meta", version: 1, sessionId: "empty", projectId: "p1", createdAt: 9 }),
+      record({ role: "system", content: "前缀", timestamp: 9 }, 1),
+      record({ role: "note", text: "阶段：简报 → 方向", meta: { type: "stage_changed" }, timestamp: 9 }, 2),
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const newest = new Date(Date.now() + 60_000);
+  await utimes(empty, newest, newest);
+  // 坏掉的文件：半截 JSON
+  const broken = join(sessionsDir, "broken.jsonl");
+  await writeFile(broken, `${JSON.stringify({ type: "meta", sessionId: "broken" })}\n{"type":"messa`, "utf8");
+  await utimes(broken, new Date(Date.now() + 120_000), new Date(Date.now() + 120_000));
+
+  assert.equal(await latestConversationSession(sessionsRoot, "p1"), "old", "空壳与坏文件都不能顶掉真历史");
+  assert.equal(await latestConversationSession(sessionsRoot, "p2"), undefined, "没有会话记录的项目返回 undefined");
+});
+
+test("接回历史：只有 user 消息（还没等到模型回话）也算有对话", async () => {
+  const { sessionsRoot } = await makeProject();
+  await writeFile(
+    join(sessionsRoot, "p1", "sessions", "asked.jsonl"),
+    [
+      JSON.stringify({ type: "meta", version: 1, sessionId: "asked", projectId: "p1", createdAt: 1 }),
+      JSON.stringify({ type: "message", seq: 1, ts: 1, message: { role: "user", content: "做一条短片", timestamp: 1 } }),
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  assert.equal(await latestConversationSession(sessionsRoot, "p1"), "asked");
 });
 
 test("newProjectId：格式稳定，同秒不同随机后缀", () => {

@@ -38,6 +38,18 @@ export const projectDirOf = (workCwd: string, projectId: string): string => join
 
 const META_FILE = ".project.json";
 const SESSIONS_DIR = "sessions";
+/** 会话 id（文件名去掉 `.jsonl`）：UUID 或测试里的 `s1` 之类，只挡路径穿越。 */
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const isSessionId = (value: unknown): value is string => typeof value === "string" && SESSION_ID.test(value);
+
+export const projectSessionsDir = (sessionsRoot: string, projectId: string): string =>
+  join(sessionsRoot, projectId, SESSIONS_DIR);
+
+export const sessionFileOf = (sessionsRoot: string, projectId: string, sessionId: string): string =>
+  join(projectSessionsDir(sessionsRoot, projectId), `${sessionId}.jsonl`);
+
+export const sessionIdFromFile = (name: string): string | undefined =>
+  name.endsWith(".jsonl") ? name.slice(0, -".jsonl".length) : undefined;
 const MAX_FILES = 2000;
 const MAX_DEPTH = 8;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -520,13 +532,9 @@ const titleFromMessage = (text: string): string | undefined => {
 /** 项目标题：元信息里的自定义标题优先，否则取最近一次会话的第一条用户消息。 */
 const deriveTitle = async (sessionsDir: string, meta: ProjectMeta): Promise<string> => {
   if (meta.title) return meta.title;
-  const entries = await readdir(sessionsDir, { withFileTypes: true }).catch(() => []);
-  const files = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
-    .map((entry) => join(sessionsDir, entry.name));
-  const withTime = await Promise.all(files.map(async (file) => ({ file, mtime: await mtimeOf(file) })));
-  withTime.sort((a, b) => b.mtime - a.mtime);
-  for (const { file } of withTime.slice(0, 3)) {
+  // 从新到旧逐个文件找，直到撞见第一条用户消息为止：
+  // 刷新页面 / 切项目时白建的空壳会话（只有 system / note）会排在最前面，只看最新几个文件会把标题丢成「未命名项目」。
+  for (const file of await sessionFilesByRecency(sessionsDir)) {
     const text = await readFile(file, "utf8").catch(() => "");
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
@@ -542,6 +550,51 @@ const deriveTitle = async (sessionsDir: string, meta: ProjectMeta): Promise<stri
     }
   }
   return "未命名项目";
+};
+
+/* ───────── 会话记录（磁盘） ───────── */
+
+/** 会话目录里的 `.jsonl` 文件，按修改时间从新到旧（最多看 `limit` 个，挡住堆积如山的记录）。 */
+const sessionFilesByRecency = async (sessionsDir: string, limit = 200): Promise<string[]> => {
+  const entries = await readdir(sessionsDir, { withFileTypes: true }).catch(() => []);
+  const files = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".jsonl"))
+    .map((entry) => join(sessionsDir, entry.name));
+  const withTime = await Promise.all(files.map(async (file) => ({ file, mtime: await mtimeOf(file) })));
+  withTime.sort((a, b) => b.mtime - a.mtime);
+  return withTime.slice(0, limit).map((item) => item.file);
+};
+
+const CONVERSATION_ROLES = new Set(["user", "assistant", "toolResult"]);
+
+/**
+ * 项目在磁盘上**最近一次有对话**的会话 id；一个都没有返回 undefined。
+ *
+ * 会话只活在服务端内存里（空闲 30 分钟回收 / 重启就没了），历史在 JSONL 里：
+ * 前端刷新页面或切项目时据此接回原来的会话，而不是每次都白建一个空会话。
+ * 只有 system / note 的空壳会话（刷新时白建的）不算数。
+ */
+export const latestConversationSession = async (
+  sessionsRoot: string,
+  projectId: string,
+): Promise<string | undefined> => {
+  const dir = projectSessionsDir(sessionsRoot, projectId);
+  for (const file of await sessionFilesByRecency(dir)) {
+    const text = await readFile(file, "utf8").catch(() => "");
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const record: unknown = JSON.parse(line);
+        if (!isRecord(record) || record.type !== "message" || !isRecord(record.message)) continue;
+        if (typeof record.message.role === "string" && CONVERSATION_ROLES.has(record.message.role)) {
+          return sessionIdFromFile(basename(file));
+        }
+      } catch {
+        // 半截行 / 坏记录：跳过看下一条
+      }
+    }
+  }
+  return undefined;
 };
 
 /** 新项目 id：`flying-free-<YYYYMMDD-HHmmss>-<4 位随机>`，时间戳让列表天然有序。 */
@@ -569,7 +622,7 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
   for (const entry of entries) {
     if (!entry.isDirectory() || !isProjectId(entry.name)) continue;
     const dir = join(workCwd, entry.name);
-    const sessionsDir = join(options.sessionsRoot, entry.name, SESSIONS_DIR);
+    const sessionsDir = projectSessionsDir(options.sessionsRoot, entry.name);
     const hasMarker = await exists(join(dir, META_FILE));
     const hasSessions = await exists(sessionsDir);
     if (!hasMarker && !hasSessions) continue;
@@ -637,7 +690,7 @@ export const readProjectSnapshot = async (
 ): Promise<ProjectSnapshot | null> => {
   const dir = projectDirOf(workCwd, projectId);
   if (!(await exists(dir))) return null;
-  const sessionsDir = join(options.sessionsRoot, projectId, SESSIONS_DIR);
+  const sessionsDir = projectSessionsDir(options.sessionsRoot, projectId);
   const [meta, workflow, research, drafts, listing, page, video] = await Promise.all([
     readProjectMeta(dir, projectId),
     readWorkflowEffective(dir),

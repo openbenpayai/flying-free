@@ -21,6 +21,8 @@ interface Entry {
 
 export class SessionRegistry {
   private readonly entries = new Map<string, Entry>();
+  /** 正在打开的会话：并发请求同一个 id 只开一次（两个 Session 写同一个 JSONL 会互相覆盖）。 */
+  private readonly opening = new Map<string, Promise<Session>>();
   private readonly idleMs: number;
   private readonly timer: NodeJS.Timeout;
 
@@ -36,9 +38,25 @@ export class SessionRegistry {
       existing.lastTouched = Date.now();
       return existing.session;
     }
-    const session = await Session.open({ ...options, sessionId: id });
-    this.entries.set(id, { session, subscribers: 0, lastTouched: Date.now() });
-    return session;
+    const pending = this.opening.get(id);
+    if (pending) return pending;
+    const task = (async () => {
+      const session = await Session.open({ ...options, sessionId: id });
+      // 打开期间可能已经被别的请求登记 / 回收了：登记过的直接用它，别覆盖
+      const raced = this.entries.get(id);
+      if (raced) {
+        await session.close().catch(() => undefined);
+        return raced.session;
+      }
+      this.entries.set(id, { session, subscribers: 0, lastTouched: Date.now() });
+      return session;
+    })();
+    this.opening.set(id, task);
+    try {
+      return await task;
+    } finally {
+      if (this.opening.get(id) === task) this.opening.delete(id);
+    }
   }
 
   get(id: string): Session | undefined {
@@ -77,7 +95,12 @@ export class SessionRegistry {
     const entry = this.entries.get(id);
     if (!entry) return false;
     this.entries.delete(id);
+    // 还在打开中的同一个 id：等它登记完再关，否则刚登记的会话会漏出去
+    await this.opening.get(id)?.catch(() => undefined);
+    const late = this.entries.get(id);
+    if (late) this.entries.delete(id);
     await entry.session.close();
+    if (late) await late.session.close();
     return true;
   }
 

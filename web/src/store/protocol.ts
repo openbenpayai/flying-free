@@ -205,6 +205,8 @@ export interface CreatedSession {
   model: string;
   provider: string;
   revision: number;
+  /** 这次是接回了磁盘上已有的会话（而不是新建的空会话） */
+  resumed?: boolean;
 }
 
 /* ───────── 项目（服务端 `src/server/project.ts` 的前端镜像）───────── */
