@@ -93,6 +93,8 @@ npm run dev:web                       # Vite，127.0.0.1:5173（/api 代理到 3
 2. **右上角「工作目录」**：选一个文件夹，所有项目的产物都生成在它下面。
 3. **新建项目**，在输入台里描述你想要的页面，例如「做一页咖啡新品上市落地页，首屏要有价格和预约按钮」。
 
+要带素材时点输入台左下角的「附件」：文件上传到项目的 `assets/` 目录，发送时把路径一起写进消息（对话里显示成附件卡片），agent 直接用 `read_file` 读（图片 / 音频 / 视频 / 文本 / PDF，单个 ≤ 20 MB，一次最多 10 个；同名不会覆盖）。刚点「新建项目」还没发第一条消息时，附件会先留在本地，发送时随新项目一起上传。
+
 ### 导出视频
 
 导出成片需要本机装有 `ffmpeg`（含 `ffprobe`）和 Chrome / Chromium / Edge 之一，安装包不自带：
@@ -186,6 +188,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 | POST | `/api/projects/:id/drafts/select` | 选稿写回 `drafts.json` |
 | GET | `/api/projects/:id/files/content?path=` | 项目内文本文件内容 |
 | GET | `/api/projects/:id/raw/*` | 项目内静态资源（iframe 预览 / `<video>` / 下载），路径经守卫 |
+| POST | `/api/studio/assets` | 上传附件（`multipart/form-data`，字段 `files`，可选 `projectId`）→ 存进项目 `assets/`，返回 `path` / `url` |
 | GET / POST / PUT / DELETE | `/api/endpoints` · `/api/endpoints/:id` | 自配 LLM 端点的增删改查 |
 | GET | `/api/models` | 可用模型 |
 | GET / PUT | `/api/settings/keys` | TTS / 联网搜索的 key + 地址 |
@@ -203,5 +206,5 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 - `build_page` / `preview_sheet` / `save_drafts` 这类 studio 工具目前由 agent 直接写文件 + 状态机信号驱动，快照与版本回退依赖它们（见 [docs/workflow-design.md §8](docs/workflow-design.md)）。
 - 配乐（`synth_music`）；`synth_voice` 只适配了 MiniMax，且没有用真实 key 验证过。
 - 设置里的「插件」分区保留入口，未接入。
-- 附件上传、登录、多语言。
+- 登录、多语言。
 - 前端只有 jsdom 行为测试，没有视觉回归；待补清单见 [docs/front-design.md §9.5](docs/front-design.md)。

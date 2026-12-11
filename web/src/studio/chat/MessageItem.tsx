@@ -3,23 +3,61 @@
  * class 沿用原型：`.msg` `.msg-user` `.msg-agent` `.msg-role` `.avatar` `.body` `.bubble`。
  */
 import { useState, type JSX } from "react";
-import { IconSpark } from "../../common/icons.tsx";
+import { IconFile, IconSpark } from "../../common/icons.tsx";
 import { Markdown } from "../../common/Markdown.tsx";
+import { projectFileUrl } from "../../store/api.ts";
 import type { ChatItem } from "../../store/eventReducer.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
+import { baseName, formatBytes, isImagePath, parseAttachmentBlock } from "./attachments.ts";
 
-export const UserMessage = ({ item }: { item: ChatItem }): JSX.Element => (
-  <div className={`msg msg-user${item.pending ? " is-pending" : ""}${item.failed ? " is-failed" : ""}`}>
-    <div className="bubble">{item.text}</div>
-    {item.pending ? <div className="msg-foot">发送中…</div> : null}
-    {item.failed ? (
-      <div className="msg-foot is-danger">
-        发送结果未确认
-        <RetryButton text={item.text ?? ""} />
+export const UserMessage = ({ item }: { item: ChatItem }): JSX.Element => {
+  // 附件路径在文本里（模型要 read_file），这里拆出来做成卡片，别让用户看一串裸路径。
+  const { text, paths } = parseAttachmentBlock(item.text ?? "");
+  return (
+    <div className={`msg msg-user${item.pending ? " is-pending" : ""}${item.failed ? " is-failed" : ""}`}>
+      <div className="bubble">
+        {text}
+        {paths.length > 0 ? <AttachmentList paths={paths} /> : null}
       </div>
-    ) : null}
-  </div>
-);
+      {item.pending ? <div className="msg-foot">发送中…</div> : null}
+      {item.failed ? (
+        <div className="msg-foot is-danger">
+          发送结果未确认
+          <RetryButton text={item.text ?? ""} />
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
+/** 附件卡片：图片给缩略图，其余给文件图标；体积取项目快照里的文件树。 */
+const AttachmentList = ({ paths }: { paths: string[] }): JSX.Element => {
+  const projectId =
+    useSessionStore((state) => state.projectId)
+    ?? useStudioStore((state) => state.project?.project.id ?? state.settings?.projectId ?? null);
+  const files = useStudioStore((state) => state.project?.files ?? []);
+
+  return (
+    <div className="msg-attach">
+      {paths.map((path) => {
+        const name = baseName(path);
+        const bytes = files.find((file) => file.path === path)?.bytes;
+        const url = projectId === null ? undefined : projectFileUrl(projectId, path);
+        const image = url !== undefined && isImagePath(name);
+        return (
+          <a className="msg-attach-item" key={path} href={url} target="_blank" rel="noreferrer" title={path}>
+            {image ? <img src={url} alt={name} loading="lazy" /> : <IconFile size={14} />}
+            <span className="msg-attach-meta">
+              <span className="msg-attach-name">{name}</span>
+              {bytes === undefined ? null : <span className="msg-attach-size">{formatBytes(bytes)}</span>}
+            </span>
+          </a>
+        );
+      })}
+    </div>
+  );
+};
 
 const RetryButton = ({ text }: { text: string }): JSX.Element => {
   const retryFailed = useSessionStore((state) => state.retryFailed);

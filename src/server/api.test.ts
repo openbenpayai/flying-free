@@ -1001,3 +1001,89 @@ test("导出：导出失败（缺 ffmpeg）→ 错误事件带安装建议，阶
     await h.close();
   }
 });
+
+test("附件上传：存进项目 assets/，同名不覆盖，可预览可下载；类型 / 大小 / 数量 / 脏文件名被拒", async () => {
+  const h = await startHarness();
+  try {
+    // 没选工作目录 / 没建项目：400
+    const noProject = await fetch(`${h.base}/api/studio/assets`, { method: "POST", body: new FormData() });
+    assert.equal(noProject.status, 400);
+
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    const projectId = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+    const dir = join(h.workCwd, projectId);
+
+    const upload = async (files: File[], field = "files"): Promise<{ status: number; body: any }> => {
+      const form = new FormData();
+      for (const file of files) form.append(field, file);
+      const response = await fetch(`${h.base}/api/studio/assets`, { method: "POST", body: form });
+      const text = await response.text();
+      return { status: response.status, body: text ? JSON.parse(text) : undefined };
+    };
+
+    // 正常上传：落盘 + 返回 path / url
+    const ok = await upload([new File(["hello"], "logo.png", { type: "image/png" })]);
+    assert.equal(ok.status, 201);
+    assert.equal(ok.body.assets.length, 1);
+    assert.equal(ok.body.assets[0].path, "assets/logo.png");
+    assert.equal(ok.body.assets[0].mime, "image/png");
+    assert.equal(await readFile(join(dir, "assets", "logo.png"), "utf8"), "hello");
+
+    // 返回的 url 能直接取到（预览 / 下载都走 raw）
+    const raw = await fetch(`${h.base}${ok.body.assets[0].url}`);
+    assert.equal(raw.status, 200);
+    assert.match(raw.headers.get("content-type") ?? "", /image\/png/);
+
+    // 同名不覆盖：第二次变成 logo-1.png，两个文件都在
+    const again = await upload([new File(["second"], "logo.png", { type: "image/png" })]);
+    assert.equal(again.body.assets[0].path, "assets/logo-1.png");
+    assert.equal(await readFile(join(dir, "assets", "logo.png"), "utf8"), "hello");
+    assert.equal(await readFile(join(dir, "assets", "logo-1.png"), "utf8"), "second");
+
+    // 脏文件名：目录部分被丢掉，只落在 assets/ 里
+    const dirty = await upload([new File(["x"], "../../evil.png", { type: "image/png" })]);
+    assert.equal(dirty.status, 201);
+    assert.equal(dirty.body.assets[0].path, "assets/evil.png");
+    assert.equal(await readFile(join(dir, "assets", "evil.png"), "utf8"), "x");
+
+    // 多个文件一次传
+    const many = await upload([
+      new File(["a"], "a.txt", { type: "text/plain" }),
+      new File(["b"], "b.txt", { type: "text/plain" }),
+    ]);
+    assert.equal(many.status, 201);
+    assert.deepEqual(many.body.assets.map((asset: { path: string }) => asset.path), ["assets/a.txt", "assets/b.txt"]);
+
+    // 不支持的类型 415；空文件 400；超限 413；太多文件 400
+    assert.equal((await upload([new File(["x"], "run.exe", { type: "application/octet-stream" })])).status, 415);
+    assert.equal((await upload([new File([], "empty.png", { type: "image/png" })])).status, 400);
+    const big = new File([new Uint8Array(20 * 1024 * 1024 + 1)], "big.png", { type: "image/png" });
+    assert.equal((await upload([big])).status, 413);
+    const eleven = Array.from({ length: 11 }, (_, index) => new File(["x"], `f${index}.txt`, { type: "text/plain" }));
+    assert.equal((await upload(eleven)).status, 400);
+
+    // 没有文件 400；不是 multipart 400
+    assert.equal((await upload([])).status, 400);
+    const notForm = await fetch(`${h.base}/api/studio/assets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ files: [] }),
+    });
+    assert.equal(notForm.status, 400);
+
+    // 指定 projectId：写到那个项目里
+    const other = (await call(h.base, "/api/projects", { method: "POST", body: { title: "另一个" } })).body.id as string;
+    const form = new FormData();
+    form.append("projectId", other);
+    form.append("files", new File(["other"], "note.md", { type: "text/markdown" }));
+    const targeted = await fetch(`${h.base}/api/studio/assets`, { method: "POST", body: form });
+    assert.equal(targeted.status, 201);
+    assert.equal(await readFile(join(h.workCwd, other, "assets", "note.md"), "utf8"), "other");
+
+    // 附件进文件树（文件面板能看到）
+    const snapshot = await call(h.base, `/api/projects/${projectId}`);
+    assert.ok(snapshot.body.files.some((file: { path: string }) => file.path === "assets/logo.png"));
+  } finally {
+    await h.close();
+  }
+});

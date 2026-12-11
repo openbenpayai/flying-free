@@ -6,8 +6,18 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { AssistantMessage, NoticeLine, UserMessage } from "./MessageItem.tsx";
-import { assistantItem, connectSession, json, noteItem, stubFetch, userItem } from "../../test/helpers.ts";
+import {
+  assistantItem,
+  connectSession,
+  json,
+  noteItem,
+  projectFile,
+  projectSnapshot,
+  stubFetch,
+  userItem,
+} from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 
 describe("UserMessage", () => {
   test("普通消息：只有气泡", () => {
@@ -47,6 +57,33 @@ describe("UserMessage", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ text: "hi", pending: true });
     expect(items[0]?.failed).toBeUndefined();
+  });
+
+  test("附件：拆成卡片（图片给缩略图），不再显示裸路径", () => {
+    connectSession();
+    useSessionStore.setState({ projectId: "p1" });
+    useStudioStore.setState({
+      project: projectSnapshot({ files: [projectFile("assets/cat.jpg", "file", 286_207)] }) as never,
+      loading: false,
+    });
+    const { container } = render(
+      <UserMessage item={userItem("做一页猫粮落地页\n\n附件（已上传到项目目录，可直接读取）：\n- assets/cat.jpg")} />,
+    );
+
+    expect(container.querySelector(".bubble")).toHaveTextContent("做一页猫粮落地页");
+    // 裸路径与表头都不该出现在气泡里
+    expect(container.querySelector(".bubble")).not.toHaveTextContent("附件（已上传到项目目录");
+    const item = container.querySelector(".msg-attach-item") as HTMLAnchorElement;
+    expect(item).toHaveAttribute("href", "/api/projects/p1/raw/assets/cat.jpg");
+    expect(item.querySelector("img")).toHaveAttribute("src", "/api/projects/p1/raw/assets/cat.jpg");
+    expect(item).toHaveTextContent("cat.jpg");
+    expect(item).toHaveTextContent("279.5 KB");
+  });
+
+  test("没有附件块的消息不变", () => {
+    const { container } = render(<UserMessage item={userItem("普通消息")} />);
+    expect(container.querySelector(".msg-attach")).toBeNull();
+    expect(container.querySelector(".bubble")).toHaveTextContent("普通消息");
   });
 });
 

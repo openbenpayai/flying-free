@@ -197,6 +197,17 @@ export interface SessionSnapshot {
   pendingChoices: string[];
 }
 
+/** `POST /api/studio/assets` 返回的一项：附件落在项目 `assets/` 下。 */
+export interface UploadedAsset {
+  /** 项目内相对路径，如 `assets/logo.png` */
+  path: string;
+  name: string;
+  bytes: number;
+  mime: string;
+  /** 可直接预览 / 下载的同源 URL（走 `/api/projects/:id/raw/*`） */
+  url: string;
+}
+
 export interface CreatedSession {
   id: string;
   projectId: string;

@@ -3,11 +3,11 @@
  *
  * 会话链路用假 fetch / 假 EventSource，不碰网络。
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
-import { connectSession, json, settings, stubFetch } from "../../test/helpers.ts";
+import { connectSession, json, projectSnapshot, settings, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -196,5 +196,112 @@ describe("Composer", () => {
     useSessionStore.setState({ model: "gpt-5" });
     render(<Composer />);
     expect(screen.getByText("GPT-5")).toBeInTheDocument();
+  });
+
+  test("上传附件：落进项目 assets/，发送时把路径写进消息文本，发送后清空", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings() as never, project: null, loading: false });
+    });
+    const fetchMock = stubFetch((url) => {
+      if (String(url) === "/api/studio/assets") {
+        return json(
+          { assets: [{ path: "assets/logo.png", name: "logo.png", bytes: 3, mime: "image/png", url: "/api/projects/p1/raw/assets/logo.png" }] },
+          201,
+        );
+      }
+      if (String(url) === "/api/projects/p1") return json(projectSnapshot());
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    const input = screen.getByTestId("attach-input") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["abc"], "logo.png", { type: "image/png" })] } });
+
+    expect(await screen.findByText("logo.png")).toBeInTheDocument();
+    const upload = fetchMock.mock.calls.find(([url]) => String(url) === "/api/studio/assets");
+    expect(upload?.[1]?.body).toBeInstanceOf(FormData);
+
+    await user.type(textarea(), "用这张图做首屏");
+    await user.click(sendButton());
+
+    const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    const body = JSON.parse(String(sent?.[1]?.body)) as { text: string };
+    expect(body.text).toContain("用这张图做首屏");
+    expect(body.text).toContain("assets/logo.png");
+    // 发送后附件清空
+    expect(screen.queryByText("logo.png")).not.toBeInTheDocument();
+  });
+
+  test("上传到会话所属的项目（不用设置里那个旧项目）", async () => {
+    act(() => {
+      // 设置里还指着上一个项目，会话已经在新项目里：必须传会话的
+      useStudioStore.setState({ settings: settings({ projectId: "old-proj" }) as never, project: null, loading: false });
+      useSessionStore.setState({ projectId: "s-proj" });
+    });
+    const fetchMock = stubFetch((url) => {
+      if (String(url) === "/api/studio/assets") {
+        return json({ assets: [{ path: "assets/logo.png", name: "logo.png", bytes: 3, mime: "image/png", url: "/api/projects/s-proj/raw/assets/logo.png" }] }, 201);
+      }
+      if (String(url) === "/api/projects/s-proj") return json(projectSnapshot());
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    fireEvent.change(screen.getByTestId("attach-input"), {
+      target: { files: [new File(["abc"], "logo.png", { type: "image/png" })] },
+    });
+
+    expect(await screen.findByText("logo.png")).toBeInTheDocument();
+    const upload = fetchMock.mock.calls.find(([url]) => String(url) === "/api/studio/assets");
+    expect((upload?.[1]?.body as FormData).get("projectId")).toBe("s-proj");
+  });
+
+  test("草稿态先选文件：项目建好后再上传到**新**项目，消息带路径", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      // 点了「新建项目」：设置里的 projectId 还是旧的，新项目要等第一条消息才落盘
+      useStudioStore.setState({ settings: settings({ projectId: "old-proj" }) as never, drafting: true, project: null, projects: [], loading: false });
+    });
+    useSessionStore.setState({ sessionId: null, projectId: null, loading: false, bootError: null });
+    const fetchMock = stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/studio/assets") {
+        return json({ assets: [{ path: "assets/logo.png", name: "logo.png", bytes: 3, mime: "image/png", url: "/api/projects/p-new/raw/assets/logo.png" }] }, 201);
+      }
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") return json(projectSnapshot());
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      if (String(url) === "/api/sessions" && init?.method === "POST") {
+        return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });
+      }
+      if (String(url) === "/api/sessions/s-new") return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", revision: 0, running: false, messages: [], pendingChoices: [] });
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    fireEvent.change(screen.getByTestId("attach-input"), {
+      target: { files: [new File(["abc"], "logo.png", { type: "image/png" })] },
+    });
+
+    // 还没有项目：文件先留在本地，不上传
+    expect(await screen.findByText("logo.png")).toBeInTheDocument();
+    expect(screen.getByText("待上传")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/studio/assets")).toBe(false);
+
+    await user.type(textarea(), "做一页猫粮落地页");
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
+    const urls = fetchMock.mock.calls.map(([url]) => String(url));
+    // 先建项目，再上传到新项目
+    expect(urls.indexOf("/api/projects")).toBeLessThan(urls.indexOf("/api/studio/assets"));
+    const upload = fetchMock.mock.calls.find(([url]) => String(url) === "/api/studio/assets");
+    expect((upload?.[1]?.body as FormData).get("projectId")).toBe("p-new");
+
+    const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    const body = JSON.parse(String(sent?.[1]?.body)) as { text: string };
+    expect(body.text).toContain("做一页猫粮落地页");
+    expect(body.text).toContain("assets/logo.png");
   });
 });

@@ -15,6 +15,7 @@ import type {
   ProjectSnapshot,
   ProjectSummary,
   SessionSnapshot,
+  UploadedAsset,
   WorkflowActionBody,
 } from "./protocol.ts";
 
@@ -35,13 +36,20 @@ export const setUnauthorizedHandler = (handler: (() => void) | undefined): void 
   onUnauthorized = handler;
 };
 
-const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+const request = async <T>(path: string, init?: RequestInit): Promise<T> =>
+  run<T>(path, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+
+/** multipart 上传：content-type 交给浏览器（它要自己带 boundary）。 */
+const requestForm = async <T>(path: string, body: FormData): Promise<T> =>
+  run<T>(path, { method: "POST", body });
+
+const run = async <T>(path: string, init?: RequestInit): Promise<T> => {
   let response: Response;
   try {
-    response = await fetch(path, {
-      ...init,
-      headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
-    });
+    response = await fetch(path, init);
   } catch (error) {
     // 网络层失败：结果不明，不能当成功也不能自动重发
     throw new ApiError(0, error instanceof Error ? error.message : "网络请求失败");
@@ -208,4 +216,14 @@ export const api = {
 
   readProjectFile: (id: string, path: string): Promise<{ path: string; content: string; truncated: boolean; bytes: number }> =>
     request(`/api/projects/${encodeURIComponent(id)}/files/content?path=${encodeURIComponent(path)}`),
+
+  /* ───────── 附件 ───────── */
+
+  /** 上传附件到项目 `assets/`；`projectId` 省略时服务端用设置里的当前项目。 */
+  uploadAssets: (files: File[], projectId?: string): Promise<{ assets: UploadedAsset[] }> => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file);
+    if (projectId !== undefined) form.append("projectId", projectId);
+    return requestForm<{ assets: UploadedAsset[] }>("/api/studio/assets", form);
+  },
 };

@@ -54,7 +54,8 @@ export interface StudioState {
   drafting: boolean;
 
   bootstrap: () => Promise<void>;
-  refreshProject: () => Promise<void>;
+  /** 刷新项目快照；`id` 省略时用当前项目（设置里的 projectId 可能是上一个项目） */
+  refreshProject: (id?: string) => Promise<void>;
   refreshProjects: () => Promise<void>;
   setWorkCwd: (path: string) => Promise<void>;
   /** 进入草稿态：清空当前项目，但**不**创建文件夹（首次发送才建）。 */
@@ -140,16 +141,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }
   },
 
-  refreshProject: async () => {
-    const id = get().project?.project.id ?? get().settings?.projectId;
-    if (!id) return;
+  refreshProject: async (id) => {
+    // 显式给 id：附件上传后要刷新**上传到的那个项目**，而不是设置里那个（可能是上一个项目）
+    const target = id ?? get().project?.project.id ?? get().settings?.projectId;
+    if (!target) return;
     if (refreshing) return refreshing;
     refreshing = (async () => {
       set({ refreshing: true });
       try {
-        const snapshot = await api.getProject(id);
+        const snapshot = await api.getProject(target);
         // 单飞期间用户可能已经切走：只接受还是当前项目的快照
-        if (get().project?.project.id && get().project?.project.id !== id) return;
+        if (get().project?.project.id && get().project?.project.id !== target) return;
         set({ project: snapshot });
       } catch {
         // 项目被删 / 目录不在了：保持上一次的数据，界面不至于闪空
