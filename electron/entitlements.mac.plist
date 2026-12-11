@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Electron 主进程 / V8 需要 JIT 与可写可执行内存（未签名电签时仍会被系统要求）。 -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+
+  <!-- main.cjs 用 ELECTRON_RUN_AS_NODE 让 Electron 自带 Node 跑 src/server/index.ts，
+       spawn 出的子进程依赖 dyld 环境变量。 -->
+  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+  <true/>
+
+  <!-- ad-hoc 签名没有 Team ID，Electron Framework 与 app 不同签；hardened runtime 的
+       库校验会直接拒绝加载它（dyld: different Team IDs），必须放行。 -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+
+  <!-- 本地 Web 服务（127.0.0.1:30140）：客户端与监听都用到。 -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <key>com.apple.security.network.server</key>
+  <true/>
+</dict>
+</plist>
