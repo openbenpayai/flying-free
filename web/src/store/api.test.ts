@@ -4,10 +4,12 @@
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, ApiError, projectFileUrl, setUnauthorizedHandler } from "./api.ts";
+import { setToken } from "./token.ts";
 import { json, stubFetch } from "../test/helpers.ts";
 
 afterEach(() => {
   setUnauthorizedHandler(undefined);
+  setToken("");
 });
 
 describe("api", () => {
@@ -144,5 +146,17 @@ describe("api", () => {
   test("projectFileUrl：逐段编码路径，可带下载参数", () => {
     expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html");
     expect(projectFileUrl("p 1", "drafts/a b.html", true)).toBe("/api/projects/p%201/raw/drafts/a%20b.html?download=1");
+  });
+
+  test("有令牌：fetch 带请求头；iframe / 播放器 / 下载的 URL 带 ?token=", async () => {
+    setToken("tok en");
+    const fetchMock = stubFetch(() => json({ ok: true }));
+    await api.sendMessage("s1", "hi");
+    const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect((init.headers as Record<string, string>)["x-flying-free-token"]).toBe("tok en");
+
+    // 这些标签不能设请求头，只能走查询参数
+    expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html?token=tok%20en");
+    expect(projectFileUrl("p1", "index.html", true)).toBe("/api/projects/p1/raw/index.html?download=1&token=tok%20en");
   });
 });

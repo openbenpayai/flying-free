@@ -1,0 +1,152 @@
+/**
+ * 项目：快照、文件内容、静态资源、选稿、新建 / 重命名 / 归档。
+ * 所有路径都过 `resolveProjectFile`（项目内相对路径），越界一律 400。
+ */
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import type { Hono } from "hono";
+import type { RouteContext } from "../context.ts";
+import { errorResponse, json } from "../http.ts";
+import {
+  contentTypeOf,
+  ensureProject,
+  listProjects,
+  newProjectId,
+  projectDirOf,
+  readProjectSnapshot,
+  readTextFile,
+  resolveProjectFile,
+  selectDraft,
+  writeProjectMeta,
+} from "../project.ts";
+import { HttpError } from "../registry.ts";
+
+export const registerProjects = (app: Hono, ctx: RouteContext): void => {
+  const { settingsStore, projectsRoot, runningProjects, requireWorkCwd, requireProject } = ctx;
+
+  app.get("/api/projects", async (c) => {
+    try {
+      const workCwd = await requireWorkCwd();
+      return json({
+        projects: await listProjects(workCwd, {
+          sessionsRoot: projectsRoot,
+          running: runningProjects(),
+          includeArchived: c.req.query("archived") === "1",
+        }),
+      });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 新建项目：只建空目录 + 元信息；会话在第一次发消息时才建。 */
+  app.post("/api/projects", async (c) => {
+    try {
+      const workCwd = await requireWorkCwd();
+      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown };
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const id = newProjectId();
+        const dir = projectDirOf(workCwd, id);
+        if (existsSync(dir)) continue;
+        const meta = await ensureProject(dir, id);
+        if (typeof body.title === "string" && body.title.trim()) {
+          await writeProjectMeta(dir, { title: body.title.trim() });
+        }
+        await settingsStore.update({ projectId: id });
+        return json({ id, dir, createdAt: meta.createdAt }, 201);
+      }
+      throw new HttpError(500, "没能创建项目目录，请重试");
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.get("/api/projects/:id", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { workCwd } = await requireProject(id);
+      const snapshot = await readProjectSnapshot(workCwd, id, {
+        sessionsRoot: projectsRoot,
+        running: runningProjects(),
+      });
+      if (!snapshot) throw new HttpError(404, `项目不存在：${id}`);
+      return json(snapshot);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  app.patch("/api/projects/:id", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown; archived?: unknown };
+      const patch: { title?: string; archived?: boolean } = {};
+      if (typeof body.title === "string") patch.title = body.title.trim();
+      if (typeof body.archived === "boolean") patch.archived = body.archived;
+      const meta = await writeProjectMeta(projectDir, patch);
+      return json({ id, title: meta.title ?? null, archived: meta.archived === true });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 选稿：把选中的方向写回 drafts.json（agent 下一轮读它）。 */
+  app.post("/api/projects/:id/drafts/select", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const body = (await c.req.json().catch(() => ({}))) as { selected?: unknown };
+      const selected = typeof body.selected === "string" ? body.selected.trim() : "";
+      if (!selected) return json({ error: "selected 不能为空" }, 400);
+      const drafts = await selectDraft(projectDir, selected);
+      if (!drafts) return json({ error: "这个项目还没有草稿可选" }, 404);
+      return json({ drafts });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /** 项目内文件内容（原始数据抽屉 / 预览）。 */
+  app.get("/api/projects/:id/files/content", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const path = c.req.query("path") ?? "";
+      if (!path) return json({ error: "缺少 path" }, 400);
+      if (!existsSync(await resolveProjectFile(projectDir, path))) {
+        return json({ error: `文件不存在：${path}` }, 404);
+      }
+      return json(await readTextFile(projectDir, path));
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+
+  /**
+   * 项目内的静态资源（画布 iframe 用 index.html，播放器用 index.mp4）。
+   * 路径经 resolveInside 守卫；`?download=1` 时带附件头。
+   */
+  app.get("/api/projects/:id/raw/*", async (c) => {
+    try {
+      const id = c.req.param("id");
+      const { projectDir } = await requireProject(id);
+      const relativePath = decodeURIComponent(c.req.path.split(`/api/projects/${id}/raw/`)[1] ?? "");
+      if (!relativePath) return json({ error: "缺少文件路径" }, 400);
+      const absolute = await resolveProjectFile(projectDir, relativePath);
+      const body = await readFile(absolute).catch(() => undefined);
+      if (!body) return json({ error: `文件不存在：${relativePath}` }, 404);
+      const headers: Record<string, string> = {
+        "content-type": contentTypeOf(relativePath),
+        "cache-control": "no-store",
+      };
+      if (c.req.query("download") === "1") {
+        const name = relativePath.split("/").pop() ?? "download";
+        headers["content-disposition"] = `attachment; filename="${encodeURIComponent(name)}"`;
+      }
+      return new Response(body, { headers });
+    } catch (error) {
+      return errorResponse(error);
+    }
+  });
+};

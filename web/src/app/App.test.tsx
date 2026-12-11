@@ -5,7 +5,7 @@
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { App } from "./App.tsx";
 import { bootstrapBody, FakeEventSource, json, stubEventSource, stubFetch } from "../test/helpers.ts";
 import { useSessionStore } from "../store/sessionStore.ts";
@@ -286,15 +286,12 @@ describe("App", () => {
     expect(document.getElementById("modal")).not.toHaveClass("is-open");
   });
 
-  test("401 统一拦截：注册后 fetch 401 会调它", async () => {
+  test("401：弹出访问令牌引导（TokenGate 接管 401 拦截）", async () => {
     stubEventSource();
-    const onUnauthorized = vi.fn();
-    const { setUnauthorizedHandler } = await import("../store/api.ts");
-    setUnauthorizedHandler(onUnauthorized);
-    stubFetch(() => json({ error: "未登录" }, 401));
+    stubFetch(() => json({ error: "需要访问令牌" }, 401));
 
     render(<App />);
-    await waitFor(() => expect(onUnauthorized).toHaveBeenCalled());
-    setUnauthorizedHandler(undefined);
+    await waitFor(() => expect(document.getElementById("tokenGate")).toHaveClass("is-open"));
+    expect(document.getElementById("tokenGateInput")).toBeInTheDocument();
   });
 });

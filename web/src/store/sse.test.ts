@@ -5,6 +5,7 @@
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { SessionStream, type SseHandlers } from "./sse.ts";
+import { setToken } from "./token.ts";
 import { envelope, FakeEventSource, stubEventSource } from "../test/helpers.ts";
 
 const makeHandlers = () => ({
@@ -105,6 +106,22 @@ describe("SessionStream", () => {
     expect(next).not.toBe(source);
     expect(next.url).toBe(`/api/sessions/s1/events?after=${pushed.id}`);
     expect(handlers.onStateChange).toHaveBeenLastCalledWith("reconnecting");
+  });
+
+  test("有令牌：EventSource 的 URL 带 token（它不能设请求头），重连时与 after 并存", () => {
+    setToken("abc");
+    try {
+      const handlers = makeHandlers();
+      const { stream, source } = connect(handlers);
+      expect(source.url).toBe("/api/sessions/s1/events?token=abc");
+
+      source.push(envelope({ type: "text_delta", contentIndex: 0, delta: "a" }));
+      stream.reconnect();
+      const next = FakeEventSource.last();
+      expect(next.url).toBe(`/api/sessions/s1/events?after=${stream.lastId}&token=abc`);
+    } finally {
+      setToken("");
+    }
   });
 
   test("连接代数：旧流的迟到帧一律丢弃", () => {

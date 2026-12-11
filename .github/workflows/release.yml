@@ -134,22 +134,26 @@ jobs:
             test -e "$ROOT/$path" || { echo "missing in bundle: $path"; exit 1; }
           done
           cd "$ROOT"
-          PORT=30140 ELECTRON_RUN_AS_NODE=1 "$BIN" --experimental-strip-types "$ROOT/src/server/index.ts" > /tmp/server.log 2>&1 &
+          # Fixed token for the smoke test: /api requires it (src/server/guard.ts).
+          PORT=30140 FLYING_FREE_TOKEN=smoke-token ELECTRON_RUN_AS_NODE=1 "$BIN" --experimental-strip-types "$ROOT/src/server/index.ts" > /tmp/server.log 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:30140/api/health > /dev/null; then break; fi
+            if curl -sf -H "x-flying-free-token: smoke-token" http://127.0.0.1:30140/api/health > /dev/null; then break; fi
             if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
             sleep 1
           done
-          if ! curl -sf http://127.0.0.1:30140/api/health; then
+          if ! curl -sf -H "x-flying-free-token: smoke-token" http://127.0.0.1:30140/api/health; then
             echo
             echo "--- server log ---"
             tail -40 /tmp/server.log
             exit 1
           fi
           echo
-          # web/dist must be served by the same port (single-port app).
+          # The token guard is actually on in the packaged build: no token → 401.
+          code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:30140/api/health)
+          [ "$code" = "401" ] || { echo "expected 401 without token, got $code"; tail -40 /tmp/server.log; exit 1; }
+          # web/dist must be served by the same port (single-port app); static files need no token.
           curl -sf -o /dev/null http://127.0.0.1:30140/ || { tail -40 /tmp/server.log; exit 1; }
 
       - uses: actions/upload-artifact@v4

@@ -80,12 +80,18 @@ npm install
 npm run build && npm run server      # 单端口：http://127.0.0.1:30140
 ```
 
+`npm run server` 启动时会生成访问令牌并打印带 `?token=` 的地址，**打开那个地址**（前端读到后存进 localStorage，再从地址栏抹掉）。
+想固定令牌就 `FLYING_FREE_TOKEN=xxx npm run server`；`FLYING_FREE_TOKEN=`（空）关掉令牌。
+
 或者开发时双起（前端热更新）：
 
 ```bash
 npm run dev:server                    # Hono，127.0.0.1:30140
 npm run dev:web                       # Vite，127.0.0.1:5173（/api 代理到 30140，SSE 不缓冲）
 ```
+
+双起时同样打开终端里打印的带 `?token=` 的地址（把端口换成 5173）。要让 Electron 挂到已经在跑的服务上（`npm run electron:attach`），
+两边用同一个令牌：`FLYING_FREE_TOKEN=xxx npm run dev:server` 与 `FLYING_FREE_TOKEN=xxx npm run electron:attach`。
 
 ### 第一次使用
 
@@ -156,7 +162,7 @@ electron/  桌面外壳：spawn 同一个 server，开窗口指过去（不重�
 | 命令 | 作用 |
 | --- | --- |
 | `npm run typecheck` | 服务端 + 前端两套 tsconfig |
-| `npm test` | `test:agent`（node:test，220 个）+ `test:web`（vitest + jsdom，293 个）；都不联网 |
+| `npm test` | `test:agent`（node:test，243 个）+ `test:web`（vitest + jsdom，308 个）；都不联网 |
 | `npm run cli -- --faux` | 端到端冒烟：发消息 → 流式 → 调工具 → 回填（本地假模型） |
 | `npm run build` | Vite 构建前端到 `web/dist` |
 | `npm run server` | 起服务（没构建过前端时照常提供 API，只是不托管页面） |
@@ -169,6 +175,14 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 发布（[.github/workflows/release.yml](.github/workflows/release.yml)）：打 `v*` tag → macos-15 构建 arm64 dmg → 校验签名与打包后的 server 能应答 → 挂到 GitHub Release。配了 `MAC_CERTIFICATE_P12` 等 secrets 就走正式签名 + 公证，否则 ad-hoc 签名。
 
 ### HTTP 接口
+
+服务只监听 127.0.0.1，三层守卫（[src/server/guard.ts](src/server/guard.ts)）：
+
+- **Host 白名单**：挡 DNS rebinding（别的域名解析到 127.0.0.1 后就能读 GET 响应）。
+- **非 GET 的 Origin 校验**：挡浏览器里任意网页的盲 CSRF。
+- **访问令牌**：`/api/*` 每个请求都要带（请求头 `x-flying-free-token` 或 `?token=`），挡本机其他进程 / 其他用户。
+  服务启动时随机生成一个并打印带 `?token=` 的地址；桌面版由主进程生成、经 preload 交给渲染进程（HTTP 上拿不到）。
+  `FLYING_FREE_TOKEN=xxx` 固定令牌，`FLYING_FREE_TOKEN=` 关掉（只在完全信任本机时用）。
 
 | 方法 | 路径 | 作用 |
 | --- | --- | --- |

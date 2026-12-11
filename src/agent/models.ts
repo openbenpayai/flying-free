@@ -143,7 +143,8 @@ export interface LlmEndpointConfig {
   modelName?: string;
   contextWindow: number;
   maxTokens: number;
-  reasoning?: boolean;
+  /** 必填：读设置与解析请求体时都会落成布尔值（`src/protocol-parity.ts` 核对前端镜像）。 */
+  reasoning: boolean;
 }
 
 export interface CustomEndpointConfig extends LlmEndpointConfig {
@@ -156,7 +157,7 @@ const endpointModel = (config: LlmEndpointConfig) => ({
   api: "openai-completions" as const,
   provider: config.id,
   baseUrl: config.baseUrl,
-  reasoning: config.reasoning ?? false,
+  reasoning: config.reasoning,
   input: ["text", "image"] as ("text" | "image")[],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   contextWindow: config.contextWindow,

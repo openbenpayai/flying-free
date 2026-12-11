@@ -86,6 +86,7 @@ const main = async (): Promise<void> => {
         modelId: flag("model") ?? "gpt-4o-mini",
         contextWindow: Number(flag("context-window") ?? 128_000),
         maxTokens: Number(flag("max-tokens") ?? 8192),
+        reasoning: false,
       });
       model = models.getModel("cli-custom", flag("model") ?? "gpt-4o-mini");
     } else {

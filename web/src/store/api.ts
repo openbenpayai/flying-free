@@ -1,7 +1,8 @@
 /**
  * REST 客户端。所有请求都走同源 `/api`（dev 由 Vite 代理，生产由 Hono 自己托管）。
  *
- * 401 统一拦截跳登录（front-design-v0 §6）——当前后端没有鉴权，这里只是留好口子。
+ * 访问令牌（`token.ts`）：fetch 带请求头；不能设请求头的 URL（iframe / `<video>` / 下载）走 `withToken`。
+ * 401 统一拦截（`setUnauthorizedHandler`）：本机服务要求令牌时由 `TokenGate` 提示用户粘贴。
  */
 import type {
   AppSettings,
@@ -18,6 +19,7 @@ import type {
   UploadedAsset,
   WorkflowActionBody,
 } from "./protocol.ts";
+import { authHeaders, withToken } from "./token.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -39,12 +41,12 @@ export const setUnauthorizedHandler = (handler: (() => void) | undefined): void 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> =>
   run<T>(path, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "content-type": "application/json", ...authHeaders(), ...(init?.headers ?? {}) },
   });
 
 /** multipart 上传：content-type 交给浏览器（它要自己带 boundary）。 */
 const requestForm = async <T>(path: string, body: FormData): Promise<T> =>
-  run<T>(path, { method: "POST", body });
+  run<T>(path, { method: "POST", body, headers: authHeaders() });
 
 const run = async <T>(path: string, init?: RequestInit): Promise<T> => {
   let response: Response;
@@ -102,12 +104,14 @@ export interface EndpointInput {
   apiKey?: string;
 }
 
-/** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。 */
+/** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。这些标签不能设请求头，令牌走查询参数。 */
 export const projectFileUrl = (projectId: string, path: string, download = false): string =>
-  `/api/projects/${encodeURIComponent(projectId)}/raw/${path
-    .split("/")
-    .map((segment) => encodeURIComponent(segment))
-    .join("/")}${download ? "?download=1" : ""}`;
+  withToken(
+    `/api/projects/${encodeURIComponent(projectId)}/raw/${path
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/")}${download ? "?download=1" : ""}`,
+  );
 
 export const api = {
   /* ───────── 会话 ───────── */

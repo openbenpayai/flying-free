@@ -1,8 +1,10 @@
 /**
- * 前端侧的会话协议类型：与 `src/agent/events.ts`、`src/agent/types.ts` 一一对应。
+ * 前端侧的会话协议类型：与 `src/agent/events.ts`、`src/agent/types.ts`、`src/server/api-types.ts` 一一对应。
  *
  * 刻意不 import 服务端的类型——前端是独立 bundle，跨 tsconfig 引用会把 Node 类型带进来。
- * 升级协议时两边一起改（服务端是权威）。
+ * 代价是两边可能悄悄走样，所以 `src/protocol-parity.ts` 在类型层逐个核对这份镜像：
+ * 事件 / 消息少认一种、前端要求一个服务端不发的字段、纯数据结构对不上，都会在
+ * `npm run typecheck` 直接报出来。升级协议时两边一起改（服务端是权威）。
  */
 
 export type StopReason = "pending" | "stop" | "length" | "toolUse" | "error" | "aborted" | "deferred";
@@ -216,8 +218,8 @@ export interface CreatedSession {
   model: string;
   provider: string;
   revision: number;
-  /** 这次是接回了磁盘上已有的会话（而不是新建的空会话） */
-  resumed?: boolean;
+  /** 这次是接回了磁盘上已有的会话（而不是新建的空会话）；服务端总会给 */
+  resumed: boolean;
 }
 
 /* ───────── 项目（服务端 `src/server/project.ts` 的前端镜像）───────── */

@@ -1,12 +1,12 @@
 /**
- * 请求守卫（`guard.ts`）：Host 白名单 + 非 GET 的 Origin 校验。
+ * 请求守卫（`guard.ts`）：Host 白名单 + 非 GET 的 Origin 校验 + `/api/*` 的访问令牌。
  * 纯函数部分直接测；中间件部分真起 HTTP，用裸 `node:http` 伪造 Host / Origin（fetch 不让改 Host）。
  */
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { checkRequest, guardMiddleware, hostNameOf, LOOPBACK_HOSTS } from "./guard.ts";
+import { checkRequest, guardMiddleware, hostNameOf, LOOPBACK_HOSTS, TOKEN_HEADER } from "./guard.ts";
 
 /* ───────── hostNameOf ───────── */
 
@@ -75,13 +75,45 @@ test("配置：allowedHosts 覆盖默认值；disabled 关掉全部检查", () =
   assert.ok(LOOPBACK_HOSTS.includes("127.0.0.1"));
 });
 
+/* ───────── 访问令牌 ───────── */
+
+test("令牌：/api/* 必须带对令牌（401）；静态资源不要令牌；没配就不校验", () => {
+  const guarded = { token: "s3cret" };
+  // 不带 / 带错 / 只差前缀
+  for (const token of [undefined, "", "wrong", "s3cre", "s3cretX"]) {
+    const verdict = checkRequest(facts({ token }), guarded);
+    assert.equal(verdict.ok, false, String(token));
+    assert.equal(verdict.ok === false ? verdict.status : 0, 401);
+  }
+  // 带对：GET 与 POST 都放行
+  assert.deepEqual(checkRequest(facts({ token: "s3cret" }), guarded), { ok: true });
+  assert.deepEqual(checkRequest(facts({ method: "POST", token: "s3cret" }), guarded), { ok: true });
+  // 页面外壳与静态资源不要令牌（不然前端没法提示用户去拿令牌）
+  for (const path of ["/", "/index.html", "/assets/index-abc.js"]) {
+    assert.deepEqual(checkRequest(facts({ path, token: undefined }), guarded), { ok: true }, path);
+  }
+  // `path` 不给就按 URL 解析
+  assert.equal(checkRequest(facts({ url: "http://127.0.0.1:30140/api/settings" }), guarded).ok, false);
+  assert.deepEqual(checkRequest(facts({ url: "http://127.0.0.1:30140/" }), guarded), { ok: true });
+  // 没配令牌 / 配成空串 = 不校验
+  assert.deepEqual(checkRequest(facts({ token: undefined })), { ok: true });
+  assert.deepEqual(checkRequest(facts({ token: undefined }), { token: "" }), { ok: true });
+});
+
+test("令牌：Host 不在白名单时仍然先被 Host 挡住（403，不会泄露令牌是否存在）", () => {
+  const verdict = checkRequest(facts({ host: "evil.com:30140", token: "s3cret" }), { token: "s3cret" });
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.ok === false ? verdict.status : 0, 403);
+});
+
 /* ───────── 中间件（真 HTTP）───────── */
 
-const startGuarded = async (): Promise<{ port: number; close: () => Promise<void> }> => {
+const startGuarded = async (options: Parameters<typeof guardMiddleware>[0] = {}): Promise<{ port: number; close: () => Promise<void> }> => {
   const app = new Hono();
-  app.use("*", guardMiddleware());
+  app.use("*", guardMiddleware(options));
   app.get("/api/thing", (c) => c.json({ ok: true }));
   app.post("/api/thing", async (c) => c.json({ ok: true, body: await c.req.text() }));
+  app.get("/", (c) => c.html("<html>shell</html>"));
   const { serve } = await import("@hono/node-server");
   const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   await new Promise((resolve) => setTimeout(resolve, 20));
@@ -143,6 +175,33 @@ test("真 HTTP：伪造 Host（rebinding）403；跨站简单 POST（text/plain 
 
     // 4) 正常：GET 不带 Origin（导航 / curl）
     assert.equal((await raw(server.port, {})).status, 200);
+  } finally {
+    await server.close();
+  }
+});
+
+test("真 HTTP：配了令牌时 /api 无令牌 401，请求头与 ?token= 都认，页面外壳照常 200", async () => {
+  const server = await startGuarded({ token: "s3cret" });
+  try {
+    // 本机其他进程：Host / Origin 都挑不出毛病，但没有令牌
+    const anonymous = await raw(server.port, {});
+    assert.equal(anonymous.status, 401);
+    assert.match(anonymous.body, /令牌/);
+
+    const wrong = await raw(server.port, { headers: { [TOKEN_HEADER]: "nope" } });
+    assert.equal(wrong.status, 401);
+
+    // 前端 fetch：请求头
+    const withHeader = await raw(server.port, { headers: { [TOKEN_HEADER]: "s3cret" } });
+    assert.equal(withHeader.status, 200);
+
+    // EventSource / iframe / <video>：查询参数
+    const withQuery = await raw(server.port, { path: "/api/thing?token=s3cret" });
+    assert.equal(withQuery.status, 200);
+
+    // 页面外壳不要令牌
+    const shell = await raw(server.port, { path: "/" });
+    assert.equal(shell.status, 200);
   } finally {
     await server.close();
   }

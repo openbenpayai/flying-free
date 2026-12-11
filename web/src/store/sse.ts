@@ -8,6 +8,7 @@
  * - `visibilitychange` / `online` 触发轻量对账（比对 revision）。
  */
 import type { SessionEventEnvelope } from "./protocol.ts";
+import { withToken } from "./token.ts";
 
 export type ConnectionState = "connecting" | "open" | "reconnecting" | "closed";
 
@@ -45,8 +46,9 @@ export class SessionStream {
   private open(generation: number): void {
     if (this.closed || generation !== this.generation) return;
     this.handlers.onStateChange(this.lastEventId > 0 ? "reconnecting" : "connecting");
-    // EventSource 自己带 Last-Event-ID；首连用 ?after= 让服务端知道我们从 0 开始
-    const url = `/api/sessions/${this.id}/events${this.lastEventId > 0 ? `?after=${this.lastEventId}` : ""}`;
+    // EventSource 自己带 Last-Event-ID；首连用 ?after= 让服务端知道我们从 0 开始。
+    // EventSource 不能设请求头：访问令牌走查询参数。
+    const url = withToken(`/api/sessions/${this.id}/events${this.lastEventId > 0 ? `?after=${this.lastEventId}` : ""}`);
     const source = new EventSource(url);
     this.source = source;
 

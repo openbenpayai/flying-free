@@ -13,6 +13,7 @@
 
 const { app, BrowserWindow, shell, dialog } = require("electron");
 const { spawn, execFileSync } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
 const path = require("node:path");
 const http = require("node:http");
 
@@ -22,6 +23,16 @@ const PORT = process.env.FLYING_FREE_PORT || "30140";
 // (keeps Vite's HMR intact; no build needed).
 const DEV_URL = process.env.FLYING_FREE_ELECTRON_DEV_URL || "";
 const URL = DEV_URL || `http://${HOST}:${PORT}`;
+// API token. The server requires it on every /api request, so that other
+// processes on this machine (and other users of it) cannot drive the app or
+// read project files. It travels main → server child and main → preload
+// through the environment only; it is never served over HTTP.
+// - Spawning our own server: generate one unless the caller fixed it.
+// - Dev (attaching to a server someone else started): use whatever they set;
+//   if they set nothing, the server generated its own and printed it, and the
+//   renderer falls back to the ?token= in the address bar / localStorage.
+const TOKEN = process.env.FLYING_FREE_TOKEN || (DEV_URL ? "" : randomBytes(24).toString("base64url"));
+if (TOKEN) process.env.FLYING_FREE_TOKEN = TOKEN;
 // The server answers /api/health as soon as it is listening.
 const READY_URL = DEV_URL ? DEV_URL : `http://${HOST}:${PORT}/api/health`;
 const READY_TIMEOUT_MS = 60_000;
@@ -93,7 +104,7 @@ function startServer() {
   // types on load (the repo is `erasableSyntaxOnly`, so nothing needs compiling).
   server = spawn(process.execPath, ["--experimental-strip-types", entry], {
     cwd: root,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PORT, FLYING_FREE_TOKEN: TOKEN },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -152,7 +163,7 @@ function waitForServer() {
         reject(new Error(formatOutput(serverExit.output).trim() || `The local server exited (code ${serverExit.code}).`));
         return;
       }
-      const req = http.get(READY_URL, (res) => {
+      const req = http.get(READY_URL, { headers: TOKEN ? { "x-flying-free-token": TOKEN } : {} }, (res) => {
         res.resume();
         resolve();
       });

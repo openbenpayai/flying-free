@@ -2,6 +2,7 @@ import { useEffect, type JSX } from "react";
 import { useTheme } from "../common/useTheme.ts";
 import { CwdPicker } from "../settings/CwdPicker.tsx";
 import { SettingsDialog } from "../settings/SettingsDialog.tsx";
+import { TokenGate } from "../settings/TokenGate.tsx";
 import { AppShell } from "../shell/AppShell.tsx";
 import { ZoomModal } from "../studio/bench/ZoomModal.tsx";
 import { useSessionStore } from "../store/sessionStore.ts";
@@ -90,6 +91,7 @@ export const App = (): JSX.Element => {
       <ZoomModal />
       <CwdPicker />
       <SettingsDialog theme={theme} onPickTheme={setTheme} />
+      <TokenGate />
       <Toast />
     </>
   );
