@@ -111,6 +111,25 @@ test("没选工作目录时：bootstrap 给空项目列表，项目接口 400", 
   }
 });
 
+test("bootstrap 带导出依赖自检：render.ok 是布尔，missing 里每项有名字与安装提示", async () => {
+  const h = await startHarness();
+  try {
+    const boot = await call(h.base, "/api/bootstrap");
+    assert.equal(boot.status, 200);
+    assert.equal(typeof boot.body.render.ok, "boolean");
+    assert.ok(Array.isArray(boot.body.render.missing));
+    for (const item of boot.body.render.missing as { name: string; hint: string }[]) {
+      assert.ok(["ffmpeg", "ffprobe", "chrome"].includes(item.name), item.name);
+      assert.equal(typeof item.hint, "string");
+      assert.ok(item.hint.length > 0);
+    }
+    // 自检结果与本机一致：ok 为真时 missing 必为空
+    assert.equal(boot.body.render.ok, boot.body.render.missing.length === 0);
+  } finally {
+    await h.close();
+  }
+});
+
 test("选工作目录 → 建项目 → bootstrap 给出当前项目快照", async () => {
   const h = await startHarness();
   try {

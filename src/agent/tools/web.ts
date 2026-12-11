@@ -5,9 +5,14 @@
  * - `details` 一律是结构化的 `{ title, url, snippet }[]`（状态机汇总资料靠它）。
  * - web_fetch 的 URL 由模型给出，属于不可信输入：只许 http(s)，解析后的每个 IP 都必须是公网地址
  *   （挡 localhost / 内网 / 链路本地 / 云元数据），重定向逐跳重新检查，响应体有大小与时间上限。
+ * - **连接钉死在校验过的 IP 上**（`requestPinned`）：校验和请求之间如果各解析一次 DNS，
+ *   TTL 一过就能翻成 127.0.0.1（DNS rebinding），把"读网页"变成"读本机服务"。
  */
 import { lookup as dnsLookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { abortError } from "./path-guard.ts";
 import type { StudioTool, ToolDeps } from "./deps.ts";
@@ -66,11 +71,11 @@ export const isPublicIp = (ip: string): boolean => {
 const defaultLookup = async (hostname: string): Promise<string[]> =>
   (await dnsLookup(hostname, { all: true })).map((entry) => entry.address);
 
-/** 抛错即不可访问。 */
-export const assertPublicUrl = async (
+/** 抛错即不可访问。返回校验过的地址，调用方要拿它去连接（见 `requestPinned`）。 */
+export const resolvePublicUrl = async (
   raw: string,
   lookup: (hostname: string) => Promise<string[]> = defaultLookup,
-): Promise<URL> => {
+): Promise<{ url: URL; addresses: string[] }> => {
   let url: URL;
   try {
     url = new URL(raw);
@@ -86,8 +91,84 @@ export const assertPublicUrl = async (
   const addresses = isIP(host) ? [host] : await lookup(host);
   if (addresses.length === 0) throw new Error(`解析不到主机：${host}`);
   if (!addresses.every(isPublicIp)) throw new Error(`不允许访问内网地址：${host}`);
-  return url;
+  return { url, addresses };
 };
+
+/** 只做校验、只要 URL 的场合（测试与旧调用点）。要发请求请用 `resolvePublicUrl` + `requestPinned`。 */
+export const assertPublicUrl = async (
+  raw: string,
+  lookup: (hostname: string) => Promise<string[]> = defaultLookup,
+): Promise<URL> => (await resolvePublicUrl(raw, lookup)).url;
+
+/* ───────── 钉死 IP 的请求 ───────── */
+
+export interface PinnedRequestOptions {
+  signal?: AbortSignal | undefined;
+  headers?: Record<string, string> | undefined;
+}
+
+/**
+ * 自定义 `lookup`：只返回校验过的地址，连接时**不会**再解析一次 DNS。
+ * Node 的 `net.connect` 在 `autoSelectFamily`（默认开）下要 `{ all: true }` 的数组，两种形状都支持。
+ */
+const pinnedLookup = (addresses: readonly string[]) => {
+  const list = addresses.map((address) => ({ address, family: isIP(address) === 6 ? 6 : 4 }));
+  return (_hostname: string, options: unknown, callback: (...args: any[]) => void): void => {
+    if ((options as { all?: boolean } | null)?.all === true) {
+      callback(null, list);
+      return;
+    }
+    const first = list[0];
+    if (first === undefined) {
+      callback(new Error("没有可用的地址"));
+      return;
+    }
+    callback(null, first.address, first.family);
+  };
+};
+
+/**
+ * 用 `node:http(s)` 发一个 GET：连接地址来自 `addresses`，Host / SNI / 证书校验仍按 URL 的主机名。
+ * 不跟随重定向（调用方逐跳重新校验），不自动解压（`accept-encoding: identity`）。
+ */
+export const requestPinned = (url: URL, addresses: readonly string[], options: PinnedRequestOptions = {}): Promise<Response> =>
+  new Promise((resolve, reject) => {
+    const secure = url.protocol === "https:";
+    const request = (secure ? https : http).request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname.replace(/^\[|\]$/g, ""),
+        port: url.port === "" ? (secure ? 443 : 80) : Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+        lookup: pinnedLookup(addresses) as never,
+        headers: { "accept-encoding": "identity", ...(options.headers ?? {}), host: url.host },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      },
+      (response) => {
+        const status = response.statusCode ?? 0;
+        if (status < 200) {
+          response.destroy();
+          reject(new Error(`读取网页失败：HTTP ${status}`));
+          return;
+        }
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (value === undefined) continue;
+          for (const item of Array.isArray(value) ? value : [value]) headers.append(key, item);
+        }
+        // 无 body 的状态码不能带 body（Response 会抛）
+        if (status === 204 || status === 205 || status === 304) {
+          response.resume();
+          resolve(new Response(null, { status, headers }));
+          return;
+        }
+        resolve(new Response(Readable.toWeb(response) as ReadableStream<Uint8Array>, { status, headers }));
+      },
+    );
+    request.on("error", reject);
+    request.end();
+  });
 
 /* ───────── 搜索服务商适配 ───────── */
 
@@ -260,23 +341,29 @@ export const webFetchTool = (deps: ToolDeps): StudioTool<typeof fetchParams> => 
   parameters: fetchParams,
   async execute(_toolCallId, params, signal) {
     if (signal?.aborted) throw abortError();
-    const doFetch = deps.net?.fetch ?? fetch;
+    // 测试可以注入 fetch；生产走 requestPinned，把连接钉在校验过的 IP 上
+    const injected = deps.net?.fetch;
     const lookup = deps.net?.lookup ?? defaultLookup;
     const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const headers = {
+      "user-agent": "Mozilla/5.0 (compatible; FlyingFreeBot/1.0)",
+      accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.1",
+    };
 
-    let current = (await assertPublicUrl(params.url, lookup)).toString();
+    let target = await resolvePublicUrl(params.url, lookup);
     let response: Response | undefined;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      response = await doFetch(current, {
-        redirect: "manual",
-        signal: combined,
-        headers: { "user-agent": "Mozilla/5.0 (compatible; FlyingFreeBot/1.0)", accept: "text/html,text/plain,application/json;q=0.9,*/*;q=0.1" },
-      });
+      response =
+        injected === undefined
+          ? await requestPinned(target.url, target.addresses, { signal: combined, headers })
+          : await injected(target.url.toString(), { redirect: "manual", signal: combined, headers });
       if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
         if (hop === MAX_REDIRECTS) throw new Error("重定向次数过多");
         // 每一跳都重新检查目标，防止公网地址 302 到内网
-        current = (await assertPublicUrl(new URL(response.headers.get("location") as string, current).toString(), lookup)).toString();
+        const next = new URL(response.headers.get("location") as string, target.url).toString();
+        await response.body?.cancel().catch(() => undefined);
+        target = await resolvePublicUrl(next, lookup);
         continue;
       }
       break;
@@ -286,9 +373,11 @@ export const webFetchTool = (deps: ToolDeps): StudioTool<typeof fetchParams> => 
 
     const type = (response.headers.get("content-type") ?? "").toLowerCase();
     if (type && !/^(text\/|application\/(json|xml|xhtml))/.test(type)) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`不是文本内容（${type.split(";")[0]}），无法读取`);
     }
     const { text: raw, truncated: byteCut } = await readCapped(response, FETCH_MAX_BYTES);
+    const current = target.url.toString();
     const isHtml = type.includes("html") || /^\s*<(!doctype|html)/i.test(raw);
     const { title, text } = isHtml ? htmlToText(raw) : { title: "", text: raw.trim() };
     const limit = params.maxChars ?? FETCH_DEFAULT_CHARS;

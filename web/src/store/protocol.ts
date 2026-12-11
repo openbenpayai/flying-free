@@ -358,7 +358,14 @@ export interface Bootstrap {
   appKeys: MaskedAppKeys;
   /** 内置工具目录（设置 › 常规 › 内置工具） */
   tools: { name: string; label: string; description: string }[];
+  /** 导出依赖自检（服务端启动时探测一次）：缺什么、怎么装 */
+  render: RenderDepsInfo;
   sessionId: string | null;
+}
+
+export interface RenderDepsInfo {
+  ok: boolean;
+  missing: { name: "ffmpeg" | "ffprobe" | "chrome"; hint: string }[];
 }
 
 export interface DirEntry {

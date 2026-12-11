@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +8,7 @@ import { SessionBus } from "../events.ts";
 import { ChoiceRegistry } from "./choice.ts";
 import type { ServiceKeys, ToolDeps } from "./deps.ts";
 import { synthVoiceTool } from "./voice.ts";
-import { assertPublicUrl, htmlToText, isPublicIp, webFetchTool, webSearchTool } from "./web.ts";
+import { assertPublicUrl, htmlToText, isPublicIp, requestPinned, resolvePublicUrl, webFetchTool, webSearchTool } from "./web.ts";
 
 type FetchFn = typeof fetch;
 interface Call {
@@ -209,6 +210,73 @@ test("web_fetch：二进制拒绝、HTTP 错误、超长截断并标注", async 
   assert.equal(result.details.truncated, true);
   assert.equal(result.details.chars, 1000);
   assert.match(result.content[0].text, /内容已截断/);
+});
+
+/* ───────── 钉死 IP 的请求（防 DNS rebinding）───────── */
+
+const startEcho = async (): Promise<{ port: number; close: () => Promise<void> }> => {
+  const server = http.createServer((request, response) => {
+    if (request.url === "/empty") {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "text/plain" });
+    response.end(`host=${request.headers.host} path=${request.url} ua=${request.headers["user-agent"] ?? ""}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return { port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+};
+
+test("resolvePublicUrl：返回校验过的地址，assertPublicUrl 仍然只给 URL", async () => {
+  const resolved = await resolvePublicUrl("https://example.com/a", async () => ["93.184.216.34"]);
+  assert.equal(resolved.url.hostname, "example.com");
+  assert.deepEqual(resolved.addresses, ["93.184.216.34"]);
+  assert.equal((await assertPublicUrl("https://example.com/a", async () => ["93.184.216.34"])).hostname, "example.com");
+});
+
+test("requestPinned：连的是给定地址，不再解析 DNS；Host / 路径 / 头按 URL 来", async () => {
+  const server = await startEcho();
+  try {
+    // 主机名在 DNS 里根本不存在：能拿到响应，说明连接走的是钉死的 127.0.0.1
+    const response = await requestPinned(new URL(`http://pinned.invalid:${server.port}/x?y=1`), ["127.0.0.1"], {
+      headers: { "user-agent": "pinned-test" },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), `host=pinned.invalid:${server.port} path=/x?y=1 ua=pinned-test`);
+
+    // 无 body 的状态码不抛
+    const empty = await requestPinned(new URL(`http://pinned.invalid:${server.port}/empty`), ["127.0.0.1"]);
+    assert.equal(empty.status, 204);
+    assert.equal(empty.body, null);
+  } finally {
+    await server.close();
+  }
+});
+
+test("requestPinned：给定地址连不上就失败，不会退回 DNS 解析", async () => {
+  // 192.0.2.1 是 TEST-NET-1，不可达；主机名换成能解析的也没用
+  await assert.rejects(
+    requestPinned(new URL("http://example.com/"), ["192.0.2.1"], { signal: AbortSignal.timeout(1500) }),
+    (error: unknown) => error instanceof Error,
+  );
+});
+
+test("web_fetch：不注入 fetch 时走钉死地址（生产路径），不会回落到全局 fetch", async () => {
+  const projectDir = await mkdtemp(join(tmpdir(), "ff-web-pinned-"));
+  const deps: ToolDeps = {
+    projectDir,
+    session: { projectDir, markRead: () => undefined, hasRead: () => false },
+    bus: new SessionBus("t"),
+    choices: new ChoiceRegistry(new SessionBus("t")),
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    // 只给 lookup：校验通过（TEST-NET-1 是公网地址），随后连接必然失败
+    net: { lookup: async () => ["192.0.2.1"] },
+  };
+  const tool = webFetchTool(deps);
+  await assert.rejects(tool.execute("c1", { url: "http://example.com/" }, AbortSignal.timeout(1500), undefined));
 });
 
 /* ───────── synth_voice ───────── */

@@ -278,6 +278,7 @@ export const bootstrapBody = (patch: Record<string, unknown> = {}) => ({
     { name: "read_file", label: "读取文件", description: "读文本或图片" },
     { name: "write_file", label: "写入文件", description: "写文件" },
   ],
+  render: { ok: true, missing: [] },
   sessionId: null,
   ...patch,
 });

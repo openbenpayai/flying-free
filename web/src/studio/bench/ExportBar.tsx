@@ -32,13 +32,23 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const error = useSessionStore((state) => state.exportError);
   const startExport = useSessionStore((state) => state.startExport);
   const cancelExport = useSessionStore((state) => state.cancelExport);
+  // 导出依赖（ffmpeg / ffprobe / Chrome）由服务端启动时自检；`null` = 还没拿到 bootstrap，不当作缺失
+  const render = useStudioStore((state) => state.render);
+  const missing = render?.missing ?? [];
+  const depsOk = render === null || render.ok;
 
   const [canvas, setCanvas] = useState<CanvasRatio>("16:9");
   const exporting = job !== null;
   // 状态机只在「生成 / 修改」阶段放行导出；这里提前禁用并说明原因
   const stageOk = stage === "generate" || stage === "revise";
-  const canExport = Boolean(sessionId && page && stageOk && !exporting);
-  const hint = !page ? "先生成 index.html" : !stageOk ? "先确认需求、选定方向，进入「生成」或「预览」阶段后再导出" : undefined;
+  const canExport = Boolean(sessionId && page && stageOk && !exporting && depsOk);
+  const hint = !page
+    ? "先生成 index.html"
+    : !stageOk
+      ? "先确认需求、选定方向，进入「生成」或「预览」阶段后再导出"
+      : !depsOk
+        ? `导出成片需要本机装好 ${missing.map((item) => item.name).join("、")}。${missing[0]?.hint ?? ""}`
+        : undefined;
 
   const meta = exporting
     ? job.text

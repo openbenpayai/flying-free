@@ -28,6 +28,7 @@ const bodyOf = (fetchMock: ReturnType<typeof stubFetch>, suffix: string) => {
 describe("ExportBar", () => {
   beforeEach(() => {
     useSessionStore.setState({ exportJob: null, exportResult: null, exportError: null });
+    useStudioStore.setState({ render: null });
   });
 
   test("hidden 时整块不显示", () => {
@@ -148,5 +149,27 @@ describe("ExportBar", () => {
     withStage("revise", { page: "index.html" });
     render(<ExportBar />);
     expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
+  });
+
+  test("启动自检缺依赖：按钮禁用，并直接说缺什么、怎么装（不用等导出失败）", () => {
+    connectSession();
+    withStage("revise", { page: "index.html" });
+    act(() =>
+      useStudioStore.setState({
+        render: { ok: false, missing: [{ name: "ffmpeg", hint: "安装 ffmpeg：macOS `brew install ffmpeg`" }] },
+      }),
+    );
+    render(<ExportBar />);
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
+    expect(screen.getByText(/导出成片需要本机装好 ffmpeg/)).toBeInTheDocument();
+    expect(screen.getByText(/brew install ffmpeg/)).toBeInTheDocument();
+  });
+
+  test("自检通过：不影响导出", () => {
+    connectSession();
+    withStage("revise", { page: "index.html" });
+    act(() => useStudioStore.setState({ render: { ok: true, missing: [] } }));
+    render(<ExportBar />);
+    expect(screen.getByRole("button", { name: "导出成片" })).toBeEnabled();
   });
 });

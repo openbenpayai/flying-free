@@ -2,14 +2,16 @@
  * REST + SSE 壳（agent-design-v1 §12、front-design-v0 §1.1"一条 SSE"）。
  *
  * 约定：
- * - 只监听 127.0.0.1；局域网访问要另加密码（§15），这里不做。
+ * - 只监听 127.0.0.1，并且所有请求过 `guard.ts` 的 Host 白名单 + 非 GET 的 Origin 校验
+ *   （只绑 loopback 挡不住浏览器里的任意网页：盲 CSRF 与 DNS rebinding，见 guard.ts 的注释）。
+ *   要绑非 loopback，必须同时给 `security.allowedHosts`，否则请求会被全部拒绝。
  * - 事件流 `GET /api/sessions/:id/events`：`data: {id, sessionId, ts, event}`，
  *   `id:` 行给 Last-Event-ID；断线重连从缓冲续传，缓冲有缺口就发 `reset`（前端从 JSONL 重建）。
  * - `tool_update` 服务端合并 150ms、背压丢中间态；heartbeat 30s。
  * - 构建过的前端（`web/dist`）由这里托管，单端口即可访问；开发时走 Vite dev + 代理。
  *
  * 创作台的数据面分三组：
- * - `/api/bootstrap`  一次性给全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 密钥掩码；
+ * - `/api/bootstrap`  一次性给全量：设置 + 项目列表 + 当前项目快照 + 可用模型 + 密钥掩码 + 导出依赖自检；
  * - `/api/projects/*` 项目快照、文件内容、选稿、重命名、归档；
  * - `/api/settings/*` 工作目录、目录浏览、LLM 端点、TTS / 联网搜索密钥、默认模型。
  * 密钥只写不读：接口回给前端的永远是 `set` + 末四位。
@@ -40,6 +42,7 @@ import {
 import { loadSkills, type SkillIndex } from "../agent/skills/index.ts";
 import { builtinToolCatalog } from "../agent/tools/index.ts";
 import { createDirectory, DirError, listDirectories } from "./dirs.ts";
+import { guardMiddleware, type GuardOptions } from "./guard.ts";
 import {
   ensureProject,
   isProjectId,
@@ -63,6 +66,7 @@ import {
   type ProjectSummary,
 } from "./project.ts";
 import { ExportManager } from "./export.ts";
+import { preflight } from "../render/deps.ts";
 import { HttpError, SessionRegistry, type SessionRegistryOptions } from "./registry.ts";
 import {
   defaultAppKeysFile,
@@ -156,6 +160,8 @@ export interface ServerConfig {
   models?: MutableModels;
   /** 测试用：注入凭据存储（默认读写 keys.json） */
   credentials?: FileCredentialStore;
+  /** 请求守卫（Host 白名单 / Origin 校验）；默认只放 loopback，见 `guard.ts` */
+  security?: GuardOptions;
 }
 
 export interface CreateAppOptions extends Omit<ServerConfig, "registry"> {
@@ -293,11 +299,15 @@ class EventPump {
 /** 服务端持有的"当前项目"上下文：会话与项目目录绑定在一起。 */
 export const createApp = (options: CreateAppOptions): Hono => {
   const app = new Hono();
+  // 必须排在所有路由之前：API 与静态资源都要过守卫
+  app.use("*", guardMiddleware(options.security));
   const { registry, models, skills } = options;
   const projectsRoot = options.projectsRoot ?? join(homedir(), ".flying-free", "projects");
   const settingsStore = new SettingsStore(options.settingsFile);
   const appKeysFile = options.appKeysFile ?? defaultAppKeysFile();
   const credentials = options.credentials ?? new FileCredentialStore(options.keysFile ?? join(homedir(), ".flying-free", "keys.json"));
+  // 启动时自检一次导出依赖（结果按进程缓存）：缺了就让前端在引导页说清楚，而不是等点「导出成片」才失败
+  const renderDeps = preflight();
 
   /** 正在跑的项目 id（项目列表上的"运行中"标记）。 */
   const runningProjects = (): Set<string> => {
@@ -384,6 +394,7 @@ export const createApp = (options: CreateAppOptions): Hono => {
         endpoints,
         appKeys: maskAppKeys(appKeys),
         tools: builtinToolCatalog(),
+        render: { ok: renderDeps.ok, missing: renderDeps.missing },
         sessionId: session?.sessionId ?? null,
       });
     } catch (error) {
@@ -1230,6 +1241,12 @@ export const startServer = async (options: StartServerOptions = {}) => {
   // 启动时把设置里的端点注册进 models（createApp 内部每次读设置也会同步）
   if (options.customEndpoint) registerCustomEndpoint(models, options.customEndpoint);
   createEndpointSync(models, options.customEndpoint?.id)(await settingsStore.read());
+
+  const render = preflight();
+  if (!render.ok) {
+    console.warn(`[flying-free] 导出成片不可用，缺少：${render.missing.map((item) => item.name).join("、")}`);
+    for (const item of render.missing) console.warn(`  - ${item.name}：${item.hint}`);
+  }
 
   const server = serve({ fetch: app.fetch, port: options.port ?? 30140, hostname: options.hostname ?? "127.0.0.1" });
   return { app, server, registry, models, close: () => registry.closeAll() };

@@ -20,6 +20,7 @@ import type {
   ModelInfo,
   ProjectSnapshot,
   ProjectSummary,
+  RenderDepsInfo,
   WorkflowActionBody,
 } from "./protocol.ts";
 
@@ -43,6 +44,8 @@ export interface StudioState {
   endpoints: EndpointInfo[];
   appKeys: MaskedAppKeys | null;
   tools: ToolInfo[];
+  /** 导出依赖自检（ffmpeg / ffprobe / Chrome）；`null` = 还没拿到 bootstrap，不当作缺失 */
+  render: RenderDepsInfo | null;
 
   /** 项目快照刷新中（不阻塞界面） */
   refreshing: boolean;
@@ -100,6 +103,7 @@ const initialState = {
   endpoints: [],
   appKeys: null,
   tools: [],
+  render: null,
   refreshing: false,
   drafting: false,
   toast: null,
@@ -114,6 +118,7 @@ const initialState = {
   | "endpoints"
   | "appKeys"
   | "tools"
+  | "render"
   | "refreshing"
   | "drafting"
   | "toast"
@@ -134,6 +139,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         endpoints: data.endpoints,
         appKeys: data.appKeys,
         tools: data.tools,
+        render: data.render,
         loading: false,
       });
     } catch (error) {
