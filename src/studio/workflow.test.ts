@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { AgentMessage } from "../agent/types.ts";
+import { builtinToolCatalog } from "../agent/tools/index.ts";
 import {
   STAGE_SPECS,
   STAGES,
@@ -65,6 +66,24 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
   assert.match(STAGE_SPECS.directions.instruction, /versions\[\]\.id/);
   assert.match(STAGE_SPECS.generate.instruction, /start_export/);
   assert.match(STAGE_SPECS.revise.instruction, /start_export/);
+});
+
+test("阶段指令只宣传真实存在的工具（build_page / preview_sheet / synth_music / save_drafts 还没实现）", () => {
+  const known = new Set(builtinToolCatalog().map((tool) => tool.name));
+  for (const stage of STAGES) {
+    const text = STAGE_SPECS[stage].instruction;
+    for (const missing of ["build_page", "preview_sheet", "synth_music", "save_drafts"]) {
+      assert.ok(!text.includes(missing), `${stage} 的指令还在提未实现的 ${missing}`);
+    }
+    const line = text.split("\n").find((item) => item.startsWith("可以做："));
+    assert.ok(line, `${stage} 缺少「可以做」行`);
+    if (line.includes("全部工具")) continue;
+    for (const raw of line.replace("可以做：", "").replace(/。$/, "").split("/")) {
+      const name = (raw.trim().split("（")[0] ?? "").trim();
+      if (name === "" || name.endsWith("*")) continue; // web_* 这类通配
+      assert.ok(known.has(name), `${stage} 的指令提到工具目录里没有的 ${name}`);
+    }
+  }
 });
 
 /* ───────── 选择卡选项上的阶段动作 ───────── */

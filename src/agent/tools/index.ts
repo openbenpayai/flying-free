@@ -1,7 +1,9 @@
 /**
  * 工具装配点：路径守卫、并发闸门、事件都只有一个入口（agent-design-v1 §5.3、§7.4）。
  *
- * 本轮（§20 第 3 步）只有 fs 四个 + ask_choice + read_skill；studio / web / 子 agent 工具后续接进来。
+ * 现有 11 个：fs 四个 + ask_choice + read_skill + web_search / web_fetch + synth_voice
+ * + spawn_subagents + render_video。studio 侧的 build_page / preview_sheet / save_drafts
+ * 还没有实现（阶段指令里也不要再提，见 `studio/workflow.ts` 的 STAGE_SPECS）。
  */
 import { askChoiceTool, ChoiceRegistry } from "./choice.ts";
 import type { StudioTool, ToolDeps } from "./deps.ts";
