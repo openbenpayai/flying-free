@@ -198,7 +198,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 
 ### 与 v0 的差异
 
-- v0 §6 的 `snapshot` / `drafts_saved` / `research_updated` / `file_changed` / `export_*` 事件**服务端都还没发**，对应的版本 / 选稿 / 资料 / 文件 / 导出面板仍吃演示数据（`data/demo.ts`）。
+- v0 §6 的 `drafts_saved` / `research_updated` / `file_changed` / `export_*` 事件**服务端都还没发**，对应的选稿 / 资料 / 文件 / 导出面板仍吃演示数据（`data/demo.ts`）。
 - v0 §6 的"每个会话一个 zustand store"简化成**全局一个** `sessionStore`（当前产品只有一个会话窗口）。
 - v0 §9 的"15s 定时对账"只留了 `visibilitychange` / `online` / `reset` 三个触发点，没有定时器。
 - v0 §9 的"mount 快照快路（localStorage）"删了（只留 session id）；"lease 续期 / 隐藏页释放流"没做。
@@ -245,7 +245,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 ### 与 v0 的差异
 
 - v0 §4.4 的**方向对比卡、子任务条、issues 列表**都还没做：选稿对比在右侧面板（`DraftsPane`），不在对话流里。
-- v0 §4.6 的**版本列表、回退、对比**没做；**帧条**在画布上（v0 在舞台下方），没有缩略图。
+- v0 §4.6 的**帧条**在画布上（v0 在舞台下方），没有缩略图。
 - v0 §4.7 的骨架屏、Toast 只有一条（`#toast`，`uiStore` 优先于 `sessionStore`）。
 - v0 §4.8 的设置是"通用 / 模型 / 密钥 / 高级"四分组；实现按原型是 **常规 / 模型 / 子代理 / 插件 / 密钥** 五分区。
 - v0 §4.5 的"运行中发送按钮变插话 + 已排队 N 条"没做：运行中只有「停止」，追加消息走 `followUp` 队列但界面不显示排队数。
@@ -352,8 +352,8 @@ json(body, status);
 
 **A. 接上真实后端后要补的**
 
-- `research_updated` / `drafts_saved` / `file_changed` / `export_*` / `snapshot` 事件进 reducer 的用例（事件类型已在 `protocol.ts` 里留好）。
-- 阶段状态机接上后：阶段迁移、硬拦提示、回退提示（"已回退到 10:24 的版本" + 之后消息降透明度）。
+- `research_updated` / `drafts_saved` / `file_changed` / `export_*` 事件进 reducer 的用例（事件类型已在 `protocol.ts` 里留好）。
+- 阶段状态机接上后：阶段迁移、硬拦提示。
 - 预览 iframe 换真实 URL（`/projects/:id/files/index.html?v=`）后的 postMessage 控制与 `?v=` 去重。
 
 **B. 视觉回归**
@@ -375,7 +375,7 @@ json(body, status);
 ## 10. 本轮没做
 
 - **方向对比卡 / 子任务条 / issues 列表**（v0 §4.4）——选稿对比暂时在右侧面板。
-- **版本列表 / 回退 / 对比**（v0 §4.6）；帧条缩略图。
+- 帧条缩略图（v0 §4.6）。
 - **资料 / 选稿 / 文件 / 原始数据 / 导出进度 / 设置（除主题外）/ 工作目录 / 项目列表**仍是原型演示数据，等后端补 `research_updated` / `drafts_saved` / `file_changed` / `export_*` 事件与 projects / files / settings 接口。
 - **工作台拖拽调宽**、**移动端 tab 切换**（≤780px 直接隐藏工作台）。
 - **登录 / 401 跳转**（`setUnauthorizedHandler` 的口子留好了，`App` 里没注册）、**i18n**（`locale` 只在设置里切，界面文案没跟着变）。

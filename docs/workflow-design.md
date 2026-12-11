@@ -1,12 +1,12 @@
 # flying-free 阶段状态机设计（实现版）
 
-> 状态：**§12 的第 1–5 步已实现**（`src/studio/workflow.ts` + `binding.ts` + `server/app.ts` + 前端阶段条 / 选稿面板）；第 6–8 步（`research` / `brief` 汇总、快照与回退、导出）未实现，见 §14。
+> 状态：**§11 的第 1–5 步已实现**（`src/studio/workflow.ts` + `binding.ts` + `server/app.ts` + 前端阶段条 / 选稿面板）；第 6–7 步（`research` / `brief` 汇总、导出）未实现，见 §13。
 > 实现时的取舍记在各节的"实现说明"里；与本文初稿不一致的地方以代码为准。
 > 依赖：[agent-design.md](agent-design.md)（Session / 事件 / 存储）、[front-design.md](front-design.md)（阶段条 §5.2、事件 §7）。
 
 ## 0. 一句话
 
-**阶段由状态机说了算，状态机只听确定性信号。** 信号只有四类：特定工具的 `tool_end`、UI 动作、版本回退、导出完成。**绝不解析模型的自然语言**来判断"用户是不是确认了"。阶段的作用有两个：迁移时换一段 system 指令（软），并硬拦少数昂贵或不可逆的工具（硬）。
+**阶段由状态机说了算，状态机只听确定性信号。** 信号只有三类：特定工具的 `tool_end`、UI 动作、导出完成。**绝不解析模型的自然语言**来判断"用户是不是确认了"。阶段的作用有两个：迁移时换一段 system 指令（软），并硬拦少数昂贵或不可逆的工具（硬）。
 
 ## 1. 现状与问题
 
@@ -18,7 +18,7 @@
 | 硬拦 | `kernel.ts:38` 的 `ToolGuard.canCall` 已接进 `beforeToolCall`，**但 `createSession` 没传 `guard`** | 等于没有拦 |
 | `<project_state>` | `projectStateOf(projectDir)`（`project.ts:569`）每轮读磁盘 | 阶段来自推断，不是权威状态 |
 | 阶段指令 | `Session.setStageSection(text, stage)` 已能按名替换并发 `stage_changed`；`POST /actions {type:"set_stage"}` 可手动调 | 没有任何地方在迁移时自动调用，也没有指令正文 |
-| 审计 | `NoteMessage.meta?: unknown` 已在 `types.ts`；`store.ts` 已定义 `snapshot` / `revert` 记录 | `meta` 没人写，`snapshot` / `revert` 没有写入方 |
+| 审计 | `NoteMessage.meta?: unknown` 已在 `types.ts` | `meta` 没人写 |
 | 工具 | 只有 fs 四个 + `ask_choice` + `read_skill` | `build_page` `save_drafts` `render_video` 等都还没有，**信号源不全** |
 
 ## 2. 阶段
@@ -30,7 +30,7 @@
 | `brief` 简报 | 问清缺口、采集资料 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` | `brief.json` `research.json` | 动作 `confirm_brief` / `skip_brief`（选择卡） |
 | `directions` 方向 | 2–3 个方向草稿 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
 | `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `index.html` | `build_page` 成功且 `ok`（自动） |
-| `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 + 每轮快照 | 动作 `start_export`（选择卡或导出条） |
+| `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 | 动作 `start_export`（选择卡或导出条） |
 | `deliver` 交付 | 出片并核对规格 | — | `mp4` | 导出成功（工具或 UI） |
 
 要点：
@@ -80,7 +80,6 @@ export interface WorkflowState {
   runsInStage: number;          // 本阶段内的 run 次数
   draftsReady: boolean;
   selectedDraftId?: string;
-  lastSnapshotId?: string;
   lastExport?: { at: number; mp4: string; durationMs: number };
   lastSeq: number;              // 已处理到的 transcript seq；observe 的幂等水位
   revision: number;             // 任何落盘变化 +1，前端对账用
@@ -95,13 +94,10 @@ export interface WorkflowState {
 
 ```text
 <项目目录>/.ff/state/workflow-state.json   阶段状态（权威；模型不读不写）
-<项目目录>/.ff/objects/<hash>              快照对象（内容哈希去重）
-<项目目录>/.ff/manifests/<id>.json         版本 manifest
 ```
 
 - **`brief.json` / `research.json` / `drafts.json` 仍留在项目根**：它们是用户可见的产物，前端已经在读（`/api/projects/:id`），不动。
 - `.ff/` 以点开头，沿用"点开头文件不在文件面板显示"的约定，也不进模型的文件列表。
-- **状态文件不进快照**。快照只覆盖产物，否则回退会把刚选的方向一起退掉。
 - 写入用**临时文件 + rename**，避免半截文件。
 
 ### 4.3 状态丢失时如何恢复
@@ -128,17 +124,16 @@ export interface WorkflowState {
 | 信号 | 条件 | 迁移 | 副作用 |
 | --- | --- | --- | --- |
 | `tool_end` | `save_drafts` 且 `!isError` | 不迁移 | `draftsReady = true` |
-| `tool_end` | `build_page` 且 `!isError` 且 `ok` 且 `stage = generate` | `generate → revise` | 快照（"第一版"） |
-| `tool_end` | `render_video` 且 `!isError` | `deliver → revise` | `lastExport`；快照 |
+| `tool_end` | `build_page` 且 `!isError` 且 `ok` 且 `stage = generate` | `generate → revise` | — |
+| `tool_end` | `render_video` 且 `!isError` | `deliver → revise` | `lastExport` |
 | `tool_end` | `web_search` / `web_fetch` 且 `!isError` | 不迁移 | 汇总进 `research.json` |
 | `tool_end` | `ask_choice` 且 `!isError` | 不迁移 | 问答对并入 `brief.json` |
 | `note` | `meta.action = confirm_brief` / `skip_brief` | `brief → directions` | `brief.json` 定稿 |
-| `note` | `meta.action = select_draft` | `directions → generate` | `selectedDraftId`；快照（"选定方向 B"） |
+| `note` | `meta.action = select_draft` | `directions → generate` | `selectedDraftId` |
 | `note` | `meta.action = request_more_directions` | 不迁移 | `runsInStage++`，`draftsReady = false` |
 | `note` | `meta.action = start_export` | `revise → deliver` | 启动导出 job |
-| `export_done` | — | `deliver → revise` | `lastExport`；快照 |
-| `export_error` | — | `deliver → revise` | 不快照；错误由导出条显示 |
-| `revert` 记录 | — | `stage = manifest.stage` | 恢复产物目录；见 §8 |
+| `export_done` | — | `deliver → revise` | `lastExport` |
+| `export_error` | — | `deliver → revise` | 错误由导出条显示 |
 
 **幂等**：先比 `seq <= state.lastSeq`，是就丢弃。SSE 重连补发、`reset` 之后的全量重放都不会造成重复迁移。
 **实现说明**：`tool_end` 事件不带 transcript 的 `seq`（`message_end` 才有），所以幂等键不用 `lastSeq`，而是**每个信号一个键**：`tool:<sessionId>:<toolCallId>`、`action:<uuid>`。状态里保留最近 100 个键（`recent`），命中就丢弃。键随状态落盘，所以杀进程重启后重放也不会二次迁移。
@@ -176,7 +171,6 @@ canCall(tool: string): { block: boolean; reason?: string }
 | `select_draft { draftId }` | 一条 `user`（"我选方向 B"）+ 一条 `note` | 同时写 `drafts.json` 的选中项（沿用现有 `POST /projects/:id/drafts/select`） |
 | `request_more_directions` | 一条 `user` + 一条 `note` | 不迁移 |
 | `start_export { preset? }` | 只一条 `note` | **不过模型**：直接起导出 job，不消耗 token |
-| `revert { manifestId }` | 只一条 `note` + 一条 `revert` 记录 | 见 §8 |
 | `compact` | `summary` 记录 | 已有 |
 
 约束：
@@ -217,42 +211,7 @@ canCall(tool: string): { block: boolean; reason?: string }
 - **运行中的动作**：`confirm_brief` 等会追加 user 消息的动作，在 run 进行中走 `followUp` 队列，不打断当前回合。
 - `set_stage` 保留为**调试用**入口，不暴露给前端。
 
-## 8. 快照与版本回退
-
-> 依赖 `build_page` 等工具的产出，**建议在这些工具落地之后再做**；前 6 节可独立先上线。
-
-### 8.1 什么时候拍
-
-状态机是唯一触发者，agent 内核和 server 都不自己拍：
-
-| 时机 | 条件 | `manifest.note` |
-| --- | --- | --- |
-| 选定方向 | `select_draft` 动作 | "选定方向 B" |
-| 第一版出页 | `generate` 阶段 `build_page` 成功且 `ok` | "第一版" |
-| 每轮修改 | `revise` 阶段的 `turn_end`，且本轮 `write_file` / `edit_file` 成功过 | "第 N 轮修改" |
-| 导出完成 | 工具或 UI 导出成功 | "导出 vN" |
-
-没有文件写入的轮次不拍；同一轮只拍一次。manifest：`{ id, at, seq, stage, note, entries: [{path, hash, size}] }`，范围 = 项目目录除 `.ff/` 之外的所有文件。写 `snapshot` 记录到 transcript（`store.ts` 已定义该类型）。
-
-### 8.2 回退语义
-
-```text
-回退到 manifest m：
-  1. 按 m.entries 恢复产物文件（新增的删掉、改动的写回）
-  2. stage = m.stage
-  3. m.stage 是 brief / directions → selectedDraftId 清空
-  4. lastSnapshotId = m.id
-  5. 追加 revert 记录 + 一条 note（meta: {action:"revert", manifestId, fromStage, toStage}）
-  6. 发 reverted / file_changed 事件
-  7. 替换 system section "stage"，发 stage_changed
-```
-
-- **不改写 transcript**：被回退掉的消息仍在历史里。
-- 模型通过下一轮 `<project_state>` 的 `currentVersion` / `stage` / 文件列表感知，**不注入**"你之前做的 X 被撤销了"。
-- **回退后不自动开 run**，等用户下一条消息。
-- 运行中不允许回退（`409`），与 `set_model` 一致。
-
-## 9. 与现有模块的衔接
+## 8. 与现有模块的衔接
 
 | 模块 | 改动 |
 | --- | --- |
@@ -260,29 +219,27 @@ canCall(tool: string): { block: boolean; reason?: string }
 | `src/server/app.ts` | 创建会话时 `new Workflow` 并传 `guard: workflow`、`projectState: () => workflow.projectState()`；订阅 session 事件 → `observe`；扩展 `/actions` |
 | `src/server/project.ts` | `readWorkflowEffective` 降级为兜底；项目快照的 `workflow.stage` 改读状态机 |
 | `src/agent/session.ts` | 新增 `appendNote(text, meta)`：运行中也立刻落盘（不进 steer 队列，见 §7 的实现说明）；`setStageSection` 沿用 |
-| `src/agent/types.ts` | 无需改：`NoteMessage.meta` 已有。约定 `meta` 的 schema（§10） |
-| `src/agent/store.ts` | 补 `snapshot` / `revert` 的写入方（§8，后做） |
+| `src/agent/types.ts` | 无需改：`NoteMessage.meta` 已有。约定 `meta` 的 schema（§9） |
 | `web/` | 阶段条只显示阶段与运行状态（停点动作走 `ask_choice` 选择卡，见 §7.1）；`workflow.stage` 来自快照，字段不变 |
 
 `<project_state>`（`prompt.ts` 的 `ProjectState`）字段保持：`stage` `currentVersion` `files` `artifacts` `selectedDraft` `audio` `research`；`research` 上限 20 条，标题 + 一句话。
 
-## 10. `note.meta` 约定
+## 9. `note.meta` 约定
 
 ```ts
 type NoteMeta =
   | { type: "action"; action: "confirm_brief" | "skip_brief" | "request_more_directions" | "start_export" }
   | { type: "action"; action: "select_draft"; draftId: string }
-  | { type: "action"; action: "revert"; manifestId: string; fromStage: Stage; toStage: Stage }
   | { type: "stage_changed"; from: Stage; to: Stage; reason: TransitionReason };
 
 type TransitionReason =
   | "brief_confirmed" | "draft_selected" | "first_page_built"
-  | "export_requested" | "export_done" | "reverted" | "recovered";
+  | "export_requested" | "export_done" | "recovered";
 ```
 
 `note` 只给 UI 与审计，不进模型（`convertToLlm` 已过滤）；它同时是 §4.3 崩溃重建的数据源。
 
-## 11. 事件
+## 10. 事件
 
 沿用 [agent-design.md](agent-design.md) 的 SSE 协议。新增或启用：
 
@@ -290,10 +247,9 @@ type TransitionReason =
 | --- | --- | --- |
 | `stage_changed` `{stage}` | 每次迁移（已有） | 阶段条 |
 | `project_changed` | 状态文件或产物变化（已有） | 重拉项目快照 |
-| `reverted` `{manifestId}` | 回退完成（§8，后做） | 版本列表、文件面板 |
 | `export_progress` / `export_done` / `export_error` | 导出 job（依赖导出管线，后做） | 导出条 |
 
-## 12. 实施顺序与验收
+## 11. 实施顺序与验收
 
 每步独立可测、可提交：
 
@@ -303,8 +259,7 @@ type TransitionReason =
 4. `apply` + `/actions` 扩展 + `note.meta`；迁移时自动 `setStageSection`。
 5. 前端阶段条动作按钮与阶段对账。
 6. `research` / `brief` 汇总（依赖 `web_*`、`ask_choice` 的 `details` 结构化）。
-7. 快照 + manifest + `revert`（依赖 `build_page` 等工具）。
-8. 导出双入口收敛（依赖渲染管线）。
+7. 导出双入口收敛（依赖渲染管线）。
 
 **第 1–5 步不依赖任何未实现的工具**（硬拦按名字生效，`build_page` / `save_drafts` 的信号先用测试里的假 `tool_end` 驱动），可以先做完。
 
@@ -315,10 +270,9 @@ type TransitionReason =
 - 硬拦：**每个阶段 × 每个被拦工具**一条用例；用 faux provider 验证模型被拦后**一次往返内**改对。
 - 动作在错误阶段返回 `409` 且**不改状态**。
 - 五份阶段指令各 ≤ 15 行，不含工具参数、状态文件格式、设计规范（可写一条结构检查）。
-- （第 7 步）回退到任意 manifest 后，项目目录与当时逐字节一致，`stage` 正确。
 
-## 13. 待定
-## 13. 待定
+## 12. 待定
+## 12. 待定
 
 > D1 / D2 已按建议落地（阶段名 `generate`、状态文件迁 `.ff/state/` 并兼容旧项目）。
 
@@ -328,18 +282,16 @@ type TransitionReason =
 | D2 ✅ | 状态文件迁到 `.ff/state/`？旧项目怎么办？ | **已迁**。读取时若新路径不存在，回退读根目录旧文件并**一次性写入新路径**；之后不再读旧文件 |
 | D3 | `skip_brief` 要不要给？ | 给，作为次按钮。不自动跳过——"够不够明确"让模型在对话里问一次，不让状态机猜 |
 | D4 | 一个项目能有多个 session 吗？ | **一个项目一个 session**。阶段状态按项目存、产物目录也是项目级，多 session 会互相踩 |
-| D5 | 动作在 run 进行中怎么处理？ | 追加 user 消息的动作走 `followUp`；`revert` 与 `start_export` 在运行中返回 `409` |
+| D5 | 动作在 run 进行中怎么处理？ | 追加 user 消息的动作走 `followUp`；`start_export` 在运行中返回 `409` |
 | D6 | 硬拦会不会误伤？ | 只拦 6 个昂贵或不可逆工具；`build_page` 在 `brief` / `directions` 被拦是**刻意的**，提前出页会让方向对比失去意义。先上线，观察模型被拦的频率再调 |
 
-## 14. 本轮没做
+## 13. 本轮没做
 
-已实现：§12 的第 1–5 步——五份阶段指令、状态落盘与恢复链、迁移表与幂等、阶段硬拦、动作入口与 `note.meta`、前端阶段条与选稿面板的动作。
+已实现：§11 的第 1–5 步——五份阶段指令、状态落盘与恢复链、迁移表与幂等、阶段硬拦、动作入口与 `note.meta`、前端阶段条与选稿面板的动作。
 
 未实现：
 
 - 第 6 步：`research` / `brief` 的机械汇总（依赖 `web_*` 的结构化 `details`，工具还不存在）。
-- 第 7 步：快照、manifest、`revert` 写入方与恢复（依赖 `build_page` 等工具的产出）。
-- 第 8 步：导出 job、项目级互斥、导出双入口。
-- 迁移 `start_export` / `revert` 两个动作：接口返回 `501`。
+- 第 7 步：导出 job、项目级互斥、导出双入口。
 - `export_done` / `export_error` 信号在状态机里已实现，但没有生产者。
 - 五份指令正文是初稿，没有用真实模型跑过"被拦后一次往返改对"之外的质量评估。

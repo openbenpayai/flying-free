@@ -116,8 +116,6 @@ pi 每次请求前会 diff "transcript 声明的工具集"与"`state.tools` 可�
 type SessionRecord =
   | { type: "meta"; version: 1; sessionId; projectId; createdAt }
   | { type: "message"; seq; ts; message: AgentMessage }   // system/user/assistant/toolResult/note/summary
-  | { type: "snapshot"; seq; ts; manifestId; stage; note? }   // 预留，无写入方
-  | { type: "revert";   seq; ts; manifestId; note? }          // 预留，无写入方
 ```
 
 路径：`~/.flying-free/projects/<projectId>/sessions/<sessionId>.jsonl`。
@@ -618,7 +616,6 @@ await server.close();                                      // closeAllConnection
 - 硬拦返回的 `tool_result` 能让模型在**一次往返内**改对（用 faux provider 跑一遍）。
 - 迁移表 `observe` 每条信号一条用例；**重复投递不重复迁移**（seq 幂等）。
 - 杀掉进程后重启，阶段 / `selectedDraftId` / `draftsReady` 与崩溃前一致（正常恢复 + `note` 重建两条路径都测）。
-- 回退到任意 manifest 后，项目目录与当时**逐字节一致**，`stage` 正确。
 
 **B. 技能（机制有，内容空）**
 
@@ -669,7 +666,6 @@ await server.close();                                      // closeAllConnection
 
 - **工具 5/15**：`build_page` `preview_sheet` `synth_music` `render_video` `save_drafts`（`web_search` / `web_fetch` / `synth_voice` / `spawn_subagents` 已落地，见 §17）。
 - **render 管线整块**（render-design-v0 的 14 步）：`schema.ts` / `catalog()` / `__ff` 运行时 / 10 个组件 / Chrome 逐帧截图 / ffmpeg 编码 / TTS / 配乐 / 数值检查。
-- **阶段状态机的后半**（见 [workflow-design.md](workflow-design.md)）：快照 / `revert` / 导出入口。`store.ts` 已定义 `snapshot` / `revert` 记录类型但**没有写入方**。
 - **技能正文 0 篇**：`src/agent/skills/` 下只有 `index.ts`。
 - **前端整块**（front-design-v0 的 12 步）：`src/` 下只有 `agent/` 和 `server/`，SSE 协议已就绪但没有消费方。
 - **`THIRD_PARTY_NOTICES`**。
