@@ -1,8 +1,8 @@
 /**
  * 工具装配点：路径守卫、并发闸门、事件都只有一个入口（agent-design-v1 §5.3、§7.4）。
  *
- * 现有 11 个：fs 四个 + ask_choice + read_skill + web_search / web_fetch + synth_voice
- * + spawn_subagents + render_video。studio 侧的 build_page / preview_sheet / save_drafts
+ * 现有 12 个：fs 四个 + ask_choice + read_skill + web_search / web_fetch + synth_voice
+ * + spawn_subagents + preview_sheet + render_video。studio 侧的 build_page / save_drafts
  * 还没有实现（阶段指令里也不要再提，见 `studio/workflow.ts` 的 STAGE_SPECS）。
  */
 import { askChoiceTool, ChoiceRegistry } from "./choice.ts";
@@ -11,6 +11,7 @@ import { editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts"
 import { createSemaphore, type Semaphore } from "./gate.ts";
 import { readSkillTool } from "./skill.ts";
 import { renderVideoTool } from "./render.ts";
+import { previewSheetTool } from "./sheet.ts";
 import { spawnSubagentsTool } from "./subagent.ts";
 import { synthVoiceTool } from "./voice.ts";
 import { webFetchTool, webSearchTool } from "./web.ts";
@@ -25,6 +26,7 @@ export type { Semaphore } from "./gate.ts";
 export { abortError, isInside, resolveInside } from "./path-guard.ts";
 export { readSkillTool } from "./skill.ts";
 export { renderVideoTool } from "./render.ts";
+export { previewSheetTool } from "./sheet.ts";
 export { spawnSubagentsTool } from "./subagent.ts";
 export { synthVoiceTool } from "./voice.ts";
 export { webFetchTool, webSearchTool } from "./web.ts";
@@ -55,6 +57,7 @@ export const createTools = (deps: ToolDeps): StudioTool<any>[] => {
     webFetchTool(deps),
     synthVoiceTool(deps),
     spawnSubagentsTool(deps),
+    previewSheetTool(deps),
     renderVideoTool(deps),
   ];
   return tools.map((tool) => withGate(tool, gate));

@@ -41,6 +41,15 @@ const HINTS: Record<MissingDep["name"], string> = {
 const firstExisting = (candidates: string[], exists: (path: string) => boolean): string | undefined =>
   candidates.find((candidate) => exists(candidate));
 
+/** 只找 Chrome（自检拼图不需要 ffmpeg / ffprobe）。找不到返回 undefined。 */
+export const findChrome = (
+  options: { env?: NodeJS.ProcessEnv; exists?: (path: string) => boolean } = {},
+): string | undefined => {
+  const env = options.env ?? process.env;
+  const exists = options.exists ?? existsSync;
+  return (env.FF_CHROME_PATH && exists(env.FF_CHROME_PATH) ? env.FF_CHROME_PATH : undefined) ?? firstExisting(CHROME_CANDIDATES, exists);
+};
+
 const detect = (env: NodeJS.ProcessEnv, exists: (path: string) => boolean): PreflightResult => {
   const missing: MissingDep[] = [];
   const bin = (name: string, envName: string): string | undefined =>
@@ -49,9 +58,7 @@ const detect = (env: NodeJS.ProcessEnv, exists: (path: string) => boolean): Pref
 
   const ffmpeg = bin("ffmpeg", "FF_FFMPEG_PATH");
   const ffprobe = bin("ffprobe", "FF_FFPROBE_PATH");
-  const chrome =
-    (env.FF_CHROME_PATH && exists(env.FF_CHROME_PATH) ? env.FF_CHROME_PATH : undefined) ??
-    firstExisting(CHROME_CANDIDATES, exists);
+  const chrome = findChrome({ env, exists });
 
   if (!ffmpeg) missing.push({ name: "ffmpeg", hint: HINTS.ffmpeg });
   if (!ffprobe) missing.push({ name: "ffprobe", hint: HINTS.ffprobe });

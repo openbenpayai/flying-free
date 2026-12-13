@@ -68,11 +68,11 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
   assert.match(STAGE_SPECS.revise.instruction, /start_export/);
 });
 
-test("阶段指令只宣传真实存在的工具（build_page / preview_sheet / synth_music / save_drafts 还没实现）", () => {
+test("阶段指令只宣传真实存在的工具（build_page / synth_music / save_drafts 还没实现）", () => {
   const known = new Set(builtinToolCatalog().map((tool) => tool.name));
   for (const stage of STAGES) {
     const text = STAGE_SPECS[stage].instruction;
-    for (const missing of ["build_page", "preview_sheet", "synth_music", "save_drafts"]) {
+    for (const missing of ["build_page", "synth_music", "save_drafts"]) {
       assert.ok(!text.includes(missing), `${stage} 的指令还在提未实现的 ${missing}`);
     }
     const line = text.split("\n").find((item) => item.startsWith("可以做："));
@@ -83,6 +83,17 @@ test("阶段指令只宣传真实存在的工具（build_page / preview_sheet / 
       if (name === "" || name.endsWith("*")) continue; // web_* 这类通配
       assert.ok(known.has(name), `${stage} 的指令提到工具目录里没有的 ${name}`);
     }
+  }
+});
+
+test("有页面的阶段（生成 / 修改）让模型用 preview_sheet 自检；简报 / 方向阶段不提它（那时还被硬拦）", () => {
+  for (const stage of ["generate", "revise"] as const) {
+    assert.match(STAGE_SPECS[stage].instruction, /preview_sheet/, `${stage} 没有提自检`);
+    assert.match(STAGE_SPECS[stage].instruction, /自检：/, `${stage} 缺少自检行`);
+  }
+  for (const stage of ["brief", "directions"] as const) {
+    assert.ok(!STAGE_SPECS[stage].instruction.includes("preview_sheet"), `${stage} 不该提被硬拦的工具`);
+    assert.ok(STAGE_SPECS[stage].blockedTools.includes("preview_sheet"), `${stage} 应该硬拦 preview_sheet`);
   }
 });
 

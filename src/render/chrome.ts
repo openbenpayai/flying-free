@@ -12,6 +12,8 @@ import { join } from "node:path";
 
 const LAUNCH_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = Number(process.env.FF_CDP_TIMEOUT_MS ?? 30_000);
+/** 页面报错只留前 N 条：自检要的是"有没有、第一条是什么"，不是完整日志。 */
+const MAX_PAGE_ERRORS = 20;
 
 export interface PageInfo {
   /** 页面实现了 `window.__ff.meta` 时给出（render-design §3） */
@@ -179,6 +181,8 @@ const READY_SCRIPT = `Promise.all([
 
 export class ChromePage {
   readonly blockedRequests: string[] = [];
+  /** 页面脚本抛出的异常与 console.error（自检用；导出只管画面，不管报错）。 */
+  readonly pageErrors: string[] = [];
   private readonly requests = new Map<string, string>();
   private closed = false;
 
@@ -266,12 +270,14 @@ export class ChromePage {
       const connection = new Connection(socket);
       const page = new ChromePage(child, profile, connection, stderr);
       page.wireNetwork();
+      page.wireErrors();
 
       await Promise.race([
         aborted,
         (async () => {
           await connection.send("Page.enable");
           await connection.send("Runtime.enable");
+          await connection.send("Log.enable");
           await connection.send("Network.enable");
           // 导出环境没有外网：拦掉一切 http(s) / ws(s) 请求（页面只能用项目内的相对路径）
           await connection.send("Network.setBlockedURLs", { urls: ["http://*", "https://*", "ws://*", "wss://*"] });
@@ -314,6 +320,23 @@ export class ChromePage {
     });
   }
 
+  /** 未捕获异常 + console.error + 日志里的 error：自检工具要把"控制台有没有报错"告诉模型。 */
+  private wireErrors(): void {
+    const push = (text: unknown): void => {
+      const line = String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+      if (line && this.pageErrors.length < MAX_PAGE_ERRORS) this.pageErrors.push(line);
+    };
+    this.connection.onEvent((method, params) => {
+      if (method === "Runtime.exceptionThrown") {
+        push(params.exceptionDetails?.exception?.description ?? params.exceptionDetails?.text ?? "页面脚本异常");
+      } else if (method === "Log.entryAdded" && params.entry?.level === "error") {
+        push(params.entry.text);
+      } else if (method === "Runtime.consoleAPICalled" && params.type === "error") {
+        push((params.args ?? []).map((arg: { value?: unknown; description?: string }) => arg.value ?? arg.description ?? "").join(" "));
+      }
+    });
+  }
+
   async evaluate<T>(expression: string): Promise<T> {
     const result = await this.connection.send<{ result: { value: T }; exceptionDetails?: { text: string } }>("Runtime.evaluate", {
       expression,
@@ -335,13 +358,17 @@ export class ChromePage {
     await expired;
   }
 
-  async screenshot(): Promise<Buffer> {
+  async screenshot(options: { quality?: number } = {}): Promise<Buffer> {
     const extra: Record<string, unknown> = {};
     if (process.env.FF_SHOT_OPTIMIZE === "1") extra.optimizeForSpeed = true;
     if (process.env.FF_SHOT_FROM_SURFACE === "0") extra.fromSurface = false;
     if (process.env.FF_SHOT_NUDGE === "1") await this.evaluate("document.body ? document.body.offsetHeight : 0");
     if (process.env.FF_SHOT_NUDGE === "2") await this.connection.send("Page.bringToFront");
-    const shot = await this.connection.send<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 95, ...extra });
+    const shot = await this.connection.send<{ data: string }>("Page.captureScreenshot", {
+      format: "jpeg",
+      quality: options.quality ?? 95,
+      ...extra,
+    });
     return Buffer.from(shot.data, "base64");
   }
 

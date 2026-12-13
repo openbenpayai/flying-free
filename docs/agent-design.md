@@ -664,7 +664,7 @@ await server.close();                                      // closeAllConnection
 
 ## 16. 本轮没做
 
-- **工具 5/15**：`build_page` `preview_sheet` `synth_music` `render_video` `save_drafts`（`web_search` / `web_fetch` / `synth_voice` / `spawn_subagents` 已落地，见 §17）。
+- **工具**：`build_page` `synth_music` `save_drafts`（`web_search` / `web_fetch` / `synth_voice` / `spawn_subagents` 见 §17，`preview_sheet` 见 §18，`render_video` 已落地）。
 - **render 管线整块**（render-design-v0 的 14 步）：`schema.ts` / `catalog()` / `__ff` 运行时 / 10 个组件 / Chrome 逐帧截图 / ffmpeg 编码 / TTS / 配乐 / 数值检查。
 - **技能正文 0 篇**：`src/agent/skills/` 下只有 `index.ts`。
 - **前端整块**（front-design-v0 的 12 步）：`src/` 下只有 `agent/` 和 `server/`，SSE 协议已就绪但没有消费方。
@@ -690,3 +690,26 @@ await server.close();                                      // closeAllConnection
 - **`web_fetch` 的安全边界**（v1 没写）：只许 http(s)、不许带账号密码、localhost / `.local` / `.internal` 直接拒绝、域名解析出的**每个** IP 都必须是公网地址（挡内网与 `169.254.169.254`）、重定向逐跳复查、上限 3 跳 / 2MB / 15 秒、非文本 `content-type` 拒绝。
 
 **已验证**：faux 模型下 9 条用例（并行、并发上限、只读 / 可写、失败隔离、父 abort、参数校验、工具集）；真实端点跑通一次并行双子任务（各约 3.7 秒，摘要与子 transcript 都在）。**没验证**：TTS 没有真实 key；搜索三家只有假响应。
+
+## 18. 页面契约与自检（`preview_sheet`）
+
+手写单文件 HTML 是当前唯一的出页路径（没有 `build_page`），所以"页面长什么样、能不能正确出片"靠两件事兜住。
+
+**契约写进稳定前缀**（`prompt.ts` 的「页面契约」，整个 session 不变、不占阶段指令的行数）：固定 16:9 画幅（预览 1280×720 等比缩放不滚动、导出 1920×1080）、尺寸用 vw / vh、`<html data-duration-ms>`、不引外网（导出拦截一切 http(s) / ws(s)）、声音用 `window.__ff.meta` 声明。阶段指令只在「生成 / 修改」各加一行"写完用 `preview_sheet` 自检"。
+
+**自检工具** `preview_sheet`（`tools/sheet.ts` → `render/sheet.ts`）：
+
+| 步骤 | 做法 |
+| --- | --- |
+| 打开页面 | 复用 `ChromePage`：同一条虚拟时间 + 拦截外网 + 画幅预设；页面声明了 `__ff.meta` 画幅就按页面的来 |
+| 定时长 | 复用 `planDuration`，所以拼图覆盖的就是成片时长 |
+| 截帧 | 在虚拟时间上等间隔取 N 帧（1–12，默认 6，含首帧与末帧） |
+| 拼图 | 第二个页面把 N 帧排成网格（列数 √N 向上取整，每格保持画幅比例，带时刻标签），截一张 JPEG |
+| 返回 | 一段文字（画幅、时长来源、被拦截的外网请求、页面报错）+ 一张 `ImageContent` 拼图 |
+
+- **只读**：截图与拼图都在系统临时目录，用完删掉；项目目录不变，不发 `project_changed`。
+- **只依赖 Chrome**（`deps.ts` 的 `findChrome`），不需要 ffmpeg / ffprobe。
+- **阶段硬拦**：简报 / 方向阶段不可用（`workflow.ts` 的 `EXPENSIVE`），有页面之后才放行；不产生任何阶段迁移。
+- **成本**：拼图 1600 像素宽、JPEG q72（实测 6 帧约 50KB）；帧数越多越贵，所以默认 6 帧。
+
+**已验证**：单测覆盖取样时刻、网格布局、拼图 HTML、画幅重开、越界 / 缺页 / 取消；真实 Chrome 跑通一次 4 帧拼图（约 1.7 秒，带出 `console.error`，项目目录不变）。**没验证**：不同 provider 对 toolResult 里图片的支持（`read_file` 读图已经是同一条路径）。
