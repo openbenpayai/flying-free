@@ -104,14 +104,23 @@ export interface EndpointInput {
   apiKey?: string;
 }
 
-/** 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。这些标签不能设请求头，令牌走查询参数。 */
-export const projectFileUrl = (projectId: string, path: string, download = false): string =>
-  withToken(
+/**
+ * 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。这些标签不能设请求头，令牌走查询参数。
+ *
+ * `version` 给预览用：同一个 `index.html` 改完之后路径不变，浏览器不会自己重新加载，
+ * 所以把文件版本戳带进查询串——URL 变了，iframe / `<video>` 才会真的换内容。
+ */
+export const projectFileUrl = (projectId: string, path: string, download = false, version?: string | null): string => {
+  const query: string[] = [];
+  if (download) query.push("download=1");
+  if (version) query.push(`v=${encodeURIComponent(version)}`);
+  return withToken(
     `/api/projects/${encodeURIComponent(projectId)}/raw/${path
       .split("/")
       .map((segment) => encodeURIComponent(segment))
-      .join("/")}${download ? "?download=1" : ""}`,
+      .join("/")}${query.length > 0 ? `?${query.join("&")}` : ""}`,
   );
+};
 
 export const api = {
   /* ───────── 会话 ───────── */

@@ -299,6 +299,9 @@ export interface ProjectSnapshot {
   /** 成品页面 / 成片的相对路径（没有就是 null） */
   page: string | null;
   video: string | null;
+  /** 页面 / 成片的版本戳（修改时间-字节数，没有文件为 null）：预览据此决定是否重新加载 */
+  pageVersion: string | null;
+  videoVersion: string | null;
 }
 
 /* ───────── 设置（服务端 `src/server/settings.ts` 的前端镜像）───────── */

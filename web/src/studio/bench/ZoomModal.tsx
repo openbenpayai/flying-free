@@ -20,6 +20,8 @@ export const ZoomModal = (): JSX.Element => {
   const projectId = useStudioStore((state) => state.project?.project.id ?? null);
   const page = useStudioStore((state) => state.project?.page ?? null);
   const video = useStudioStore((state) => state.project?.video ?? null);
+  const pageVersion = useStudioStore((state) => state.project?.pageVersion ?? null);
+  const videoVersion = useStudioStore((state) => state.project?.videoVersion ?? null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -70,7 +72,9 @@ export const ZoomModal = (): JSX.Element => {
         ? { kind: "page" as const, path: page }
         : null);
   const isVideo = target?.kind === "video";
-  const src = projectId && target ? projectFileUrl(projectId, target.path) : "";
+  // 和主画布同一套版本戳：文件改过，放大视图也跟着换内容
+  const version = isVideo ? videoVersion : pageVersion;
+  const src = projectId && target ? projectFileUrl(projectId, target.path, false, version) : "";
 
   return (
     <div className={`modal${open ? " is-open" : ""}`} id="modal" role="dialog" aria-modal="true" aria-label="放大预览">

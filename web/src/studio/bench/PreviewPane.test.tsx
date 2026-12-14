@@ -149,6 +149,38 @@ describe("PreviewStage", () => {
     expect(useUiStore.getState().toast).toBe("已填入输入框");
   });
 
+  test("页面改完（版本戳变了）：iframe 地址跟着换，浏览器才会重新加载", () => {
+    setProject({ page: "index.html", pageVersion: "1000-120" });
+    render(<PreviewStage />);
+    const frame = document.getElementById("previewFrame");
+    expect(frame).toHaveAttribute("src", "/api/projects/p1/raw/index.html?v=1000-120%3A0");
+
+    // 同一个路径、新版本戳 = 新 URL → React 换 src → iframe 重新加载
+    act(() => {
+      useStudioStore.setState({ project: projectSnapshot({ page: "index.html", pageVersion: "2000-140" }) as never });
+    });
+    expect(document.getElementById("previewFrame")).toHaveAttribute("src", "/api/projects/p1/raw/index.html?v=2000-140%3A0");
+  });
+
+  test("手动刷新：版本戳没变也换地址强制重载，并显示更新状态", async () => {
+    const user = userEvent.setup();
+    setProject({ page: "index.html", pageVersion: "1000-120" });
+    render(<PreviewStage />);
+
+    const before = document.getElementById("previewFrame")?.getAttribute("src");
+    await user.click(document.getElementById("previewReload") as HTMLElement);
+    const after = document.getElementById("previewFrame")?.getAttribute("src");
+    expect(after).not.toBe(before);
+    expect(after).toBe("/api/projects/p1/raw/index.html?v=1000-120%3A1");
+    expect(document.getElementById("previewStatus")).toHaveTextContent("更新中…");
+  });
+
+  test("成片版本变了：<video> 地址也换", () => {
+    setProject({ video: "index.mp4", videoVersion: "5000-900" });
+    render(<PreviewStage />);
+    expect(document.getElementById("previewVideo")).toHaveAttribute("src", "/api/projects/p1/raw/index.mp4?v=5000-900%3A0");
+  });
+
   test("无障碍：切换按钮有可读名字", () => {
     setProject({ page: "index.html", video: "index.mp4" });
     render(<PreviewStage />);

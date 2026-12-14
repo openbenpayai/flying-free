@@ -332,6 +332,21 @@ const exists = async (path: string): Promise<boolean> => {
   }
 };
 
+/**
+ * 文件的"版本戳"：修改时间 + 字节数。没有文件返回 null。
+ *
+ * 预览靠它决定要不要重新加载：`index.html` 每次修改路径都一样，只有这个戳会变。
+ * 时间取整到毫秒、再拼上体积，同一毫秒内的两次写入只要长度不同也能区分开。
+ */
+const fileStamp = async (path: string): Promise<string | null> => {
+  try {
+    const info = await stat(path);
+    return `${Math.round(info.mtimeMs)}-${info.size}`;
+  } catch {
+    return null;
+  }
+};
+
 /** 产物实际落地的最远阶段；一个都没有时返回 null。只在没有状态可恢复时（旧项目）才用。 */
 export const inferReachedStage = async (projectDir: string): Promise<ProjectStage | null> => {
   const reached: ProjectStage[] = [];
@@ -681,6 +696,12 @@ export interface ProjectSnapshot {
   /** 成品页面 / 成片的相对路径（没有就不给） */
   page: string | null;
   video: string | null;
+  /**
+   * 页面 / 成片的版本戳（`修改时间-字节数`，没有文件为 null）。
+   * 预览用它判断"文件真的变了"，变了才重新加载 iframe / 播放器。
+   */
+  pageVersion: string | null;
+  videoVersion: string | null;
 }
 
 export const readProjectSnapshot = async (
@@ -691,15 +712,17 @@ export const readProjectSnapshot = async (
   const dir = projectDirOf(workCwd, projectId);
   if (!(await exists(dir))) return null;
   const sessionsDir = projectSessionsDir(options.sessionsRoot, projectId);
-  const [meta, workflow, research, drafts, listing, page, video] = await Promise.all([
+  const [meta, workflow, research, drafts, listing, pageStamp, videoStamp] = await Promise.all([
     readProjectMeta(dir, projectId),
     readWorkflowEffective(dir),
     readResearch(dir),
     readDrafts(dir),
     listProjectFiles(dir),
-    exists(join(dir, "index.html")),
-    exists(join(dir, "index.mp4")),
+    fileStamp(join(dir, "index.html")),
+    fileStamp(join(dir, "index.mp4")),
   ]);
+  const page = pageStamp !== null;
+  const video = videoStamp !== null;
   return {
     project: {
       id: projectId,
@@ -720,5 +743,7 @@ export const readProjectSnapshot = async (
     truncated: listing.truncated,
     page: page ? "index.html" : null,
     video: video ? "index.mp4" : null,
+    pageVersion: pageStamp,
+    videoVersion: videoStamp,
   };
 };

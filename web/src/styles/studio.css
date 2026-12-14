@@ -1609,6 +1609,15 @@ svg {
   border-radius: 6px;
 }
 
+/* 外框条上的同步状态：更新中 / 已同步（页面改完自动重新加载） */
+.frame-status {
+  flex: none;
+  font-size: 10px;
+  line-height: 19px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
 .frame-view {
   position: relative;
   aspect-ratio: 16 / 9;

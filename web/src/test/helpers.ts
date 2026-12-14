@@ -137,6 +137,8 @@ export const projectSnapshot = (patch: Partial<ProjectSnapshot> = {}): ProjectSn
   truncated: false,
   page: null,
   video: null,
+  pageVersion: null,
+  videoVersion: null,
   ...patch,
 });
 

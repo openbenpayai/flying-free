@@ -297,6 +297,12 @@ test("项目快照：一次性给齐面板要的东西；不存在的项目返�
   assert.ok(snapshot);
   assert.equal(snapshot.page, "index.html");
   assert.equal(snapshot.video, null);
+  assert.equal(snapshot.videoVersion, null);
+  assert.match(String(snapshot.pageVersion), /^\d+-\d+$/, "页面版本戳 = 修改时间-字节数，预览据此判断要不要重新加载");
+  const before = snapshot.pageVersion;
+  await write(dir, "index.html", "<!doctype html><title>改过</title>");
+  const after = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
+  assert.notEqual(after?.pageVersion, before, "文件改过，版本戳必须变（否则预览不会重新加载）");
   assert.equal(snapshot.workflow.stage, "revise", "index.html 存在 → 阶段到「预览」");
   assert.deepEqual(snapshot.workflow.completed, ["brief", "directions", "generate"]);
   assert.equal(snapshot.research?.lanes.length, 1);

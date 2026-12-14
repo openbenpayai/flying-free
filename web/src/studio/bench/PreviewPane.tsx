@@ -4,8 +4,8 @@
  * 页面按 1280×720 设计，按容器实际尺寸等比缩放（原型 `fitFrames`）。
  * 放大预览（`ZoomModal`）有两个入口：外框条上的按钮、双击页面。
  */
-import { useCallback, useEffect, useRef, type JSX } from "react";
-import { IconCanvasEmpty, IconExpand } from "../../common/icons.tsx";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
+import { IconCanvasEmpty, IconExpand, IconRefresh } from "../../common/icons.tsx";
 import { projectFileUrl } from "../../store/api.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -38,6 +38,8 @@ export const PreviewStage = (): JSX.Element => {
   const projectId = useStudioStore((state) => state.project?.project.id ?? null);
   const page = useStudioStore((state) => state.project?.page ?? null);
   const video = useStudioStore((state) => state.project?.video ?? null);
+  const pageVersion = useStudioStore((state) => state.project?.pageVersion ?? null);
+  const videoVersion = useStudioStore((state) => state.project?.videoVersion ?? null);
   const loading = useStudioStore((state) => state.loading);
 
   const canvasMode = useUiStore((state) => state.canvasMode);
@@ -99,9 +101,23 @@ export const PreviewStage = (): JSX.Element => {
         : null);
   const isVideo = target?.kind === "video";
   const isEmpty = target === null || projectId === null;
-  const src = projectId && target ? projectFileUrl(projectId, target.path) : "";
+  /**
+   * 预览地址带文件版本戳：改完 `index.html` 路径不变，但戳会变，URL 一变浏览器就重新加载。
+   * `reloadTick` 是手动刷新（同一个戳也要能强制重载）。
+   */
+  const [reloadTick, setReloadTick] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready">("loading");
+  const version = isVideo ? videoVersion : target?.kind === "page" ? pageVersion : null;
+  // 没有版本戳（旧快照 / 草稿）时不加参数，保持 URL 干净；手动刷新仍然要换 URL 才能强制重载
+  const stamp = version !== null ? `${version}:${reloadTick}` : reloadTick > 0 ? `r${reloadTick}` : null;
+  const src = projectId && target ? projectFileUrl(projectId, target.path, false, stamp) : "";
   const hasPage = page !== null;
   const hasVideo = video !== null;
+
+  // 文件变了 / 换目标：重新进入加载态，加载完由 onLoad 转成已同步
+  useEffect(() => {
+    setStatus("loading");
+  }, [src]);
 
   const title = isVideo ? "成片播放" : target?.kind === "draft" ? `草稿 ${(target.draftId ?? "").toUpperCase()} 预览` : "页面预览";
 
@@ -150,6 +166,18 @@ export const PreviewStage = (): JSX.Element => {
           <div className="frame-url" id="frameUrl">
             {target?.path ?? ""}
           </div>
+          <span className="frame-status" id="previewStatus" title="页面改动会自动重新加载；交互状态会重置">
+            {status === "loading" ? "更新中…" : "已同步"}
+          </span>
+          <button
+            className="icon-btn frame-zoom"
+            id="previewReload"
+            aria-label="重新加载预览"
+            title="重新加载预览"
+            onClick={() => setReloadTick((tick) => tick + 1)}
+          >
+            <IconRefresh size={13} />
+          </button>
           <button
             className="icon-btn frame-zoom"
             id="previewZoom"
@@ -163,7 +191,14 @@ export const PreviewStage = (): JSX.Element => {
         <div className={`frame-view${isVideo ? "" : " is-page"}`} id="frameView" ref={viewRef}>
           <div className="frame-scale" id="previewScale" ref={scaleRef}>
             {isVideo ? (
-              <video id="previewVideo" src={src} controls playsInline preload="metadata" />
+              <video
+                id="previewVideo"
+                src={src}
+                controls
+                playsInline
+                preload="metadata"
+                onLoadedMetadata={() => setStatus("ready")}
+              />
             ) : (
               <iframe
                 id="previewFrame"
@@ -171,7 +206,10 @@ export const PreviewStage = (): JSX.Element => {
                 title="页面预览"
                 scrolling="no"
                 src={src}
-                onLoad={attachZoom}
+                onLoad={() => {
+                  setStatus("ready");
+                  attachZoom();
+                }}
               />
             )}
           </div>
