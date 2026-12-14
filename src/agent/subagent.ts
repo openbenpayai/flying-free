@@ -53,10 +53,12 @@ const isDisabled = (runtime: SubagentRuntime, name: string): boolean => runtime.
 
 /** 子代理的工具集：只读 fs + web；`canWrite` 才加写。**永远没有 spawn_subagents**（禁止递归）。 */
 export const buildSubTools = (deps: ToolDeps, runtime: SubagentRuntime, canWrite: boolean): StudioTool<any>[] => {
+  // 联网搜索没配好就不交给子代理：交给它只会换一个一模一样的"未配置"失败
+  const webSearch = runtime.webSearchAvailable?.() !== false;
   const tools: StudioTool<any>[] = [
     readFileTool(deps),
     listDirTool(deps),
-    webSearchTool(deps),
+    ...(webSearch ? [webSearchTool(deps)] : []),
     webFetchTool(deps),
     ...(canWrite ? [writeFileTool(deps), editFileTool(deps)] : []),
   ];

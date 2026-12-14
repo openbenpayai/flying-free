@@ -15,7 +15,7 @@ import { obj } from "@earendil-works/pi-schema";
 import type { SessionEvent } from "./events.ts";
 import { parseSkill, type SkillIndex } from "./skills/index.ts";
 import { Session, type SessionOptions } from "./session.ts";
-import type { StudioTool } from "./tools/deps.ts";
+import type { ServiceKeys, StudioTool } from "./tools/deps.ts";
 import type { AgentMessage } from "./types.ts";
 
 const harness = async (
@@ -512,4 +512,52 @@ test("ask_choice：用户取消时 isError + terminate，run 结束", async () =
   assert.equal((end?.result as { terminate?: boolean }).terminate, true);
   assert.equal(h.faux.state.callCount, 1, "取消后不应该再有下一次模型调用");
   assert.equal(h.session.messages.at(-1)?.role, "toolResult");
+});
+
+/* ───────── 工具声明的服务可用性（联网搜索没配就不声明） ───────── */
+
+test("联网搜索没配置：不把 web_search 交给模型；配好之后同一会话下一轮就生效", async () => {
+  let keys: ServiceKeys = {};
+  const h = await harness({ appKeys: async () => keys });
+  const names = (): string[] => h.session.agent.state.tools.map((tool) => tool.name);
+
+  assert.ok(!names().includes("web_search"), "没配地址和 key 时不该声明 web_search");
+  assert.ok(names().includes("web_fetch"), "web_fetch 不需要密钥，要一直在");
+
+  keys = { webSearchUrl: "https://api.tavily.com/search", webSearchKey: "tvly-k" };
+  h.faux.setResponses([fauxAssistantMessage("好")]);
+  await h.session.send("hi");
+  assert.ok(names().includes("web_search"), "配好之后不重开会话也要能搜");
+
+  keys = {};
+  h.faux.setResponses([fauxAssistantMessage("好")]);
+  await h.session.send("再来");
+  assert.ok(!names().includes("web_search"), "密钥撤掉之后要收回");
+});
+
+test("联网搜索已配置：会话一开始的声明里就有 web_search", async () => {
+  const h = await harness({
+    appKeys: async () => ({ webSearchUrl: "https://api.tavily.com/search", webSearchKey: "tvly-k" }),
+  });
+  assert.ok(h.session.webSearchReady);
+  assert.ok(h.session.agent.state.tools.some((tool) => tool.name === "web_search"));
+});
+
+test("读不到密钥（appKeys 抛错）按没配置处理，不打断会话", async () => {
+  const h = await harness({
+    appKeys: async () => {
+      throw new Error("磁盘炸了");
+    },
+  });
+  assert.equal(h.session.webSearchReady, false);
+  assert.ok(!h.session.agent.state.tools.some((tool) => tool.name === "web_search"));
+});
+
+test("配好了但用户在「内置工具」里停用：仍然不声明 web_search", async () => {
+  const h = await harness({
+    appKeys: async () => ({ webSearchUrl: "https://api.tavily.com/search", webSearchKey: ["test", "key"].join("-") }),
+    disabledTools: ["web_search"],
+  });
+  assert.equal(h.session.webSearchReady, false);
+  assert.ok(!h.session.agent.state.tools.some((tool) => tool.name === "web_search"));
 });

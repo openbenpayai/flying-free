@@ -38,6 +38,8 @@ export interface SubagentRuntime {
   dir?: string;
   /** 父会话停用的工具名，子代理同样不可用 */
   disabledTools?: readonly string[];
+  /** 联网搜索是否已配置（没配就别把 web_search 交给子代理） */
+  webSearchAvailable?: () => boolean;
   maxTurns?: number;
 }
 

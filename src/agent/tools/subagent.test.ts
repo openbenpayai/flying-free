@@ -239,6 +239,13 @@ test("子代理工具集：只读 fs + web；永远没有 spawn_subagents；canW
   assert.deepEqual(names(false), ["list_dir", "read_file", "web_fetch", "web_search"]);
   assert.deepEqual(names(true), ["edit_file", "list_dir", "read_file", "web_fetch", "web_search", "write_file"]);
   assert.deepEqual(names(false, ["web_search"]), ["list_dir", "read_file", "web_fetch"]);
+  // 联网搜索没配置：不交给子代理（否则子代理只会撞同一个"未配置"）
+  const withoutSearch = (webSearchAvailable: boolean): string[] =>
+    buildSubTools(deps, { ...runtime, webSearchAvailable: () => webSearchAvailable }, false)
+      .map((tool) => tool.name)
+      .sort();
+  assert.deepEqual(withoutSearch(false), ["list_dir", "read_file", "web_fetch"]);
+  assert.deepEqual(withoutSearch(true), ["list_dir", "read_file", "web_fetch", "web_search"]);
   for (const flag of [false, true]) {
     for (const name of ["spawn_subagents", "ask_choice", "synth_voice", "read_skill"]) assert.ok(!names(flag).includes(name), name);
   }

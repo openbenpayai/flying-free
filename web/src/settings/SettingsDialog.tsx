@@ -640,6 +640,8 @@ const KeysPage = (): JSX.Element => {
         <h3>独立服务密钥</h3>
         <p className="settings-note">
           联网搜索已接入 agent（博查 / Tavily / Serper）；TTS 目前只适配 MiniMax，其它服务商先保存，适配后生效。
+          <br />
+          地址和 key 两样都填了，agent 才会拿到 web_search 工具；没填齐时它根本不会被声明，也就不会去搜。填完从下一条消息起生效。
         </p>
         <div className="keys-grid" id="keysGrid">
           {groups.map((group) => (

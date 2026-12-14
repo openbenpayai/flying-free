@@ -155,6 +155,8 @@ const openSession = async (models: Models, model: Model<Api>) => {
     models,
     // SDK 层不重试，只留我们的回合级重试，便于数请求次数
     streamDefaults: { providerRetries: 0 },
+    // 联网搜索配好才会声明 web_search（下面比对的工具快照按"配好了"写）
+    appKeys: async () => ({ webSearchUrl: "https://api.tavily.com/search", webSearchKey: ["test", "key"].join("-") }),
     retry: { baseDelayMs: 1, maxRetries: 2, maxAgentDelayMs: 5 },
   });
   const events: SessionEvent[] = [];

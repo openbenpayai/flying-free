@@ -15,7 +15,7 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { abortError } from "./path-guard.ts";
-import type { StudioTool, ToolDeps } from "./deps.ts";
+import type { ServiceKeys, StudioTool, ToolDeps } from "./deps.ts";
 
 export interface SearchHit {
   title: string;
@@ -257,6 +257,13 @@ const searchParams = obj({
   count: opt(int({ description: "返回条数，默认 5，最多 10", minimum: 1, maximum: 10 })),
 });
 
+/**
+ * 地址与 key 都填了才算配好——判断规则只此一处：`web_search` 调用时用它，
+ * 会话装配工具声明时也用它（没配就干脆不把这个工具交给模型）。
+ */
+export const webSearchConfigured = (keys: ServiceKeys | undefined): boolean =>
+  Boolean(keys?.webSearchUrl?.trim() && keys?.webSearchKey?.trim());
+
 export const webSearchTool = (deps: ToolDeps): StudioTool<typeof searchParams> => ({
   name: "web_search",
   label: "联网搜索",
@@ -265,15 +272,17 @@ export const webSearchTool = (deps: ToolDeps): StudioTool<typeof searchParams> =
   async execute(_toolCallId, params, signal) {
     if (signal?.aborted) throw abortError();
     const keys = (await deps.appKeys?.()) ?? {};
-    if (!keys.webSearchKey || !keys.webSearchUrl) {
+    if (!webSearchConfigured(keys)) {
       throw new Error("联网搜索还没配置：请用户在「设置 › 密钥」里填写联网搜索的地址和 key。");
     }
-    const provider = detectSearchProvider(keys.webSearchUrl);
+    const url = keys.webSearchUrl ?? "";
+    const key = keys.webSearchKey ?? "";
+    const provider = detectSearchProvider(url);
     const count = params.count ?? 5;
-    const request = buildSearchRequest(provider, keys.webSearchUrl, keys.webSearchKey, params.query, count);
+    const request = buildSearchRequest(provider, url, key, params.query, count);
     const doFetch = deps.net?.fetch ?? fetch;
     const timeout = AbortSignal.timeout(FETCH_TIMEOUT_MS);
-    const response = await doFetch(keys.webSearchUrl, {
+    const response = await doFetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", ...request.headers },
       body: JSON.stringify(request.body),

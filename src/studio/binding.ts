@@ -23,6 +23,8 @@ export class WorkflowBinding {
   /** 新会话的 system 里还没有阶段指令：补一份（按名替换，不会越积越多），再开始监听。 */
   async start(): Promise<void> {
     await this.ensureSection();
+    // 每轮开始前重新对齐一次：联网搜索配好 / 撤掉之后，指令里那句「可以做」要跟着变
+    this.session.prepareRun = () => this.ensureSection();
     this.unsubscribe = this.session.bus.subscribe(({ event }) => {
       if (event.type === "tool_end") {
         const details = (event.result as { details?: unknown } | undefined)?.details;
@@ -44,6 +46,7 @@ export class WorkflowBinding {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
+    if (this.session.prepareRun !== undefined) this.session.prepareRun = undefined;
   }
 
   /** 等所有已排队的副作用做完（测试与关闭会话时用）。 */
@@ -90,7 +93,8 @@ export class WorkflowBinding {
 
   /** transcript 里最后一份 `stage` section 与当前阶段不一致就补一份。 */
   private async ensureSection(): Promise<void> {
-    const instruction = this.workflow.instruction();
+    // 联网搜索配好 / 撤掉之后指令文本会变：这里跟着补一份新的，模型下一轮就知道还能不能搜
+    const instruction = this.workflow.instruction({ webSearch: this.session.webSearchReady });
     const sections = this.session.messages.flatMap((message) => {
       if (message.role !== "system") return [];
       const section = (message as { sections?: Record<string, string> }).sections?.stage;

@@ -13,6 +13,7 @@ import {
   WorkflowError,
   parseChoiceAction,
   readStateFile,
+  renderInstruction,
   type Stage,
   type WorkflowAction,
 } from "./workflow.ts";
@@ -71,18 +72,31 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
 test("阶段指令只宣传真实存在的工具（build_page / synth_music / save_drafts 还没实现）", () => {
   const known = new Set(builtinToolCatalog().map((tool) => tool.name));
   for (const stage of STAGES) {
-    const text = STAGE_SPECS[stage].instruction;
-    for (const missing of ["build_page", "synth_music", "save_drafts"]) {
-      assert.ok(!text.includes(missing), `${stage} 的指令还在提未实现的 ${missing}`);
+    // 两种可用性都要成立：没配联网搜索时不能再提 web_search（它根本不会在声明里）
+    for (const webSearch of [true, false]) {
+      const text = renderInstruction(STAGE_SPECS[stage], { webSearch });
+      for (const missing of ["build_page", "synth_music", "save_drafts"]) {
+        assert.ok(!text.includes(missing), `${stage} 的指令还在提未实现的 ${missing}`);
+      }
+      const line = text.split("\n").find((item) => item.startsWith("可以做："));
+      assert.ok(line, `${stage} 缺少「可以做」行`);
+      if (line.includes("全部工具")) continue;
+      for (const raw of line.replace("可以做：", "").replace(/。$/, "").split("/")) {
+        const name = (raw.trim().split("（")[0] ?? "").trim();
+        if (name === "") continue;
+        assert.ok(known.has(name), `${stage} 的指令提到工具目录里没有的 ${name}`);
+      }
     }
-    const line = text.split("\n").find((item) => item.startsWith("可以做："));
-    assert.ok(line, `${stage} 缺少「可以做」行`);
-    if (line.includes("全部工具")) continue;
-    for (const raw of line.replace("可以做：", "").replace(/。$/, "").split("/")) {
-      const name = (raw.trim().split("（")[0] ?? "").trim();
-      if (name === "" || name.endsWith("*")) continue; // web_* 这类通配
-      assert.ok(known.has(name), `${stage} 的指令提到工具目录里没有的 ${name}`);
-    }
+  }
+});
+
+test("联网搜索没配置：指令里不提 web_search，配好了才提", () => {
+  for (const stage of STAGES) {
+    if (stage === "deliver") continue; // 交付阶段只说「全部工具」
+    assert.match(renderInstruction(STAGE_SPECS[stage]), /web_search/, `${stage} 配好时应该提 web_search`);
+    const off = renderInstruction(STAGE_SPECS[stage], { webSearch: false });
+    assert.ok(!off.includes("web_search"), `${stage} 没配时不该提 web_search`);
+    assert.match(off, /web_fetch/, `${stage} 没配时仍要留 web_fetch`);
   }
 });
 

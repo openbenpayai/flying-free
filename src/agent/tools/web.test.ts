@@ -8,7 +8,16 @@ import { SessionBus } from "../events.ts";
 import { ChoiceRegistry } from "./choice.ts";
 import type { ServiceKeys, ToolDeps } from "./deps.ts";
 import { synthVoiceTool } from "./voice.ts";
-import { assertPublicUrl, htmlToText, isPublicIp, requestPinned, resolvePublicUrl, webFetchTool, webSearchTool } from "./web.ts";
+import {
+  assertPublicUrl,
+  htmlToText,
+  isPublicIp,
+  requestPinned,
+  resolvePublicUrl,
+  webFetchTool,
+  webSearchConfigured,
+  webSearchTool,
+} from "./web.ts";
 
 type FetchFn = typeof fetch;
 interface Call {
@@ -70,6 +79,15 @@ test("assertPublicUrl：协议 / 账号密码 / localhost / 解析到内网都�
 });
 
 /* ───────── web_search ───────── */
+
+test("webSearchConfigured：地址与 key 都要有，空白不算", () => {
+  assert.equal(webSearchConfigured(undefined), false);
+  assert.equal(webSearchConfigured({}), false);
+  assert.equal(webSearchConfigured({ webSearchUrl: "https://api.tavily.com/search" }), false);
+  assert.equal(webSearchConfigured({ webSearchKey: "k" }), false);
+  assert.equal(webSearchConfigured({ webSearchUrl: "https://api.tavily.com/search", webSearchKey: "  " }), false);
+  assert.equal(webSearchConfigured({ webSearchUrl: "https://api.tavily.com/search", webSearchKey: "k" }), true);
+});
 
 test("web_search：没配置密钥 / 地址 → 明确提示去设置", async () => {
   const { deps, calls } = await makeDeps({}, () => jsonResponse({}));

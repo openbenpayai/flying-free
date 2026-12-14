@@ -25,7 +25,7 @@ export interface StageSpec {
   blockedTools: readonly string[];
   /** 被拦时告诉模型"现在应该做的" */
   nextHint: string;
-  /** 进 system section `stage` 的指令（≤ 15 行） */
+  /** 进 system section `stage` 的指令（≤ 15 行）；`{{web}}` 由可用性渲染（见 `Workflow.instruction`） */
   instruction: string;
 }
 
@@ -41,7 +41,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "当前阶段：简报（第 1 / 5 阶段）",
       "目标：问清需求缺口，采集必要资料。",
       "产出物：brief.json、research.json（由系统汇总，不用你写）。",
-      "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / ask_choice / spawn_subagents。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / ask_choice / spawn_subagents。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
       "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户选下一步。",
       "确认用的 ask_choice 至少两个选项：「确认无误」（action: confirm_brief）、「需求已清楚，直接给方向」（action: skip_brief）和「需要调整」（不带 action）。",
@@ -61,7 +61,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "产出物：drafts.json。严格按这个 schema 写（顶层数组键必须是 versions，系统只认它）：",
       "  { \"comparisonDimensions\": [\"对比维度\"], \"versions\": [ { \"id\": \"A\", \"name\": \"方向名\", \"recommended\": true, \"recommendReason\": \"为什么推荐\", \"tags\": [\"标签\"], \"highlights\": { \"对比维度\": \"一句话对比\" }, \"file\": \"drafts/A.html\" } ] }",
       "  id 用 A / B / C；除 id 和 name 外都可省略，写了就原样渲染到选稿面板。selected 由系统在你选稿时写回，不要自己写。",
-      "可以做：read_file / list_dir / write_file / edit_file / web_* / ask_choice / spawn_subagents（并行起草）。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / ask_choice / spawn_subagents（并行起草）。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
       "停点：草稿写好后，简述每个方向的差异，然后调用 ask_choice 让用户选下一步。",
       "选项：每个方向一个（label 写方向名，action 写 select_draft:<草稿 id>，如 select_draft:B；id 必须和 drafts.json 里 versions[].id 完全一致），再加「这批都不合适，再来一批」（action: request_more_directions）。",
@@ -79,7 +79,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "目标：把已选方向做成第一版可预览的页面。",
       "产出物：index.html（单文件，样式与脚本都内联；写出来就会在右侧画布预览）。",
       "要让成片时长可控，在 <html> 上写 data-duration-ms=\"毫秒数\"；不写就按页面动画的最晚结束时间算，都没有则默认 5 秒。",
-      "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
       "自检：写完用 preview_sheet 看一眼拼图（画幅、溢出、首屏、时长、报错），有问题先改再交付。",
       "不要做：不要自己调 render_video 导出——导出由用户决定，见停点。",
       "停点：写出 index.html 后（系统会自动进入「修改」阶段），说明做了什么、还有哪些待确认，然后调用 ask_choice 让用户选下一步。",
@@ -97,7 +97,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "当前阶段：修改（第 4 / 5 阶段）",
       "目标：按用户的反馈逐轮修改页面。",
       "产出物：更新后的 index.html（改完即在右侧画布预览）。",
-      "可以做：read_file / list_dir / write_file / edit_file / web_search / web_fetch / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
       "自检：每轮改完用 preview_sheet 复看受影响的画面，确认没改坏再交付。",
       "不要做：不要主动调 render_video 导出——导出由用户决定，见停点。",
       "停点：每轮改完说明改了什么，然后调用 ask_choice 让用户选下一步。",
@@ -121,6 +121,17 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "导出完成或失败后系统会把阶段退回「修改」，你按用户的反馈继续。",
     ].join("\n"),
   },
+};
+
+export interface InstructionOptions {
+  /** 联网搜索配好没有：没配就只提 `web_fetch`，免得模型去调一个根本没声明的工具 */
+  webSearch?: boolean;
+}
+
+/** `{{web}}` 的两种渲染：`web_search / web_fetch` 或 `web_fetch`。 */
+export const renderInstruction = (spec: StageSpec, options: InstructionOptions = {}): string => {
+  const web = options.webSearch === false ? "web_fetch" : "web_search / web_fetch";
+  return spec.instruction.split("{{web}}").join(web);
 };
 
 export interface WorkflowState {
@@ -366,8 +377,9 @@ export class Workflow {
     return STAGE_SPECS[this.current.stage];
   }
 
-  instruction(): string {
-    return this.spec.instruction;
+  /** 阶段指令（`{{web}}` 按联网搜索是否配好渲染，见 `renderInstruction`）。 */
+  instruction(options: InstructionOptions = {}): string {
+    return renderInstruction(this.spec, options);
   }
 
   /** 阶段硬拦，给 `ToolGuard` 用。 */

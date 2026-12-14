@@ -10,7 +10,7 @@ import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "
 import { obj, str } from "@earendil-works/pi-schema";
 import type { SessionEvent } from "../agent/events.ts";
 import { Session } from "../agent/session.ts";
-import type { StudioTool } from "../agent/tools/deps.ts";
+import type { ServiceKeys, StudioTool } from "../agent/tools/deps.ts";
 import type { AgentMessage } from "../agent/types.ts";
 import { WorkflowBinding } from "./binding.ts";
 import { STATE_FILE, Workflow, WorkflowError, readStateFile, type Stage } from "./workflow.ts";
@@ -26,7 +26,11 @@ const stubTool = (name: string, details: unknown, calls: string[]): StudioTool<a
   },
 });
 
-const harness = async (initialStage: Stage = "brief", buildDetails: unknown = { ok: true }) => {
+const harness = async (
+  initialStage: Stage = "brief",
+  buildDetails: unknown = { ok: true },
+  appKeys?: () => Promise<ServiceKeys>,
+) => {
   const projectDir = await mkdtemp(join(tmpdir(), "ff-binding-project-"));
   const sessionsDir = await mkdtemp(join(tmpdir(), "ff-binding-store-"));
   const faux = fauxProvider();
@@ -62,6 +66,7 @@ const harness = async (initialStage: Stage = "brief", buildDetails: unknown = { 
       tools,
       retry: { baseDelayMs: 1, maxRetries: 1, maxAgentDelayMs: 5 },
       guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },
+      ...(appKeys === undefined ? {} : { appKeys }),
     });
     const workflow = await Workflow.load(projectDir, { transcript: session.messages });
     lazy.workflow = workflow;
@@ -475,4 +480,23 @@ test("手写 index.html：生成阶段 write_file 成功后自动进入修改", 
   await idle(h.session);
   await h.binding.settled();
   assert.equal(h.binding.workflow.state.stage, "revise");
+});
+
+test("联网搜索没配置：阶段指令只提 web_fetch；配好之后下一轮开始前自动补一份新指令", async () => {
+  let keys: ServiceKeys = {};
+  const h = await harness("brief", { ok: true }, async () => keys);
+  const first = stageSections(h.session.messages).at(-1) ?? "";
+  assert.ok(!first.includes("web_search"), "没配时指令不该提 web_search");
+  assert.match(first, /web_fetch/, "web_fetch 不需要密钥，要留着");
+
+  // 用户在设置里填好了地址 + key：同一会话不用重开，下一轮开始前指令就跟着换
+  keys = { webSearchUrl: "https://api.tavily.com/search", webSearchKey: ["test", "key"].join("-") };
+  h.faux.setResponses([fauxAssistantMessage("好")]);
+  await h.session.send("hi");
+  await idle(h.session);
+  await h.binding.settled();
+
+  const sections = stageSections(h.session.messages);
+  assert.ok(sections.length >= 2, "可用性变了要补一份新的阶段指令");
+  assert.match(sections.at(-1) ?? "", /web_search/);
 });

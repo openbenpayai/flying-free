@@ -17,6 +17,7 @@ import { createStreamFn, type StreamDefaults } from "./stream.ts";
 import { dropFailedTail, repairTranscript, SessionStore } from "./store.ts";
 import { ChoiceRegistry } from "./tools/choice.ts";
 import { createTools, type SessionView, type StudioTool, type ToolDeps } from "./tools/index.ts";
+import { webSearchConfigured } from "./tools/web.ts";
 import {
   addUsage,
   convertToLlm,
@@ -39,6 +40,21 @@ import {
 
 export const defaultSessionsDir = (projectId: string): string =>
   join(homedir(), ".flying-free", "projects", projectId, "sessions");
+
+/**
+ * 联网搜索是否已配置。
+ *
+ * 没注入 `appKeys` 的装配（CLI、单工具场景）拿不到密钥来源，就当没配：
+ * 声明一个"一调就必然报未配置"的工具，只会让模型白跑一轮。
+ */
+const resolveWebSearch = async (options: SessionOptions): Promise<boolean> => {
+  if (options.appKeys === undefined) return false;
+  try {
+    return webSearchConfigured(await options.appKeys());
+  } catch {
+    return false;
+  }
+};
 
 export interface SessionOptions {
   sessionId: string;
@@ -86,12 +102,22 @@ export type SendPolicy = "steer" | "followUp";
 export class Session {
   readonly bus: SessionBus;
   readonly choices: ChoiceRegistry;
+  /**
+   * 每轮开始前执行一次（服务可用性刷新之后、真正发请求之前）。
+   * 阶段指令靠它跟上"密钥刚填 / 刚撤"：不然那一轮的指令会和服务可用性对不上。
+   */
+  prepareRun?: () => Promise<void>;
   private readonly kernel: Kernel;
   private readonly options: SessionOptions;
   private readonly store: SessionStore;
   private readonly readFiles = new Set<string>();
   private readonly seqOf = new WeakMap<AgentMessage, number>();
   private readonly retryPolicy: RetryPolicy;
+  /** 全量工具（含 web_search）：真正交给模型的集合由 `activeTools()` 每轮算 */
+  private readonly allTools: StudioTool<any>[];
+  private readonly disabledTools: ReadonlySet<string>;
+  /** 服务可用性：联网搜索没配就不声明 web_search（设置里改完下一轮生效） */
+  private services: { webSearch: boolean };
   private turn = 0;
   private busy = false;
   private postRunAbort: AbortController | undefined;
@@ -99,19 +125,20 @@ export class Session {
   private retryAttempt = 0;
   private overflowRetried = false;
 
-  private constructor(options: SessionOptions, store: SessionStore) {
+  private constructor(options: SessionOptions, store: SessionStore, services: { webSearch: boolean }) {
     this.options = options;
     this.store = store;
     this.bus = new SessionBus(options.sessionId, options.busCapacity ?? 2000);
     this.choices = new ChoiceRegistry(this.bus);
     this.retryPolicy = { ...DEFAULT_TURN_RETRY, ...options.retry };
-    const disabled = new Set(options.disabledTools ?? []);
+    this.disabledTools = new Set(options.disabledTools ?? []);
+    this.services = services;
     const streamFn = options.streamFn ?? createStreamFn(options.models, { providerRetries: 1, ...options.streamDefaults });
-    const tools = options.tools ?? createTools(this.toolDeps(streamFn));
+    this.allTools = options.tools ?? createTools(this.toolDeps(streamFn));
     this.kernel = createKernel({
       sessionId: options.sessionId,
       model: options.model,
-      tools: disabled.size === 0 ? tools : tools.filter((tool) => !disabled.has(tool.name)),
+      tools: this.activeTools(),
       systemPrompt: options.systemPrompt ?? buildStablePrefix({ skills: options.skills?.list() ?? [] }),
       streamFn,
       bus: this.bus,
@@ -139,9 +166,33 @@ export class Session {
       sessionId: options.sessionId,
       projectId: options.projectId,
     });
-    const session = new Session(options, store);
+    const session = new Session(options, store, { webSearch: await resolveWebSearch(options) });
     await session.restore();
     return session;
+  }
+
+  /** 模型能不能看到 web_search：服务配好了、且没在「内置工具」里被停用（阶段指令与子代理都用它）。 */
+  get webSearchReady(): boolean {
+    return this.services.webSearch && !this.disabledTools.has("web_search");
+  }
+
+  /** 真正交给模型的工具：设置里停用的、以及没配好服务的不在里面。 */
+  private activeTools(): StudioTool<any>[] {
+    return this.allTools.filter(
+      (tool) =>
+        !this.disabledTools.has(tool.name) && (tool.name !== "web_search" || this.services.webSearch),
+    );
+  }
+
+  /**
+   * 密钥是"改完立刻生效"的：每轮开始前重新判断一次，变了就换工具声明。
+   * pi 会把声明差异写成一条 toolsAdded / toolsRemoved 的系统消息，模型下一轮就知道能用 / 不能用了。
+   */
+  private async refreshServices(): Promise<void> {
+    const webSearch = await resolveWebSearch(this.options);
+    if (webSearch === this.services.webSearch) return;
+    this.services = { webSearch };
+    this.agent.state.tools = this.activeTools();
   }
 
   get agent() {
@@ -209,6 +260,8 @@ export class Session {
         // 惰性取：会话中途换模型，子代理跟着换
         model: () => this.agent.state.model,
         streamFn,
+        // 惰性取：设置里刚填完搜索密钥，下一批子代理就能搜
+        webSearchAvailable: () => this.webSearchReady,
         ...(this.options.identity === undefined ? {} : { identity: this.options.identity }),
         dir: join(this.options.sessionsDir ?? defaultSessionsDir(this.options.projectId), "sub", this.options.sessionId),
         ...(this.options.disabledTools === undefined ? {} : { disabledTools: this.options.disabledTools }),
@@ -377,6 +430,8 @@ export class Session {
     const controller = new AbortController();
     this.postRunAbort = controller;
     try {
+      await this.refreshServices();
+      await this.prepareRun?.();
       this.kernel.beginRun();
       await start();
       await this.agent.waitForIdle();
