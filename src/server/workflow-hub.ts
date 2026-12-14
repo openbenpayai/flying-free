@@ -30,6 +30,11 @@ export interface WorkflowHub {
   startExport: (session: Session, options?: { canvas?: string }) => Promise<{ jobId: string; stage: string }>;
   /** 取消某个会话发起的导出；没有在跑就返回 false。 */
   cancelExport: (sessionId: string) => boolean;
+  /**
+   * 把"导出到一半进程没了"的项目捞回来：状态停在「交付」但没有任何 job 会来收尾，
+   * 用户再点导出只会拿到 409。读项目时调一次，把阶段退回「修改」。
+   */
+  recover: (projectDir: string) => Promise<void>;
 }
 
 export const createWorkflowHub = (ctx: RouteContext): WorkflowHub => {
@@ -98,11 +103,26 @@ export const createWorkflowHub = (ctx: RouteContext): WorkflowHub => {
     return exports.start(session, binding, options);
   };
 
+  const recover = async (projectDir: string): Promise<void> => {
+    let workflow = workflows.get(projectDir);
+    if (!workflow) {
+      workflow = await Workflow.load(projectDir, { infer: () => inferReachedStage(projectDir) });
+      workflows.set(projectDir, workflow);
+    }
+    // 只在「交付」阶段且确实没有 job 在跑时回退：真在导出的项目不能被踩掉
+    if (workflow.state.stage !== "deliver" || exports.isBusy(projectDir)) return;
+    await workflow.observe(
+      { kind: "export_error", key: `recover:${workflow.state.enteredAt}` },
+    );
+    await workflow.flush();
+  };
+
   return {
     attachOnce,
     bindingOf,
     runChoiceAction,
     startExport,
     cancelExport: (sessionId: string): boolean => exports.cancel(sessionId),
+    recover,
   };
 };

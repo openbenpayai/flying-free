@@ -54,12 +54,14 @@ export const createApp = (options: CreateAppOptions): Hono => {
   app.onError((error) => errorResponse(error));
 
   const ctx = createRouteContext(options);
-  registerBootstrap(app, ctx);
+  // 状态机与导出 job 的接线要先建：项目快照要用它把"导出中断"的项目捞回来
+  const hub = createWorkflowHub(ctx);
+  registerBootstrap(app, ctx, hub);
   registerSettings(app, ctx);
   registerEndpoints(app, ctx);
-  registerProjects(app, ctx);
+  registerProjects(app, ctx, hub);
   registerAssets(app, ctx);
-  registerSessions(app, ctx, createWorkflowHub(ctx));
+  registerSessions(app, ctx, hub);
   // 预览通道（只读、凭据在路径里）：必须在静态资源之前，否则会被 SPA 兜底吃掉
   registerPreview(app, ctx);
   // 静态资源排在 API 之后

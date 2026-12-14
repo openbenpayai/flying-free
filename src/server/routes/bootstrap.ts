@@ -5,11 +5,19 @@ import type { Hono } from "hono";
 import { builtinToolCatalog } from "../../agent/tools/index.ts";
 import type { Bootstrap } from "../api-types.ts";
 import type { RouteContext } from "../context.ts";
+import type { WorkflowHub } from "../workflow-hub.ts";
 import { errorResponse, json } from "../http.ts";
-import { isProjectId, listProjects, readProjectSnapshot, type ProjectSnapshot, type ProjectSummary } from "../project.ts";
+import {
+  isProjectId,
+  listProjects,
+  projectDirOf,
+  readProjectSnapshot,
+  type ProjectSnapshot,
+  type ProjectSummary,
+} from "../project.ts";
 import { maskAppKeys, readAppKeys } from "../settings.ts";
 
-export const registerBootstrap = (app: Hono, ctx: RouteContext): void => {
+export const registerBootstrap = (app: Hono, ctx: RouteContext, hub: WorkflowHub): void => {
   const { registry, settingsStore, projectsRoot, syncEndpoints, runningProjects, availableModels, endpointSummaries } = ctx;
 
   app.get("/api/health", (c) => c.json({ ok: true, sessions: registry.ids() }));
@@ -19,6 +27,10 @@ export const registerBootstrap = (app: Hono, ctx: RouteContext): void => {
       const settings = await settingsStore.read();
       syncEndpoints(settings);
       const running = runningProjects();
+      // 上次导出被中断的项目：先把阶段从「交付」退回「修改」，否则首屏就卡在一个点不动的导出上
+      if (settings.workCwd && settings.projectId && isProjectId(settings.projectId)) {
+        await hub.recover(projectDirOf(settings.workCwd, settings.projectId)).catch(() => undefined);
+      }
       const [projects, snapshot, modelsList, endpoints, appKeys] = await Promise.all([
         settings.workCwd
           ? listProjects(settings.workCwd, { sessionsRoot: projectsRoot, running })

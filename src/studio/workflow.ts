@@ -534,7 +534,10 @@ export class Workflow {
   }
 
   private scheduleSave(): void {
-    this.writing = this.writing.then(() => this.write()).catch(() => undefined);
+    // 落盘失败不能静默：状态文件写不下去，重启后阶段就回到旧值，用户看到的是"白改了"
+    this.writing = this.writing.then(() => this.write()).catch((error: unknown) => {
+      console.error("[workflow] 阶段状态落盘失败：", error instanceof Error ? error.message : error);
+    });
   }
 
   private async save(): Promise<void> {

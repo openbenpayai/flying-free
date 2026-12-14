@@ -123,7 +123,7 @@ describe("Composer", () => {
     stubFetch((url, init) => {
       if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
       if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
-      if (String(url) === "/api/projects/p-new") return json(projectSnapshot({ project: { id: "p-new" } }));
+      if (String(url) === "/api/projects/p-new") return json(projectSnapshot());
       if (String(url) === "/api/projects") return json({ projects: [] });
       // 没有可用模型：建会话被服务端拒掉
       if (String(url) === "/api/sessions") return json({ error: "没有可用模型；先在设置 › 模型 里加一个 LLM 端点" }, 400);

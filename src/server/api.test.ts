@@ -593,6 +593,41 @@ test("阶段：动作在错误阶段 409 且不改状态；未实现的动作 50
   }
 });
 
+test("导出中断：状态停在「交付」但没有 job 时，读项目把它退回「修改」（否则再也导不出去）", async () => {
+  const h = await startHarness([], { withFaux: false });
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    const projectId = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
+    const projectDir = join(h.workCwd, projectId);
+    await mkdir(join(projectDir, ".ff", "state"), { recursive: true });
+    await writeFile(
+      join(projectDir, ".ff", "state", "workflow-state.json"),
+      JSON.stringify({
+        version: 1,
+        stage: "deliver",
+        enteredAt: 1,
+        runsInStage: 0,
+        draftsReady: true,
+        recent: [],
+        revision: 3,
+      }),
+    );
+
+    // 模拟"导出到一半进程被杀"：状态是交付，但服务端没有任何导出 job
+    const snapshot = await call(h.base, `/api/projects/${projectId}`);
+    assert.equal(snapshot.status, 200);
+    assert.equal(snapshot.body.workflow.stage, "revise", "没人收尾的「交付」要退回「修改」，用户才能重新导出");
+
+    const onDisk = JSON.parse(await readFile(join(projectDir, ".ff", "state", "workflow-state.json"), "utf8"));
+    assert.equal(onDisk.stage, "revise", "回退要落盘，不能只在内存里");
+    // 再读一次是幂等的：不能每读一次就动一次状态
+    const again = await call(h.base, `/api/projects/${projectId}`);
+    assert.equal(again.body.workflow.stage, "revise");
+  } finally {
+    await h.close();
+  }
+});
+
 test("阶段：select_draft 没有草稿 404 不迁移；有草稿则写回 drafts.json 并进入 generate；重复选 409", async () => {
   const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("开始生成")]);
   try {

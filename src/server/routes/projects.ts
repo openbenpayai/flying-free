@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Hono } from "hono";
 import type { RouteContext } from "../context.ts";
+import type { WorkflowHub } from "../workflow-hub.ts";
 import { errorResponse, json } from "../http.ts";
 import {
   contentTypeOf,
@@ -21,7 +22,7 @@ import {
 } from "../project.ts";
 import { HttpError } from "../registry.ts";
 
-export const registerProjects = (app: Hono, ctx: RouteContext): void => {
+export const registerProjects = (app: Hono, ctx: RouteContext, hub: WorkflowHub): void => {
   const { settingsStore, projectsRoot, runningProjects, requireWorkCwd, requireProject, previewBase } = ctx;
 
   app.get("/api/projects", async (c) => {
@@ -64,7 +65,9 @@ export const registerProjects = (app: Hono, ctx: RouteContext): void => {
   app.get("/api/projects/:id", async (c) => {
     try {
       const id = c.req.param("id");
-      const { workCwd } = await requireProject(id);
+      const { workCwd, projectDir } = await requireProject(id);
+      // 上次导出到一半进程没了：状态会停在「交付」但没人收尾，读快照时先捞回来
+      await hub.recover(projectDir);
       const snapshot = await readProjectSnapshot(workCwd, id, {
         sessionsRoot: projectsRoot,
         running: runningProjects(),
