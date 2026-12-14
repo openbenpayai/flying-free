@@ -52,6 +52,9 @@ const fakeBackend = (options: FakeOptions = {}) => {
       const driver: PageDriver = {
         blockedRequests: options.blocked ?? [],
         info: async () => ({ animationEndMs: 0, ...options.info }),
+        seek: async (ms) => {
+          log.push(`seek:${ms}`);
+        },
         advance: async (ms) => {
           clock += ms;
           log.push(`advance:${ms}`);

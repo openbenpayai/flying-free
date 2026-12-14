@@ -73,6 +73,8 @@ export class ExportError extends Error {
 export interface PageDriver {
   readonly blockedRequests: string[];
   info(): Promise<PageInfo>;
+  /** 把动画时间轴定位到 ms（CSS 动画不跟虚拟时间走，必须显式定位） */
+  seek(ms: number): Promise<void>;
   advance(ms: number): Promise<void>;
   screenshot(): Promise<Buffer>;
   close(): Promise<void>;
@@ -235,7 +237,8 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
     for (let frame = 0; frame < plan.totalFrames; frame += 1) {
       if (options.signal?.aborted) throw new ExportError("aborted", "导出已取消");
       if (timedOut()) throw new ExportError("render_failed", `导出超时：${IDLE_TIMEOUT_MS / 1000} 秒内没有任何进展`);
-      // 第 frame 帧对应 t = frame / fps：先截当前画面，再把时钟推进一帧
+      // 第 frame 帧对应 t = frame / fps：先把时间轴定位到这一帧，再截图（截完才推进时钟）
+      await page.seek(frame * step);
       const image = await page.screenshot();
       touch();
       await encoder.write(image);

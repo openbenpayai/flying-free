@@ -32,6 +32,8 @@ export interface SheetPage {
   readonly blockedRequests: readonly string[];
   readonly pageErrors: readonly string[];
   info(): Promise<PageInfo>;
+  /** 把动画时间轴定位到 ms：自检的画面必须和导出逐帧一致 */
+  seek(ms: number): Promise<void>;
   advance(ms: number): Promise<void>;
   screenshot(options?: { quality?: number }): Promise<Buffer>;
   close(): Promise<void>;
@@ -180,6 +182,8 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
         if (options.signal?.aborted) throw new Error("已取消");
         const delta = (times[index] ?? 0) - (times[index - 1] ?? 0);
         if (delta > 0) await page.advance(delta);
+        // 和导出一致：先定位到这一帧的时间点，再截图
+        await page.seek(times[index] ?? 0);
         await writeFile(join(dir, `shot-${index}.jpg`), await page.screenshot({ quality: FRAME_QUALITY }));
       }
       blockedRequests = [...page.blockedRequests];

@@ -12,6 +12,7 @@ const pageInfo = (over: Partial<PageInfo> = {}): PageInfo => ({ animationEndMs: 
 const makeOpen = (configs: { info?: PageInfo; blocked?: string[]; errors?: string[] }[] = []) => {
   const calls: { url: string; viewport: { width: number; height: number } }[] = [];
   const advances: number[] = [];
+  const seeks: number[] = [];
   const opened: string[] = [];
   const open: SheetOpen = async (url, viewport) => {
     const index = calls.length;
@@ -22,12 +23,13 @@ const makeOpen = (configs: { info?: PageInfo; blocked?: string[]; errors?: strin
       blockedRequests: config.blocked ?? [],
       pageErrors: config.errors ?? [],
       info: async () => config.info ?? pageInfo(),
+      seek: async (ms: number) => void seeks.push(ms),
       advance: async (ms: number) => void advances.push(ms),
       screenshot: async () => Buffer.from(`shot-${index}`),
       close: async () => undefined,
     };
   };
-  return { open, calls, advances, opened };
+  return { open, calls, advances, seeks, opened };
 };
 
 const project = async (files: Record<string, string> = { "index.html": "<!doctype html>" }): Promise<string> => {

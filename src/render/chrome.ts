@@ -1,9 +1,13 @@
 /**
  * 无头 Chrome + CDP（render-design-v0 §7.1）。只用 Node 自带的 WebSocket，不引新依赖。
  *
- * 逐帧截图靠 **CDP 虚拟时间**：`Emulation.setVirtualTimePolicy` 冻结时钟，每帧只推进 1000/fps 毫秒，
- * 再 `Page.captureScreenshot`。CSS 动画 / transition、定时器、`Date.now` / `performance.now` 都跟着虚拟时间走，
- * 所以不需要页面实现 `window.__ff` 也能确定性出帧。
+ * 逐帧出图靠两件事：
+ * - **CDP 虚拟时间**（`Emulation.setVirtualTimePolicy`）：定时器、`requestAnimationFrame`、
+ *   `Date.now` / `performance.now` 跟着它走，每帧只推进 1000/fps 毫秒。
+ * - **显式时间轴定位**（`seek`）：CSS 动画 / transition 跑在 Chrome 的**合成线程**上，不跟虚拟时间走，
+ *   只冻结虚拟时间的话它们仍按真实时间前进，截出来的画面比时间轴超前（同一段动画重复导出结果还不一样）。
+ *   所以打开页面时先把动画全部暂停，之后每一帧用 Web Animations API 把播放头设到 `frame / fps`。
+ *   页面实现了 `window.__ff.seek(t)` / `window.__ff.renderAt(t)` 时交给页面自己定位（自定义时间轴优先）。
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -14,6 +18,8 @@ const LAUNCH_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = Number(process.env.FF_CDP_TIMEOUT_MS ?? 30_000);
 /** 页面报错只留前 N 条：自检要的是"有没有、第一条是什么"，不是完整日志。 */
 const MAX_PAGE_ERRORS = 20;
+/** 单帧截图等合成器的时间：正常几毫秒；超了就换一条取图路径，别让整次导出卡死在这里。 */
+const SHOT_TIMEOUT_MS = Number(process.env.FF_SHOT_TIMEOUT_MS ?? 10_000);
 
 export interface PageInfo {
   /** 页面实现了 `window.__ff.meta` 时给出（render-design §3） */
@@ -109,14 +115,14 @@ class Connection {
     }
   }
 
-  send<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  send<T = any>(method: string, params: Record<string, unknown> = {}, timeoutMs = CALL_TIMEOUT_MS): Promise<T> {
     if (this.closed) return Promise.reject(this.closed);
     const id = ++this.nextId;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Chrome 无响应（${method} 超过 ${CALL_TIMEOUT_MS / 1000}s）`));
-      }, CALL_TIMEOUT_MS);
+        reject(new Error(`Chrome 无响应（${method} 超过 ${timeoutMs / 1000}s）`));
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -172,7 +178,68 @@ const INFO_SCRIPT = `(() => {
   return { ffMeta: ff, explicitDurationMs: attr > 0 ? attr : undefined, animationEndMs: end };
 })()`;
 
-const RESET_ANIMATIONS = `document.getAnimations().forEach((animation) => { try { animation.currentTime = 0; } catch (error) {} }); true`;
+/**
+ * 冻结动画：全部暂停、播放头拨回 0，并记下基准位置。
+ * 之后每帧由 `seekScript` 显式定位——这是"同一动画多次导出关键帧一致"的前提。
+ */
+const FREEZE_ANIMATIONS = `(() => {
+  let count = 0;
+  for (const animation of document.getAnimations()) {
+    try {
+      animation.pause();
+      animation.currentTime = 0;
+      animation.__ffBase = 0;
+      animation.__ffSeenAt = 0;
+      count += 1;
+    } catch (error) {}
+  }
+  // 保活：动画全暂停之后合成器彻底静下来，Page.captureScreenshot 会一直等不到新帧。
+  // 放一个视口外、不可见的无限动画让合成器持续出帧——不影响画面，也不参与 seek。
+  try {
+    const keep = document.createElement("div");
+    keep.setAttribute("data-ff-keepalive", "1");
+    keep.style.cssText = "position:fixed;left:-4px;top:-4px;width:1px;height:1px;background:#000;pointer-events:none";
+    (document.body || document.documentElement).appendChild(keep);
+    keep.animate([{ transform: "translateX(0px)" }, { transform: "translateX(1px)" }], {
+      duration: 1e9,
+      iterations: Infinity,
+    });
+  } catch (error) {}
+  return count;
+})()`;
+
+/**
+ * 把时间轴定位到 `ms`：页面自己实现了 `window.__ff.seek` / `renderAt` 就交给它，
+ * 否则用 Web Animations API 把每个动画的播放头设到该时间（页面后来新建的动画以它当时的位置为基准）。
+ */
+const seekScript = (ms: number): string => `(() => {
+  const ff = window.__ff;
+  const custom = ff && (ff.seek || ff.renderAt);
+  if (typeof custom === "function") {
+    try {
+      custom(${ms});
+      return "custom";
+    } catch (error) {}
+  }
+  let count = 0;
+  for (const animation of document.getAnimations()) {
+    try {
+      const target = animation.effect && animation.effect.target;
+      if (target && target.getAttribute && target.getAttribute("data-ff-keepalive")) continue;
+      if (typeof animation.__ffBase !== "number") {
+        animation.pause();
+        animation.__ffBase = typeof animation.currentTime === "number" ? animation.currentTime : 0;
+        animation.__ffSeenAt = ${ms};
+      }
+      animation.pause();
+      animation.currentTime = animation.__ffBase + (${ms} - animation.__ffSeenAt);
+      count += 1;
+    } catch (error) {}
+  }
+  // 逼一次样式与布局，让上面的定位真正落到这一帧上
+  void document.documentElement.offsetHeight;
+  return count;
+})()`;
 
 const READY_SCRIPT = `Promise.all([
   document.fonts ? document.fonts.ready : Promise.resolve(),
@@ -292,9 +359,9 @@ export class ChromePage {
           if (navigated.errorText) throw new Error(`页面打不开（${navigated.errorText}）：${url}`);
           await loaded;
           await page.evaluate(READY_SCRIPT);
-          // 冻结时钟，并把加载期间已经跑了一段的 CSS 动画拨回起点
+          // 冻结时钟；再把加载期间已经跑了一段的动画全部暂停、拨回起点
           await connection.send("Emulation.setVirtualTimePolicy", { policy: "pause" });
-          await page.evaluate(RESET_ANIMATIONS);
+          await page.evaluate(FREEZE_ANIMATIONS);
         })(),
       ]);
       return page;
@@ -351,6 +418,14 @@ export class ChromePage {
     return this.evaluate<PageInfo>(INFO_SCRIPT);
   }
 
+  /**
+   * 把动画时间轴定位到 `ms`（暂停 + 设置播放头）。每帧截图前调用一次，
+   * 这样第 n 帧画的就一定是 `n / fps` 那一瞬间的画面，而不是"合成线程跑到了哪"。
+   */
+  async seek(ms: number): Promise<void> {
+    await this.evaluate(seekScript(Math.max(0, Math.round(ms))));
+  }
+
   /** 虚拟时间前进 ms 毫秒，等预算耗尽。 */
   async advance(ms: number): Promise<void> {
     const expired = this.connection.once("Emulation.virtualTimeBudgetExpired");
@@ -358,18 +433,33 @@ export class ChromePage {
     await expired;
   }
 
+  /**
+   * 截一帧。
+   *
+   * 正常从合成器表面取（`fromSurface`）。动画被暂停之后页面没有别的活动，合成器偶尔不给新帧，
+   * 这一路会一直等到超时——此时退回"渲染进程自己的画面"（`fromSurface: false`）：主线程上的
+   * 动画定位已经生效，取到的就是这一帧，不会让整次导出因为一次没出帧而失败。
+   */
   async screenshot(options: { quality?: number } = {}): Promise<Buffer> {
     const extra: Record<string, unknown> = {};
     if (process.env.FF_SHOT_OPTIMIZE === "1") extra.optimizeForSpeed = true;
-    if (process.env.FF_SHOT_FROM_SURFACE === "0") extra.fromSurface = false;
     if (process.env.FF_SHOT_NUDGE === "1") await this.evaluate("document.body ? document.body.offsetHeight : 0");
     if (process.env.FF_SHOT_NUDGE === "2") await this.connection.send("Page.bringToFront");
-    const shot = await this.connection.send<{ data: string }>("Page.captureScreenshot", {
-      format: "jpeg",
-      quality: options.quality ?? 95,
-      ...extra,
-    });
-    return Buffer.from(shot.data, "base64");
+    const capture = async (fromSurface: boolean): Promise<Buffer> => {
+      const shot = await this.connection.send<{ data: string }>(
+        "Page.captureScreenshot",
+        { format: "jpeg", quality: options.quality ?? 95, fromSurface, ...extra },
+        fromSurface ? SHOT_TIMEOUT_MS : CALL_TIMEOUT_MS,
+      );
+      return Buffer.from(shot.data, "base64");
+    };
+    if (process.env.FF_SHOT_FROM_SURFACE === "0") return capture(false);
+    try {
+      return await capture(true);
+    } catch (error) {
+      if (this.closed) throw error;
+      return capture(false);
+    }
   }
 
   async close(): Promise<void> {
