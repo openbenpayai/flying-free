@@ -693,7 +693,7 @@ test("选择卡：选中带 action 的选项 → 服务端推进阶段，且不�
   }
 });
 
-test("选择卡：不带 action 的选项不动阶段；阶段不对时 409 且选择保持挂起", async () => {
+test("选择卡：不带 action 的选项不动阶段；阶段已被另一个入口推进时，这张卡自动解掉（幂等）", async () => {
   const h = await startHarness([
     fauxAssistantMessage([
       fauxToolCall("ask_choice", {
@@ -729,17 +729,24 @@ test("选择卡：不带 action 的选项不动阶段；阶段不对时 409 且�
     await waitIdle(h.base, sessionId);
     assert.equal(await stageOf(h, projectId), "brief", "普通选项不推进阶段");
 
-    // 第二张卡在「简报」阶段又挂了 confirm_brief：先手动推进，再回答应该 409 且不解决
+    // 第二张卡在「简报」阶段又挂了 confirm_brief：从阶段条手动推进同一个决定，
+    // 这张卡要跟着解掉（模型不能一直等一张已经做完的卡），再点一次也不报错
     await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "再确认一次" } });
     const second = await pendingChoiceId(h, sessionId);
     assert.equal((await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "confirm_brief" } })).status, 200);
-    const wrong = await call(h.base, `/api/sessions/${sessionId}/choices/${second}`, {
+    await waitIdle(h.base, sessionId);
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    assert.ok(
+      !(snapshot.body.pendingChoices as string[]).includes(second),
+      "同一个决定已经从别的入口做完，这张卡不能还挂着（否则 agent 一直等、用户再点就 409）",
+    );
+    const again = await call(h.base, `/api/sessions/${sessionId}/choices/${second}`, {
       method: "POST",
       body: { selectedIds: ["ok"] },
     });
-    assert.equal(wrong.status, 409);
-    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
-    assert.ok((snapshot.body.pendingChoices as string[]).includes(second), "阶段不对时选择保持挂起，用户可以改选");
+    assert.equal(again.status, 200, "重复回答已经结束的选择是幂等的");
+    assert.equal(again.body.alreadyResolved, true);
+    assert.equal(await stageOf(h, projectId), "directions", "幂等重放不能把阶段再推一次");
   } finally {
     await h.close();
   }
@@ -785,6 +792,59 @@ test("选择卡：选中 select_draft:<id> → 写回 drafts.json 并推进到�
     assert.equal(drafts.selected, "A", "选稿要写回 drafts.json");
     const text = JSON.stringify((await call(h.base, `/api/sessions/${sessionId}`)).body.messages);
     assert.ok(!text.includes("我选方向 A"), "选择卡驱动的动作不再补 user 消息");
+  } finally {
+    await h.close();
+  }
+});
+
+test("选稿双入口：从右侧面板选定方向 → 推进阶段、解掉对话里那张卡，agent 不会卡在等待里", async () => {
+  const h = await startHarness([
+    fauxAssistantMessage("好的"),
+    fauxAssistantMessage([
+      fauxToolCall("ask_choice", {
+        question: "选哪个方向？",
+        options: [
+          { id: "a", label: "A 暖调叙事", action: "select_draft:A" },
+          { id: "b", label: "B 深色科技感", action: "select_draft:B" },
+        ],
+      }),
+    ]),
+    fauxAssistantMessage("好，按 A 开始生成"),
+  ]);
+  try {
+    const { projectId, sessionId, projectDir } = await startProjectSession(h);
+    await call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body: { type: "skip_brief" } });
+    await waitIdle(h.base, sessionId);
+    await writeFile(join(projectDir, "drafts.json"), JSON.stringify({ versions: [{ id: "A", name: "A" }, { id: "B", name: "B" }] }));
+
+    await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "给方向" } });
+    const toolCallId = await pendingChoiceId(h, sessionId);
+
+    // 用户没点对话里的卡，而是从右侧选稿面板选了 A
+    const picked = await call(h.base, `/api/sessions/${sessionId}/actions`, {
+      method: "POST",
+      body: { type: "select_draft", draftId: "A" },
+    });
+    assert.equal(picked.status, 200);
+    await waitIdle(h.base, sessionId);
+
+    assert.equal(await stageOf(h, projectId), "generate");
+    const snapshot = await call(h.base, `/api/sessions/${sessionId}`);
+    assert.ok(
+      !(snapshot.body.pendingChoices as string[]).includes(toolCallId),
+      "面板选完，对话里那张卡必须一起解掉，否则 agent 一直挂着等用户再选一次",
+    );
+    // 卡解掉之后 agent 应该收到"用户选了 A"并接着往下做
+    assert.match(JSON.stringify(snapshot.body.messages), /按 A 开始生成/, "agent 要能继续，而不是卡在等待里");
+
+    // 用户手快点到那张已经解掉的卡：幂等，不报错、不重复推进
+    const again = await call(h.base, `/api/sessions/${sessionId}/choices/${toolCallId}`, {
+      method: "POST",
+      body: { selectedIds: ["a"] },
+    });
+    assert.equal(again.status, 200);
+    assert.equal(again.body.alreadyResolved, true);
+    assert.equal(await stageOf(h, projectId), "generate");
   } finally {
     await h.close();
   }

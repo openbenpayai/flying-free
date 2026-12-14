@@ -93,6 +93,34 @@ class EventPump {
   }
 }
 
+/** 两个动作是不是"同一个决定"（选稿要比草稿 id）。 */
+const sameChoiceAction = (left: WorkflowAction, right: WorkflowAction): boolean => {
+  if (left.type !== right.type) return false;
+  if (left.type === "select_draft" && right.type === "select_draft") return left.draftId === right.draftId;
+  return true;
+};
+
+/**
+ * 挂起的选择卡里，哪些选项和这个动作是"同一个决定"。
+ *
+ * 选稿有两个入口：对话里的 `ask_choice` 卡、右侧选稿面板。面板把动作做完之后，
+ * 模型仍然在等那张卡——用户再点就是 409，而 agent 一直卡在等待里。
+ * 所以面板动作要先看有没有等价的卡：有就把它当成"用户选了那个选项"解掉。
+ */
+const matchingChoices = (session: Session, action: WorkflowAction): Array<{ toolCallId: string; optionId: string }> => {
+  const hits: Array<{ toolCallId: string; optionId: string }> = [];
+  for (const toolCallId of session.choices.pendingIds()) {
+    const pending = session.choices.requestOf(toolCallId);
+    if (!pending) continue;
+    const option = pending.options.find((candidate) => {
+      const parsed = parseChoiceAction(candidate.action);
+      return parsed !== undefined && sameChoiceAction(parsed, action);
+    });
+    if (option) hits.push({ toolCallId, optionId: option.id });
+  }
+  return hits;
+};
+
 export const registerSessions = (app: Hono, ctx: RouteContext, hub: WorkflowHub): void => {
   const { registry, models, skills, projectsRoot, settingsStore, syncEndpoints, resolveModel, appKeysFile } = ctx;
 
@@ -272,7 +300,8 @@ export const registerSessions = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
       const body = (await c.req.json()) as { selectedIds?: string[]; cancel?: boolean };
       const toolCallId = c.req.param("toolCallId");
       const pending = session.choices.requestOf(toolCallId);
-      if (!pending) return json({ error: "这个选择已经结束或不存在" }, 409);
+      // 已经结束的选择按幂等处理：另一个入口（选稿面板）可能刚把这个决定做掉并解掉了这张卡
+      if (!pending) return json({ ok: true, alreadyResolved: true });
 
       if (!body.cancel) {
         // 选项上挂了阶段动作的：先执行动作（阶段不对就 409，选择保持挂起，用户可以改选别的）
@@ -311,8 +340,11 @@ export const registerSessions = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
   const runWorkflowAction = async (session: Session, action: WorkflowAction): Promise<Response> => {
     const binding = hub.bindingOf(session);
     if (!binding) return json({ error: "会话没有挂接阶段状态机" }, 500);
+    // 同一张卡也在等这个决定：由卡来告诉模型（工具结果里就有），不再补一条 user 消息
+    const waiting = matchingChoices(session, action);
     try {
       const result = await binding.runAction(action, {
+        ...(waiting.length > 0 ? { silent: true } : {}),
         // 选稿同时写回 drafts.json（agent 下一轮读它）；没有草稿就不迁移
         ...(action.type === "select_draft"
           ? {
@@ -324,6 +356,7 @@ export const registerSessions = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
             }
           : {}),
       });
+      for (const { toolCallId, optionId } of waiting) session.choices.resolve(toolCallId, { selectedIds: [optionId] });
       return json({ ok: true, stage: result.stage, transition: result.transition });
     } catch (error) {
       if (error instanceof WorkflowError) return json({ error: error.message }, error.status as 400);
