@@ -19,7 +19,9 @@ const CALL_TIMEOUT_MS = Number(process.env.FF_CDP_TIMEOUT_MS ?? 30_000);
 /** 页面报错只留前 N 条：自检要的是"有没有、第一条是什么"，不是完整日志。 */
 const MAX_PAGE_ERRORS = 20;
 /** 单帧截图等合成器的时间：正常几毫秒；超了就换一条取图路径，别让整次导出卡死在这里。 */
-const SHOT_TIMEOUT_MS = Number(process.env.FF_SHOT_TIMEOUT_MS ?? 10_000);
+const SHOT_TIMEOUT_MS = Number(process.env.FF_SHOT_TIMEOUT_MS ?? 3_000);
+/** 截图取不到新帧时推进的虚拟时间：极小一点，只为了逼一次 BeginFrame（对 JS 时钟的影响可忽略）。 */
+const SHOT_NUDGE_MS = 0.5;
 
 export interface PageInfo {
   /** 页面实现了 `window.__ff.meta` 时给出（render-design §3） */
@@ -445,28 +447,38 @@ export class ChromePage {
     if (process.env.FF_SHOT_OPTIMIZE === "1") extra.optimizeForSpeed = true;
     if (process.env.FF_SHOT_NUDGE === "1") await this.evaluate("document.body ? document.body.offsetHeight : 0");
     if (process.env.FF_SHOT_NUDGE === "2") await this.connection.send("Page.bringToFront");
-    const capture = async (fromSurface: boolean): Promise<Buffer> => {
+    const capture = async (fromSurface: boolean, timeoutMs: number): Promise<Buffer> => {
       const shot = await this.connection.send<{ data: string }>(
         "Page.captureScreenshot",
         { format: "jpeg", quality: options.quality ?? 95, fromSurface, ...extra },
-        fromSurface ? SHOT_TIMEOUT_MS : CALL_TIMEOUT_MS,
+        timeoutMs,
       );
       return Buffer.from(shot.data, "base64");
     };
-    if (process.env.FF_SHOT_FROM_SURFACE === "0") return capture(false);
+    if (process.env.FF_SHOT_FROM_SURFACE === "0") return capture(false, CALL_TIMEOUT_MS);
     try {
-      return await capture(true);
+      return await capture(true, SHOT_TIMEOUT_MS);
     } catch (error) {
       if (this.closed) throw error;
-      return capture(false);
     }
+    // 合成器没给新帧（动画全暂停时页面可能彻底静下来）：推进极小一步逼一次 BeginFrame，再取一次
+    await this.advance(SHOT_NUDGE_MS).catch(() => undefined);
+    try {
+      return await capture(true, SHOT_TIMEOUT_MS);
+    } catch (error) {
+      if (this.closed) throw error;
+    }
+    return capture(false, CALL_TIMEOUT_MS);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.connection.close();
-    this.process.kill();
+    // 一次性实例：直接 SIGKILL。SIGTERM 偶尔会让 Chrome 卡住不退，子进程的管道就一直吊着事件循环，
+    // 整个测试进程（或桌面端）永远退不出去。unref 再兜一层：真卡住了也不拦着进程退出。
+    this.process.kill("SIGKILL");
+    this.process.unref?.();
     await new Promise((resolve) => setTimeout(resolve, 50));
     rmSync(this.profile, { recursive: true, force: true });
   }
