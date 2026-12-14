@@ -3,7 +3,7 @@
  */
 import { useEffect, useRef, type JSX } from "react";
 import { IconClose } from "../../common/icons.tsx";
-import { projectFileUrl } from "../../store/api.ts";
+import { previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
@@ -22,6 +22,7 @@ export const ZoomModal = (): JSX.Element => {
   const video = useStudioStore((state) => state.project?.video ?? null);
   const pageVersion = useStudioStore((state) => state.project?.pageVersion ?? null);
   const videoVersion = useStudioStore((state) => state.project?.videoVersion ?? null);
+  const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -74,7 +75,12 @@ export const ZoomModal = (): JSX.Element => {
   const isVideo = target?.kind === "video";
   // 和主画布同一套版本戳：文件改过，放大视图也跟着换内容
   const version = isVideo ? videoVersion : pageVersion;
-  const src = projectId && target ? projectFileUrl(projectId, target.path, false, version) : "";
+  const src =
+    projectId && target
+      ? previewBase
+        ? previewFileUrl(previewBase, target.path, version)
+        : projectFileUrl(projectId, target.path, false, version)
+      : "";
 
   return (
     <div className={`modal${open ? " is-open" : ""}`} id="modal" role="dialog" aria-modal="true" aria-label="放大预览">

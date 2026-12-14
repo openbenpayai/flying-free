@@ -22,7 +22,7 @@ import {
 import { HttpError } from "../registry.ts";
 
 export const registerProjects = (app: Hono, ctx: RouteContext): void => {
-  const { settingsStore, projectsRoot, runningProjects, requireWorkCwd, requireProject } = ctx;
+  const { settingsStore, projectsRoot, runningProjects, requireWorkCwd, requireProject, previewBase } = ctx;
 
   app.get("/api/projects", async (c) => {
     try {
@@ -68,6 +68,7 @@ export const registerProjects = (app: Hono, ctx: RouteContext): void => {
       const snapshot = await readProjectSnapshot(workCwd, id, {
         sessionsRoot: projectsRoot,
         running: runningProjects(),
+        previewBase,
       });
       if (!snapshot) throw new HttpError(404, `项目不存在：${id}`);
       return json(snapshot);

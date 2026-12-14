@@ -3,7 +3,7 @@
  * 以及各接口的路径与请求体（含项目 / 设置 / 密钥）。
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { api, ApiError, projectFileUrl, setUnauthorizedHandler } from "./api.ts";
+import { api, ApiError, previewFileUrl, projectFileUrl, setUnauthorizedHandler } from "./api.ts";
 import { setToken } from "./token.ts";
 import { json, stubFetch } from "../test/helpers.ts";
 
@@ -143,9 +143,19 @@ describe("api", () => {
     expect(bodyOf("DELETE", "/api/endpoints/deepseek")).toBe(null);
   });
 
-  test("projectFileUrl：逐段编码路径，可带下载参数", () => {
+  test("projectFileUrl：逐段编码路径，可带下载参数与版本戳", () => {
     expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html");
     expect(projectFileUrl("p 1", "drafts/a b.html", true)).toBe("/api/projects/p%201/raw/drafts/a%20b.html?download=1");
+    expect(projectFileUrl("p1", "index.html", false, "1000-120")).toBe(
+      "/api/projects/p1/raw/index.html?v=1000-120",
+    );
+  });
+
+  test("previewFileUrl：拼在预览前缀后面，相对资源才能继承凭据", () => {
+    expect(previewFileUrl("/preview/k1/p1", "index.html")).toBe("/preview/k1/p1/index.html");
+    expect(previewFileUrl("/preview/k1/p1", "drafts/a b.html", "1000-120")).toBe(
+      "/preview/k1/p1/drafts/a%20b.html?v=1000-120",
+    );
   });
 
   test("有令牌：fetch 带请求头；iframe / 播放器 / 下载的 URL 带 ?token=", async () => {

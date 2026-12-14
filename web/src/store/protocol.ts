@@ -302,6 +302,11 @@ export interface ProjectSnapshot {
   /** 页面 / 成片的版本戳（修改时间-字节数，没有文件为 null）：预览据此决定是否重新加载 */
   pageVersion: string | null;
   videoVersion: string | null;
+  /**
+   * 预览地址前缀 `/preview/<key>/<projectId>`：iframe 用它拼地址，
+   * 页面里的相对路径（CSS / 图片）会继承前缀，不会因为缺令牌 401。
+   */
+  previewBase: string | null;
 }
 
 /* ───────── 设置（服务端 `src/server/settings.ts` 的前端镜像）───────── */

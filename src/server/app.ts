@@ -34,6 +34,7 @@ import { HttpError, SessionRegistry } from "./registry.ts";
 import { registerAssets } from "./routes/assets.ts";
 import { registerBootstrap } from "./routes/bootstrap.ts";
 import { registerEndpoints } from "./routes/endpoints.ts";
+import { registerPreview } from "./preview.ts";
 import { registerProjects } from "./routes/projects.ts";
 import { registerSessions } from "./routes/sessions.ts";
 import { registerSettings } from "./routes/settings.ts";
@@ -59,6 +60,8 @@ export const createApp = (options: CreateAppOptions): Hono => {
   registerProjects(app, ctx);
   registerAssets(app, ctx);
   registerSessions(app, ctx, createWorkflowHub(ctx));
+  // 预览通道（只读、凭据在路径里）：必须在静态资源之前，否则会被 SPA 兜底吃掉
+  registerPreview(app, ctx);
   // 静态资源排在 API 之后
   registerStatic(app, options.webDist === undefined ? WEB_DIST : options.webDist);
   return app;

@@ -139,6 +139,7 @@ export const projectSnapshot = (patch: Partial<ProjectSnapshot> = {}): ProjectSn
   video: null,
   pageVersion: null,
   videoVersion: null,
+  previewBase: null,
   ...patch,
 });
 

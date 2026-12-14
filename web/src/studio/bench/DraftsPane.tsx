@@ -3,7 +3,7 @@
  * 草稿缩略图直接用 iframe 渲染项目里真实的 `drafts/<id>.html`（没有就显示占位）。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
-import { projectFileUrl } from "../../store/api.ts";
+import { previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import type { DraftVersion } from "../../store/protocol.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -60,6 +60,7 @@ const letterOf = (version: DraftVersion, index: number): string =>
 
 export const DraftsPane = (): JSX.Element => {
   const projectId = useStudioStore((state) => state.project?.project.id ?? null);
+  const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
   const drafts = useStudioStore((state) => state.project?.drafts ?? null);
   const loading = useStudioStore((state) => state.loading);
   const selectDraft = useStudioStore((state) => state.selectDraft);
@@ -141,7 +142,14 @@ export const DraftsPane = (): JSX.Element => {
             key={version.id}
           >
             <div className="draft-shot">
-              <DraftShot src={projectFileUrl(projectId, draftPath(version))} name={version.name} />
+              <DraftShot
+                src={
+                  previewBase
+                    ? previewFileUrl(previewBase, draftPath(version))
+                    : projectFileUrl(projectId, draftPath(version))
+                }
+                name={version.name}
+              />
               {isPicked ? <span className="badge">已选</span> : version.recommended ? <span className="badge">推荐</span> : null}
               <span className="letter">{letterOf(version, index)}</span>
             </div>

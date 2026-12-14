@@ -24,7 +24,11 @@ export const registerBootstrap = (app: Hono, ctx: RouteContext): void => {
           ? listProjects(settings.workCwd, { sessionsRoot: projectsRoot, running })
           : Promise.resolve<ProjectSummary[]>([]),
         settings.workCwd && settings.projectId && isProjectId(settings.projectId)
-          ? readProjectSnapshot(settings.workCwd, settings.projectId, { sessionsRoot: projectsRoot, running })
+          ? readProjectSnapshot(settings.workCwd, settings.projectId, {
+              sessionsRoot: projectsRoot,
+              running,
+              previewBase: ctx.previewBase,
+            })
           : Promise.resolve<ProjectSnapshot | null>(null),
         availableModels(),
         endpointSummaries(settings),

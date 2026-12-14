@@ -122,6 +122,18 @@ export const projectFileUrl = (projectId: string, path: string, download = false
   );
 };
 
+/**
+ * 预览地址：`<previewBase>/<path>?v=<版本>`（见服务端 `preview.ts`）。
+ * 页面里的相对路径会继承 `previewBase`，所以 CSS / 图片 / 音频都能带着凭据加载。
+ */
+export const previewFileUrl = (base: string, path: string, version?: string | null): string => {
+  const url = `${base}/${path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+  return version ? `${url}?v=${encodeURIComponent(version)}` : url;
+};
+
 export const api = {
   /* ───────── 会话 ───────── */
 

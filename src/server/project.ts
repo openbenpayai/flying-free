@@ -702,12 +702,22 @@ export interface ProjectSnapshot {
    */
   pageVersion: string | null;
   videoVersion: string | null;
+  /**
+   * 预览地址前缀 `/preview/<key>/<projectId>`（见 `preview.ts`）。
+   * 画布 iframe 用它拼地址：页面里的相对路径（CSS / 图片 / 音频）会继承这段前缀，才不会 401。
+   */
+  previewBase: string | null;
 }
 
 export const readProjectSnapshot = async (
   workCwd: string,
   projectId: string,
-  options: { sessionsRoot: string; running?: ReadonlySet<string> },
+  options: {
+    sessionsRoot: string;
+    running?: ReadonlySet<string>;
+    /** 预览地址前缀（服务端按项目算）；不给就是 null，前端退回带令牌的 raw 地址 */
+    previewBase?: (projectId: string) => string;
+  },
 ): Promise<ProjectSnapshot | null> => {
   const dir = projectDirOf(workCwd, projectId);
   if (!(await exists(dir))) return null;
@@ -745,5 +755,6 @@ export const readProjectSnapshot = async (
     video: video ? "index.mp4" : null,
     pageVersion: pageStamp,
     videoVersion: videoStamp,
+    previewBase: options.previewBase?.(projectId) ?? null,
   };
 };

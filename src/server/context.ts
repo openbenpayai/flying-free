@@ -19,6 +19,7 @@ import type { Api, Model, MutableModels } from "../agent/types.ts";
 import { preflight, type PreflightResult } from "../render/deps.ts";
 import type { EndpointInfo } from "./api-types.ts";
 import type { GuardOptions } from "./guard.ts";
+import { createPreviewSecret, previewBaseOf } from "./preview.ts";
 import { isProjectId, projectDirOf } from "./project.ts";
 import { HttpError, type SessionRegistry, type SessionRegistryOptions } from "./registry.ts";
 import { defaultAppKeysFile, maskSecret, SettingsStore, type AppSettings } from "./settings.ts";
@@ -83,6 +84,10 @@ export interface RouteContext {
   availableModels: () => Promise<ModelInfo[]>;
   /** 端点列表 + 每个端点的密钥状态（只回 `set` + 末四位） */
   endpointSummaries: (settings: AppSettings) => Promise<EndpointInfo[]>;
+  /** 预览通道的进程密钥（见 `preview.ts`）；不落盘、不外传 */
+  previewSecret: string;
+  /** 某个项目的预览地址前缀：`/preview/<key>/<projectId>`（相对路径会继承它） */
+  previewBase: (projectId: string) => string;
 }
 
 /**
@@ -118,6 +123,8 @@ export const createRouteContext = (options: CreateAppOptions): RouteContext => {
   const renderDeps = preflight();
   const injectedEndpoint = options.customEndpoint;
   const syncEndpoints = createEndpointSync(models, injectedEndpoint?.id);
+  // 预览通道的密钥：跟着访问令牌走，没配令牌就用进程内随机值（key 仍然不可猜）
+  const previewSecret = createPreviewSecret(options.security?.token);
 
   const runningProjects = (): Set<string> => {
     const ids = new Set<string>();
@@ -174,5 +181,7 @@ export const createRouteContext = (options: CreateAppOptions): RouteContext => {
     requireProject,
     availableModels,
     endpointSummaries,
+    previewSecret,
+    previewBase: (projectId: string) => previewBaseOf(previewSecret, projectId),
   };
 };

@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { IconCanvasEmpty, IconExpand, IconRefresh } from "../../common/icons.tsx";
-import { projectFileUrl } from "../../store/api.ts";
+import { previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
@@ -40,6 +40,7 @@ export const PreviewStage = (): JSX.Element => {
   const video = useStudioStore((state) => state.project?.video ?? null);
   const pageVersion = useStudioStore((state) => state.project?.pageVersion ?? null);
   const videoVersion = useStudioStore((state) => state.project?.videoVersion ?? null);
+  const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
   const loading = useStudioStore((state) => state.loading);
 
   const canvasMode = useUiStore((state) => state.canvasMode);
@@ -110,7 +111,13 @@ export const PreviewStage = (): JSX.Element => {
   const version = isVideo ? videoVersion : target?.kind === "page" ? pageVersion : null;
   // 没有版本戳（旧快照 / 草稿）时不加参数，保持 URL 干净；手动刷新仍然要换 URL 才能强制重载
   const stamp = version !== null ? `${version}:${reloadTick}` : reloadTick > 0 ? `r${reloadTick}` : null;
-  const src = projectId && target ? projectFileUrl(projectId, target.path, false, stamp) : "";
+  // 优先走预览通道：页面里的相对资源会继承前缀，不会缺令牌 401（旧快照退回 raw + 令牌）
+  const src =
+    projectId && target
+      ? previewBase
+        ? previewFileUrl(previewBase, target.path, stamp)
+        : projectFileUrl(projectId, target.path, false, stamp)
+      : "";
   const hasPage = page !== null;
   const hasVideo = video !== null;
 

@@ -175,6 +175,15 @@ describe("PreviewStage", () => {
     expect(document.getElementById("previewStatus")).toHaveTextContent("更新中…");
   });
 
+  test("有 previewBase 时走预览通道：页面里的相对资源才带着凭据", () => {
+    setProject({ page: "index.html", pageVersion: "1000-120", previewBase: "/preview/k1/p1" });
+    render(<PreviewStage />);
+    expect(document.getElementById("previewFrame")).toHaveAttribute(
+      "src",
+      "/preview/k1/p1/index.html?v=1000-120%3A0",
+    );
+  });
+
   test("成片版本变了：<video> 地址也换", () => {
     setProject({ video: "index.mp4", videoVersion: "5000-900" });
     render(<PreviewStage />);
