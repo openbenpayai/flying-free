@@ -224,7 +224,7 @@ test("actions：set_stage 换阶段指令，compact 追加摘要", async () => {
   }
 });
 
-test("ask_choice：SSE 收到 choice_requested，REST 回答后工具继续；重复回答 409", async () => {
+test("ask_choice：SSE 收到 choice_requested，REST 回答后工具继续；重复回答幂等", async () => {
   const server = await startTestServer([
     fauxAssistantMessage([
       fauxToolCall("ask_choice", {
@@ -250,10 +250,10 @@ test("ask_choice：SSE 收到 choice_requested，REST 回答后工具继续；�
 
     const answered = await post(server.base, `/api/sessions/${id}/choices/${toolCallId}`, { selectedIds: ["b"] });
     assert.equal(answered.status, 200);
-    assert.equal(
-      (await post(server.base, `/api/sessions/${id}/choices/${toolCallId}`, { selectedIds: ["b"] })).status,
-      409,
-    );
+    // 重复回答是幂等的：另一个入口（选稿面板）可能刚把这个决定做掉并解掉了这张卡
+    const again = await post(server.base, `/api/sessions/${id}/choices/${toolCallId}`, { selectedIds: ["b"] });
+    assert.equal(again.status, 200);
+    assert.equal(((await again.json()) as { alreadyResolved?: boolean }).alreadyResolved, true);
 
     assert.ok(await stream.waitFor((frame) => frame.data.includes('"run_end"')));
     await stream.stop();
