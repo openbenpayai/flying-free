@@ -14,6 +14,7 @@ import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 import { formatAttachmentBlock } from "./attachments.ts";
+import { clearComposerDraft, loadComposerDraft, saveComposerDraft } from "./draftStore.ts";
 
 const PLACEHOLDER_ENTER = "描述你想生成的网页，例如：做一页咖啡新品上市落地页，首屏要有价格和预约按钮…";
 const PLACEHOLDER_CTRL = "描述你想生成的网页…（Ctrl/Cmd + Enter 发送）";
@@ -52,7 +53,8 @@ export const Composer = (): JSX.Element => {
   const draftPrompt = useUiStore((state) => state.draftPrompt);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
 
-  const [text, setText] = useState("");
+  // 挂载时恢复上次没发出去的内容（刷新 / 崩溃 / 发送失败都不该让用户白写）
+  const [text, setText] = useState(() => loadComposerDraft());
   const [menuOpen, setMenuOpen] = useState(false);
   const [attachments, setAttachments] = useState<UploadedAsset[]>([]);
   /** 草稿态选中的文件：还没有项目可传，发送时再上传 */
@@ -91,6 +93,11 @@ export const Composer = (): JSX.Element => {
 
   const [sending, setSending] = useState(false);
 
+  // 边写边存：真发出去之后才清（见 submit）
+  useEffect(() => {
+    saveComposerDraft(text);
+  }, [text]);
+
   /** 上传选中的文件；还没有项目（草稿态）时先留在本地，发送时随新项目一起上传。 */
   const pickFiles = async (files: FileList | null): Promise<void> => {
     if (!files || files.length === 0) return;
@@ -113,18 +120,32 @@ export const Composer = (): JSX.Element => {
     }
   };
 
+  /** 发送失败时把内容原样还给用户：宁可多留一次，也不能让十分钟写的东西消失。 */
+  const restore = (draft: string, files: UploadedAsset[], waiting: File[]): void => {
+    setText(draft);
+    setAttachments(files);
+    setPendingFiles(waiting);
+  };
+
   const submit = (): void => {
     if (running) {
       void abort();
       return;
     }
     if (!canSend || sending) return;
+    // 没配模型：先带用户去配置，输入留着（这一步失败最不该吃掉内容）
+    if (models.length === 0) {
+      showToast("还没有可用的模型，先加一个 LLM 端点");
+      openSettings("models");
+      return;
+    }
     const trimmed = text.trim();
     // 附件只把路径告诉模型：文件已经在项目里，agent 用 list_dir / read_file 就能看到。
     const body = [trimmed, formatAttachmentBlock(attachments.map((asset) => asset.path))]
       .filter((part) => part !== "")
       .join("\n\n");
     const pending = pendingFiles;
+    const sentAttachments = attachments;
     setText("");
     setAttachments([]);
     setPendingFiles([]);
@@ -132,7 +153,7 @@ export const Composer = (): JSX.Element => {
     if (sessionId === null) {
       // 项目标题取首条输入的首行，避免多行长文本把标题撑爆。
       const title = (trimmed.split("\n").map((line) => line.trim()).find(Boolean)
-        ?? attachments[0]?.name
+        ?? sentAttachments[0]?.name
         ?? pending[0]?.name
         ?? "未命名项目").slice(0, 60);
       setSending(true);
@@ -140,6 +161,9 @@ export const Composer = (): JSX.Element => {
         try {
           const projectId = await materializeProject(title);
           await boot({ sessionId: null, projectId });
+          // boot 把错误吞进 bootError（后端没连上 / 没模型）：这里必须当成失败，把内容还回去
+          const booted = useSessionStore.getState();
+          if (booted.sessionId === null) throw new Error(booted.bootError ?? "会话没有建起来");
           // 草稿态攒下的文件：项目建好后再上传（传进**新**项目），再把路径补进消息。
           let finalBody = body;
           if (pending.length > 0) {
@@ -149,19 +173,21 @@ export const Composer = (): JSX.Element => {
               .filter((part) => part !== "")
               .join("\n\n");
           }
-          await send(finalBody);
+          if (!(await send(finalBody))) throw new Error("消息没有发出去");
+          clearComposerDraft();
         } catch (error) {
+          restore(trimmed, sentAttachments, pending);
           showToast(error instanceof Error ? error.message : "创建项目失败");
-          setText(trimmed);
-          setAttachments(attachments);
-          setPendingFiles(pending);
         } finally {
           setSending(false);
         }
       })();
       return;
     }
-    void send(body);
+    void send(body).then((ok) => {
+      if (ok) clearComposerDraft();
+      else restore(trimmed, sentAttachments, pending);
+    });
   };
 
   return (

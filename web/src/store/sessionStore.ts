@@ -52,7 +52,8 @@ export interface SessionStore extends SessionViewState {
   startDraft: () => void;
   /** 手动重连 + 全量对账 */
   reconcile: () => Promise<void>;
-  send: (text: string, policy?: "steer" | "followUp") => Promise<void>;
+  /** 返回 true = 已经交给服务端；false = 没发出去（输入台据此决定要不要把内容还给用户） */
+  send: (text: string, policy?: "steer" | "followUp") => Promise<boolean>;
   abort: () => Promise<void>;
   answerChoice: (toolCallId: string, selectedIds: string[]) => Promise<void>;
   cancelChoice: (toolCallId: string) => Promise<void>;
@@ -244,10 +245,11 @@ export const useSessionStore = create<SessionStore>((set, get) => {
     send: async (text, policy = "followUp") => {
       const id = get().sessionId;
       const trimmed = text.trim();
-      if (!id || trimmed.length === 0) return;
+      if (!id || trimmed.length === 0) return false;
       set((state) => appendOptimisticUser(state, trimmed));
       try {
         await api.sendMessage(id, trimmed, policy);
+        return true;
       } catch (error) {
         // 明确被拒（4xx/5xx）：丢弃 + Toast；结果不明（网络层）：标"未确认"，等用户手动重试
         const status = error instanceof ApiError ? error.status : 0;
@@ -261,6 +263,7 @@ export const useSessionStore = create<SessionStore>((set, get) => {
           }));
           set({ toast: error instanceof Error ? error.message : "发送失败" });
         }
+        return false;
       }
     },
 

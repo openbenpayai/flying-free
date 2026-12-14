@@ -31,6 +31,8 @@ const seedModels = (patch: Record<string, unknown> = {}): void => {
 
 describe("Composer", () => {
   beforeEach(() => {
+    // 真机上模型来自 bootstrap；这些用例测的是发送链路，所以默认给一份可用的模型目录
+    seedModels();
     connectSession();
     stubFetch(() => json({ ok: true, running: true }));
   });
@@ -92,6 +94,66 @@ describe("Composer", () => {
     const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
     expect(call).toBeDefined();
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ text: "做一页落地页", policy: "followUp" });
+  });
+
+  test("没配模型：点生成先引导去配置，输入内容留在框里", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings() as never, models: [], loading: false, drafting: true });
+      useUiStore.setState({ settingsOpen: false });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    render(<Composer />);
+
+    await user.type(textarea(), "做一页咖啡落地页");
+    await user.click(sendButton());
+
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+    expect(useUiStore.getState().settingsTab).toBe("models");
+    expect(textarea().value).toBe("做一页咖啡落地页");
+    expect(useStudioStore.getState().toast).toMatch(/还没有可用的模型/);
+  });
+
+  test("首次生成失败（会话没建起来）：输入原样留在框里，不会丢", async () => {
+    const user = userEvent.setup();
+    act(() => {
+      useStudioStore.setState({ settings: settings() as never, drafting: true, project: null, projects: [], loading: false });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") return json(projectSnapshot({ project: { id: "p-new" } }));
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      // 没有可用模型：建会话被服务端拒掉
+      if (String(url) === "/api/sessions") return json({ error: "没有可用模型；先在设置 › 模型 里加一个 LLM 端点" }, 400);
+      return json({ ok: true });
+    });
+    render(<Composer />);
+
+    const demand = "做一页咖啡新品落地页\n首屏要有价格和预约按钮";
+    await user.type(textarea(), demand);
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(textarea().value).toBe(demand));
+    expect(useStudioStore.getState().toast).toMatch(/没有可用模型/);
+    expect(window.localStorage.getItem("flying-free:composer-draft")).toBe(demand);
+  });
+
+  test("刷新页面后没发出去的内容还在（本地草稿）", () => {
+    window.localStorage.setItem("flying-free:composer-draft", "写了一半的需求");
+    render(<Composer />);
+    expect(textarea().value).toBe("写了一半的需求");
+    window.localStorage.removeItem("flying-free:composer-draft");
+  });
+
+  test("发送成功后本地草稿清掉（不会下次又冒出来）", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "发出去的需求");
+    expect(window.localStorage.getItem("flying-free:composer-draft")).toBe("发出去的需求");
+    await user.click(sendButton());
+    await vi.waitFor(() => expect(window.localStorage.getItem("flying-free:composer-draft")).toBe(null));
   });
 
   test("Shift + Enter 只换行，不发送", async () => {
