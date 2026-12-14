@@ -7,7 +7,7 @@
  * `list_dir` / `read_file` 就能看到。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
-import { IconChevronDown, IconClose, IconCpu, IconPaperclip, IconSpark, IconStop } from "../../common/icons.tsx";
+import { IconCheck, IconChevronDown, IconClose, IconCpu, IconPaperclip, IconSpark, IconStop } from "../../common/icons.tsx";
 import { api } from "../../store/api.ts";
 import type { UploadedAsset } from "../../store/protocol.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -245,7 +245,16 @@ export const Composer = (): JSX.Element => {
         />
         <div className="composer-foot">
           <div className="composer-tools">
-            <div className="model-menu" ref={menuRef}>
+            <div
+              className="model-menu"
+              ref={menuRef}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && menuOpen) {
+                  event.stopPropagation();
+                  setMenuOpen(false);
+                }
+              }}
+            >
               <button
                 className="model-pill"
                 id="modelBtn"
@@ -281,6 +290,7 @@ export const Composer = (): JSX.Element => {
                       return (
                         <button
                           key={`${model.provider}:${model.id}`}
+                          type="button"
                           role="option"
                           aria-selected={selected}
                           className={selected ? "is-active" : undefined}
@@ -291,8 +301,11 @@ export const Composer = (): JSX.Element => {
                               .catch((error: unknown) => showToast(error instanceof Error ? error.message : "切换失败"));
                           }}
                         >
-                          <b>{model.name}</b>
-                          <span>{model.providerName}</span>
+                          <span className="model-item-main">
+                            <b>{model.name}</b>
+                            <span>{model.providerName}</span>
+                          </span>
+                          {selected ? <IconCheck size={14} className="model-item-check" /> : null}
                         </button>
                       );
                     })

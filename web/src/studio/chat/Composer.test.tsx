@@ -239,6 +239,17 @@ describe("Composer", () => {
     expect(useStudioStore.getState().toast).toBe("默认模型：GPT-5");
   });
 
+  test("模型菜单按 Esc 关掉", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+
+    await user.click(document.getElementById("modelBtn") as HTMLButtonElement);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+  });
+
   test("没有可用模型：提示去配置模型", async () => {
     const user = userEvent.setup();
     seedModels({ models: [] });
