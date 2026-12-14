@@ -197,11 +197,13 @@ const FREEZE_ANIMATIONS = `(() => {
   }
   // 保活：动画全暂停之后合成器彻底静下来，Page.captureScreenshot 会一直等不到新帧。
   // 放一个视口外、不可见的无限动画让合成器持续出帧——不影响画面，也不参与 seek。
+  // 挂在 <html> 上而不是 <body>：作品页面常用 body 的子元素选择器（如 :last-child），
+  // 往 body 里塞一个节点会改变它们的匹配结果。
   try {
     const keep = document.createElement("div");
     keep.setAttribute("data-ff-keepalive", "1");
     keep.style.cssText = "position:fixed;left:-4px;top:-4px;width:1px;height:1px;background:#000;pointer-events:none";
-    (document.body || document.documentElement).appendChild(keep);
+    document.documentElement.appendChild(keep);
     keep.animate([{ transform: "translateX(0px)" }, { transform: "translateX(1px)" }], {
       duration: 1e9,
       iterations: Infinity,
@@ -438,9 +440,11 @@ export class ChromePage {
   /**
    * 截一帧。
    *
-   * 正常从合成器表面取（`fromSurface`）。动画被暂停之后页面没有别的活动，合成器偶尔不给新帧，
-   * 这一路会一直等到超时——此时退回"渲染进程自己的画面"（`fromSurface: false`）：主线程上的
-   * 动画定位已经生效，取到的就是这一帧，不会让整次导出因为一次没出帧而失败。
+   * 从合成器表面取（`fromSurface`）。动画被暂停之后页面可能彻底静下来，合成器偶尔不给新帧，
+   * 这一路会一直等到超时——此时推进极小一步虚拟时间逼一次 BeginFrame 再取。
+   *
+   * **不用 `fromSurface: false` 兜底**：它按 2 倍尺寸取图（640×360 的视口出来是 1280×720），
+   * 混进成片会静默产出错误分辨率，比失败更糟。实在取不到帧就如实报错。
    */
   async screenshot(options: { quality?: number } = {}): Promise<Buffer> {
     const extra: Record<string, unknown> = {};
@@ -455,20 +459,16 @@ export class ChromePage {
       );
       return Buffer.from(shot.data, "base64");
     };
+    // 调试开关：直接走渲染进程画面（注意它按 2 倍尺寸取图，只适合排查，不要用于正常导出）
     if (process.env.FF_SHOT_FROM_SURFACE === "0") return capture(false, CALL_TIMEOUT_MS);
     try {
       return await capture(true, SHOT_TIMEOUT_MS);
     } catch (error) {
       if (this.closed) throw error;
     }
-    // 合成器没给新帧（动画全暂停时页面可能彻底静下来）：推进极小一步逼一次 BeginFrame，再取一次
+    // 合成器没给新帧：推进极小一步逼一次 BeginFrame，再取一次
     await this.advance(SHOT_NUDGE_MS).catch(() => undefined);
-    try {
-      return await capture(true, SHOT_TIMEOUT_MS);
-    } catch (error) {
-      if (this.closed) throw error;
-    }
-    return capture(false, CALL_TIMEOUT_MS);
+    return capture(true, SHOT_TIMEOUT_MS);
   }
 
   async close(): Promise<void> {

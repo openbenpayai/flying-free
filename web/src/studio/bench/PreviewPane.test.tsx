@@ -118,6 +118,24 @@ describe("PreviewStage", () => {
     expect(useUiStore.getState().modalOpen).toBe(true);
   });
 
+  test("草稿页改过（文件戳变了）：草稿预览重新加载", () => {
+    const files = (mtime: number) => [{ path: "drafts/b.html", name: "b.html", type: "file" as const, bytes: 20, mtime }];
+    setProject({ page: "index.html", files: files(1000) });
+    act(() => {
+      useUiStore.getState().setCanvas({ kind: "draft", draftId: "b", path: "drafts/b.html" });
+    });
+    render(<PreviewStage />);
+    const before = document.getElementById("previewFrame")?.getAttribute("src");
+    expect(before).toBe("/api/projects/p1/raw/drafts/b.html?v=1000-20%3A0");
+
+    act(() => {
+      useStudioStore.setState({ project: projectSnapshot({ page: "index.html", files: files(2000) }) as never });
+    });
+    expect(document.getElementById("previewFrame")?.getAttribute("src")).toBe(
+      "/api/projects/p1/raw/drafts/b.html?v=2000-20%3A0",
+    );
+  });
+
   test("草稿预览：标题带字母，iframe 指向草稿文件", () => {
     setProject({ page: "index.html" });
     act(() => {

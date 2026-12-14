@@ -134,6 +134,15 @@ export const previewFileUrl = (base: string, path: string, version?: string | nu
   return version ? `${url}?v=${encodeURIComponent(version)}` : url;
 };
 
+/**
+ * 快照里某个文件的版本戳（mtime + 字节数）。草稿页没有单独的版本字段，
+ * 用它来判断"这个 drafts/a.html 换过没有"，换过才重新加载缩略图。
+ */
+export const fileStampOf = (files: readonly { path: string; mtime: number; bytes?: number }[], path: string): string | null => {
+  const hit = files.find((file) => file.path === path);
+  return hit ? `${Math.round(hit.mtime)}-${hit.bytes ?? 0}` : null;
+};
+
 export const api = {
   /* ───────── 会话 ───────── */
 

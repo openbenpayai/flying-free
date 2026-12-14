@@ -3,7 +3,11 @@
  * 草稿缩略图直接用 iframe 渲染项目里真实的 `drafts/<id>.html`（没有就显示占位）。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
-import { previewFileUrl, projectFileUrl } from "../../store/api.ts";
+import { fileStampOf, previewFileUrl, projectFileUrl } from "../../store/api.ts";
+import type { ProjectFile } from "../../store/protocol.ts";
+
+/** 没有快照时的空列表：稳定的引用，别在 selector 里 `?? []`。 */
+const EMPTY_FILES: ProjectFile[] = [];
 import type { DraftVersion } from "../../store/protocol.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -61,6 +65,8 @@ const letterOf = (version: DraftVersion, index: number): string =>
 export const DraftsPane = (): JSX.Element => {
   const projectId = useStudioStore((state) => state.project?.project.id ?? null);
   const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
+  // 选择器必须返回稳定引用：每次新建数组会让 useSyncExternalStore 反复重渲染
+  const files = useStudioStore((state) => state.project?.files) ?? EMPTY_FILES;
   const drafts = useStudioStore((state) => state.project?.drafts ?? null);
   const loading = useStudioStore((state) => state.loading);
   const selectDraft = useStudioStore((state) => state.selectDraft);
@@ -145,8 +151,8 @@ export const DraftsPane = (): JSX.Element => {
               <DraftShot
                 src={
                   previewBase
-                    ? previewFileUrl(previewBase, draftPath(version))
-                    : projectFileUrl(projectId, draftPath(version))
+                    ? previewFileUrl(previewBase, draftPath(version), fileStampOf(files, draftPath(version)))
+                    : projectFileUrl(projectId, draftPath(version), false, fileStampOf(files, draftPath(version)))
                 }
                 name={version.name}
               />

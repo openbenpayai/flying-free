@@ -3,7 +3,11 @@
  */
 import { useEffect, useRef, type JSX } from "react";
 import { IconClose } from "../../common/icons.tsx";
-import { previewFileUrl, projectFileUrl } from "../../store/api.ts";
+import { fileStampOf, previewFileUrl, projectFileUrl } from "../../store/api.ts";
+import type { ProjectFile } from "../../store/protocol.ts";
+
+/** 没有快照时的空列表：稳定的引用，别在 selector 里 `?? []`。 */
+const EMPTY_FILES: ProjectFile[] = [];
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
@@ -23,6 +27,8 @@ export const ZoomModal = (): JSX.Element => {
   const pageVersion = useStudioStore((state) => state.project?.pageVersion ?? null);
   const videoVersion = useStudioStore((state) => state.project?.videoVersion ?? null);
   const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
+  // 选择器必须返回稳定引用：每次新建数组会让 useSyncExternalStore 反复重渲染
+  const files = useStudioStore((state) => state.project?.files) ?? EMPTY_FILES;
 
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -74,7 +80,8 @@ export const ZoomModal = (): JSX.Element => {
         : null);
   const isVideo = target?.kind === "video";
   // 和主画布同一套版本戳：文件改过，放大视图也跟着换内容
-  const version = isVideo ? videoVersion : pageVersion;
+  const version =
+    isVideo ? videoVersion : target?.kind === "draft" ? fileStampOf(files, target.path) : pageVersion;
   const src =
     projectId && target
       ? previewBase
