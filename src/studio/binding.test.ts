@@ -289,12 +289,14 @@ test("run 挂起时做动作：note 立刻落盘并推事件，不等 run 结束
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let began = false;
   const hanging: StudioTool<any> = {
     name: "ask_choice",
     label: "ask_choice",
     description: "x",
     parameters: obj({}),
     execute: async () => {
+      began = true;
       await gate; // 模拟选择卡挂起
       return { content: [{ type: "text", text: "ok" }], details: {} };
     },
@@ -323,8 +325,11 @@ test("run 挂起时做动作：note 立刻落盘并推事件，不等 run 结束
     fauxAssistantMessage("这是三个方向"),
   ]);
   const running = session.send("先问我");
-  // 等工具真的开始执行（run 处于 streaming）
-  for (let i = 0; i < 200 && !session.isRunning; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  // 等工具**真的开始执行**：这时 runLoop 开跑时那次 steer 轮询已经过去，run 正挂在 ask_choice 上。
+  // 只等 `session.isRunning` 不够——它在 prompt() 之前就置位了，runAction 可能抢在首轮 steer 轮询之前，
+  // 那份阶段 section 会被立刻取走落盘（CI 上并行跑满时偶发，stageSections 变成 2）。
+  for (let i = 0; i < 400 && !began; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(began, true, "工具应已开始执行（run 挂在 ask_choice 上）");
   assert.equal(session.isRunning, true);
 
   await binding.runAction({ type: "confirm_brief" }, { key: "act-1" });

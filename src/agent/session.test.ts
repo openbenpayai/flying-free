@@ -500,10 +500,11 @@ test("ask_choice：用户取消时 isError + terminate，run 结束", async () =
     ]),
   ]);
 
+  const requested = waitForEvent(h.session, "choice_requested");
   const running = h.session.send("问我");
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(h.events.some((event) => event.type === "choice_requested"));
-  h.session.choices.cancel(h.session.agent.state.pendingToolCalls.values().next().value as string);
+  // 等选择卡真的挂起（比 setTimeout 猜时序可靠：CI 上并行跑满时 20ms 可能还没到发事件）
+  const choice = await requested;
+  h.session.choices.cancel(choice.toolCallId);
   await running;
 
   const end = toolEnds(h.events)[0];
