@@ -1,43 +1,76 @@
 /**
- * 首屏空态（原型 `div.hero-wrap`）：问候 + 流程 + 四个示例需求 chip。
- * 点击 chip 把预填文案写进输入框（front-design-v0 §4.7）。
- * 示例文案是界面自带的引导内容，不是后端数据。
+ * 首屏空态：问候 + 流程 + 模板库。
+ *
+ * 模板来自后端（`/api/bootstrap` 的 `templates`，由随包技能的 frontmatter 派生），
+ * 界面上不写死任何模板：加一个模板只需加一个 `SKILL.md`。
+ * 点一张模板卡 = 预填示例需求 + 绑定模板（仅草稿态）：首次生成时随项目落盘，
+ * 模型先读模板正文，再按它的版式与画幅出页。
  */
 import { Fragment, type JSX } from "react";
+import { ratioBoxOf } from "../../common/canvas.ts";
 import { IconChevronRight, IconSpark, suggestionIcon } from "../../common/icons.tsx";
+import type { TemplateInfo } from "../../store/protocol.ts";
+import { useSessionStore } from "../../store/sessionStore.ts";
+import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
 const FLOW = ["需求", "资料", "选稿", "预览", "导出"];
 
-const SUGGESTIONS: { icon: "spark" | "image" | "play" | "code"; title: string; text: string; prompt: string }[] = [
-  {
-    icon: "spark",
-    title: "新品上市落地页",
-    text: "首屏可见价格与上市日期，带预约按钮",
-    prompt: "做一页咖啡新品上市落地页：首屏要有价格、上市日期和预约试饮按钮，整体温暖克制。",
-  },
-  {
-    icon: "image",
-    title: "产品介绍长图页",
-    text: "分屏叙事 + 卖点卡片，适合发布会",
-    prompt: "做一个产品介绍长图页：分屏叙事，卖点用卡片呈现，结尾有报名入口。",
-  },
-  {
-    icon: "play",
-    title: "数据故事短片",
-    text: "把年报数据做成 6 秒可导出的成片",
-    prompt: "把这份年度报告的关键数据做成一个 6 秒的数据故事短片，可以导出 mp4。",
-  },
-  {
-    icon: "code",
-    title: "交互原型 / 小工具",
-    text: "可拖拽、可计算的单页小应用",
-    prompt: "做一个可以拖拽调整预算的交互小工具，单页，不需要后端。",
-  },
-];
+/** 建议时长（毫秒）→ "5 秒"；没写就不显示。 */
+const durationLabel = (durationMs: number | undefined): string | null =>
+  durationMs === undefined ? null : `${Math.round(durationMs / 1000)} 秒`;
+
+const TemplateCard = ({
+  template,
+  picked,
+  onPick,
+}: {
+  template: TemplateInfo;
+  picked: boolean;
+  onPick: (template: TemplateInfo) => void;
+}): JSX.Element => {
+  const box = ratioBoxOf(template.canvas);
+  const duration = durationLabel(template.durationMs);
+  return (
+    <button
+      type="button"
+      className={`suggestion${picked ? " is-picked" : ""}`}
+      role="radio"
+      aria-checked={picked}
+      data-template={template.id}
+      onClick={() => onPick(template)}
+    >
+      <span className="suggestion-icon">{suggestionIcon(template.icon)}</span>
+      <span className="suggestion-body">
+        <b>{template.title}</b>
+        <span>{template.summary}</span>
+      </span>
+      <span className="suggestion-meta">
+        <span className="suggestion-ratio">
+          <i style={{ width: box.width, height: box.height }} />
+          {template.canvas}
+        </span>
+        <span>{[template.category, duration].filter(Boolean).join(" · ")}</span>
+      </span>
+    </button>
+  );
+};
 
 export const Hero = (): JSX.Element => {
-  const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
+  const templates = useStudioStore((state) => state.templates);
+  const picked = useStudioStore((state) => state.pickedTemplate);
+  const pickTemplate = useStudioStore((state) => state.pickTemplate);
+  const drafting = useStudioStore((state) => state.drafting);
+  const sessionId = useSessionStore((state) => state.sessionId);
+  const setTemplatePrompt = useUiStore((state) => state.setTemplatePrompt);
+
+  // 模板只能在还没有会话时绑定：已有项目半路换版式会前后不一致，要换就新建项目
+  const canBind = drafting && sessionId === null;
+
+  const choose = (template: TemplateInfo): void => {
+    pickTemplate(template);
+    setTemplatePrompt({ id: template.id, text: template.prompt });
+  };
 
   return (
     <div className="hero-wrap" data-view="empty">
@@ -60,21 +93,26 @@ export const Hero = (): JSX.Element => {
         </div>
       </div>
 
-      <div className="suggestions" id="suggestions">
-        {SUGGESTIONS.map((suggestion) => (
-          <button
-            key={suggestion.title}
-            className="suggestion"
-            onClick={() => setDraftPrompt(suggestion.prompt)}
-          >
-            <span className="suggestion-icon">{suggestionIcon(suggestion.icon)}</span>
-            <span>
-              <b>{suggestion.title}</b>
-              <span>{suggestion.text}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+      {canBind && templates.length > 0 ? (
+        <div className="templates">
+          <div className="templates-head">
+            <b>从模板开始</b>
+            <span>点一个模板：预填示例需求，并按它的版式与画幅出页</span>
+          </div>
+          <div className="suggestions" id="suggestions" role="radiogroup" aria-label="模板">
+            {templates.map((template) => (
+              <TemplateCard
+                key={template.id}
+                template={template}
+                picked={picked?.id === template.id}
+                onPick={choose}
+              />
+            ))}
+          </div>
+        </div>
+      ) : sessionId !== null ? (
+        <p className="hero-note">这个项目还没有对话，在下方描述要做什么；想从模板开始，先点「新建项目」。</p>
+      ) : null}
     </div>
   );
 };

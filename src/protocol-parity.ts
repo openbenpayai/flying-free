@@ -44,6 +44,7 @@ import type {
   EndpointInfo as ServerEndpointInfo,
   RenderDepsInfo as ServerRenderDepsInfo,
   SessionSnapshot as ServerSessionSnapshot,
+  TemplateInfo as ServerTemplateInfo,
   UploadedAsset as ServerUploadedAsset,
 } from "./server/api-types.ts";
 import type { DirEntry as ServerDirEntry, DirListing as ServerDirListing } from "./server/dirs.ts";
@@ -147,6 +148,7 @@ type _ModelInfo = Assert<Same<ServerModelInfo, Web.ModelInfo>>;
 type _DirEntry = Assert<Same<ServerDirEntry, Web.DirEntry>>;
 type _DirListing = Assert<Same<ServerDirListing, Web.DirListing>>;
 type _RenderDeps = Assert<Same<ServerRenderDepsInfo, Web.RenderDepsInfo>>;
+type _TemplateInfo = Assert<Same<ServerTemplateInfo, Web.TemplateInfo>>;
 
 /* ───────── 具名响应（`src/server/api-types.ts` ↔ 前端镜像）───────── */
 

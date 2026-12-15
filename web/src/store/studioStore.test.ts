@@ -2,7 +2,7 @@
  * `studioStore.ts`：首屏 bootstrap、项目快照刷新（单飞 + 防过期）、工作目录、项目 CRUD、选稿、密钥。
  */
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import { bootstrapBody, endpoint, json, projectSnapshot, projectSummary, stubFetch } from "../test/helpers.ts";
+import { bootstrapBody, endpoint, json, projectSnapshot, projectSummary, stubFetch, template } from "../test/helpers.ts";
 import { useStudioStore } from "./studioStore.ts";
 
 const store = () => useStudioStore.getState();
@@ -25,6 +25,18 @@ describe("studioStore", () => {
       expect(store().endpoints[0]?.id).toBe("deepseek");
       expect(store().endpoints[0]?.key.set).toBe(true);
       expect(store().tools.map((tool) => tool.name)).toEqual(["read_file", "write_file"]);
+      expect(store().templates).toEqual([]);
+    });
+
+    test("模板库放进 store；后端没带 templates（旧版本）时当空数组", async () => {
+      stubFetch(() => json(bootstrapBody({ templates: [template(), template({ id: "launch-landing", title: "新品上市首屏", canvas: "16:9" })] })));
+      await store().bootstrap();
+      expect(store().templates.map((item) => item.id)).toEqual(["event-invite", "launch-landing"]);
+
+      const { templates: _omitted, ...withoutTemplates } = bootstrapBody();
+      stubFetch(() => json(withoutTemplates));
+      await store().bootstrap();
+      expect(store().templates).toEqual([]);
     });
 
     test("失败：error 带服务端文案，loading 归 false", async () => {
@@ -87,7 +99,7 @@ describe("studioStore", () => {
   });
 
   describe("工作目录", () => {
-    test("setWorkCwd：PATCH 设置后重拉项目列表，并清掉当前项目", async () => {
+    test("setWorkCwd：PATCH 设置后重拉项目列表，并清掉当前项目（回到草稿态）", async () => {
       stubFetch((url, init) => {
         if (String(url) === "/api/settings" && init?.method === "PATCH") {
           return json({ ...bootstrapBody().settings, workCwd: "/other", projectId: null });
@@ -100,6 +112,7 @@ describe("studioStore", () => {
       expect(store().settings?.workCwd).toBe("/other");
       expect(store().project).toBe(null);
       expect(store().projects.map((project) => project.id)).toEqual(["p9"]);
+      expect(store().drafting).toBe(true);
     });
   });
 
@@ -108,11 +121,14 @@ describe("studioStore", () => {
       stubFetch(() => json(bootstrapBody()));
       await store().bootstrap();
       const fetchMock = stubFetch(() => json(bootstrapBody()));
+      store().pickTemplate(template());
 
       store().startNewProject();
 
       expect(store().drafting).toBe(true);
       expect(store().project).toBe(null);
+      // 上一个草稿里选的模板不带进新草稿
+      expect(store().pickedTemplate).toBe(null);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -140,6 +156,51 @@ describe("studioStore", () => {
       // 中栏靠这份快照显示标题，不再停在「未命名项目」
       expect(store().project?.project.id).toBe("p-new");
       expect(store().project?.project.title).toBe("做一页咖啡落地页");
+    });
+
+    test("materializeProject 带模板：请求里写上 template / canvas，建好后清掉草稿态的选择", async () => {
+      const picked = template();
+      stubFetch((url, init) => {
+        if (String(url) === "/api/projects" && init?.method === "POST") {
+          expect(JSON.parse(String(init.body))).toEqual({ title: "市集邀请页", template: "event-invite", canvas: "1:1" });
+          return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+        }
+        if (String(url) === "/api/settings") return json({ ...bootstrapBody().settings, projectId: "p-new" });
+        if (String(url) === "/api/projects/p-new") {
+          return json(projectSnapshot({ project: projectSummary({ id: "p-new", title: "市集邀请页", template: "event-invite", canvas: "1:1" }) }));
+        }
+        if (String(url) === "/api/projects") return json({ projects: [] });
+        return json(bootstrapBody());
+      });
+      store().startNewProject();
+      store().pickTemplate(picked);
+
+      const id = await store().materializeProject("市集邀请页", picked);
+
+      expect(id).toBe("p-new");
+      expect(store().project?.project.template).toBe("event-invite");
+      expect(store().project?.project.canvas).toBe("1:1");
+      expect(store().pickedTemplate).toBe(null);
+    });
+
+    test("materializeProject 不带模板：请求里只有标题", async () => {
+      stubFetch((url, init) => {
+        if (String(url) === "/api/projects" && init?.method === "POST") {
+          expect(JSON.parse(String(init.body))).toEqual({ title: "随便做一页" });
+          return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+        }
+        if (String(url) === "/api/settings") return json({ ...bootstrapBody().settings, projectId: "p-new" });
+        if (String(url) === "/api/projects/p-new") return json(projectSnapshot());
+        if (String(url) === "/api/projects") return json({ projects: [] });
+        return json(bootstrapBody());
+      });
+      store().startNewProject();
+      store().pickTemplate(template());
+
+      await store().materializeProject("  随便做一页  ");
+
+      // 没传模板：即使草稿态选过也不带上（调用方明确表示不用）
+      expect(store().pickedTemplate).toBe(null);
     });
 
     test("openProject：拉快照 + 写设置的当前项目", async () => {

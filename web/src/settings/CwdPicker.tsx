@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { IconChevronRight, IconChevronUp, IconClose, IconFolder, IconFolderStar } from "../common/icons.tsx";
 import type { DirListing } from "../store/protocol.ts";
+import { useSessionStore } from "../store/sessionStore.ts";
 import { useStudioStore } from "../store/studioStore.ts";
 import { shortPath, useUiStore } from "../store/uiStore.ts";
 
@@ -90,6 +91,9 @@ export const CwdPicker = (): JSX.Element => {
     void (async () => {
       try {
         await setWorkCwd(node.path);
+        // 换了工作目录就没有"当前项目"了：会话也退回草稿态，
+        // 否则输入台还连着旧目录的会话，发的消息会落进已经看不见的项目里
+        useSessionStore.getState().startDraft();
         closePicker();
         closeGate();
         showToast(`工作目录已保存：${shortPath(node.path)}`);

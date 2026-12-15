@@ -99,7 +99,7 @@ describe("api", () => {
 
     await api.bootstrap();
     await api.getProject("p1");
-    await api.createProject("新项目");
+    await api.createProject({ title: "新项目" });
     await api.patchProject("p1", { title: "改名", archived: true });
     await api.selectDraft("p1", "a");
     await api.readProjectFile("p1", "research.json");
@@ -137,10 +137,23 @@ describe("api", () => {
     const bodyOf = (method: string, url: string): unknown =>
       calls.find(([u, m]) => u === url && m === method)?.[2];
     expect(bodyOf("PATCH", "/api/projects/p1")).toEqual({ title: "改名", archived: true });
+    expect(bodyOf("POST", "/api/projects")).toEqual({ title: "新项目" });
     expect(bodyOf("POST", "/api/fs/dirs")).toEqual({ path: "/work", name: "新目录" });
     expect(bodyOf("POST", "/api/endpoints")).toEqual({ baseUrl: "https://llm.example/v1", modelId: "m" });
     expect(bodyOf("PUT", "/api/endpoints/deepseek")).toEqual({ baseUrl: "https://llm.example/v2", modelId: "m" });
     expect(bodyOf("DELETE", "/api/endpoints/deepseek")).toBe(null);
+  });
+
+  test("建项目：选了模板就带上模板 id 与画幅（服务端写进 .project.json，模型据此出页）", async () => {
+    const fetchMock = stubFetch(() => json({ ok: true }));
+
+    await api.createProject();
+    await api.createProject({ title: "市集邀请", template: "event-invite", canvas: "1:1" });
+
+    const bodies = fetchMock.mock.calls
+      .filter(([url, init]) => String(url) === "/api/projects" && init?.method === "POST")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies).toEqual([{}, { title: "市集邀请", template: "event-invite", canvas: "1:1" }]);
   });
 
   test("projectFileUrl：逐段编码路径，可带下载参数与版本戳", () => {

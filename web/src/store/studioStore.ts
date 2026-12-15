@@ -21,6 +21,7 @@ import type {
   ProjectSnapshot,
   ProjectSummary,
   RenderDepsInfo,
+  TemplateInfo,
   WorkflowActionBody,
 } from "./protocol.ts";
 
@@ -44,6 +45,8 @@ export interface StudioState {
   endpoints: EndpointInfo[];
   appKeys: MaskedAppKeys | null;
   tools: ToolInfo[];
+  /** 首屏模板库（由随包技能派生；后端没给就是空数组） */
+  templates: TemplateInfo[];
   /** 导出依赖自检（ffmpeg / ffprobe / Chrome）；`null` = 还没拿到 bootstrap，不当作缺失 */
   render: RenderDepsInfo | null;
 
@@ -55,6 +58,11 @@ export interface StudioState {
    * 此时**不建任何文件夹**，进入空白编辑态；首次生成时才落盘建项目。
    */
   drafting: boolean;
+  /**
+   * 草稿态选中的模板（`null` = 不用模板，直接描述）。
+   * 只在草稿态有意义：首次生成时随 `materializeProject` 落盘，之后由项目快照里的 `project.template` 接手。
+   */
+  pickedTemplate: TemplateInfo | null;
 
   bootstrap: () => Promise<void>;
   /** 刷新项目快照；`id` 省略时用当前项目（设置里的 projectId 可能是上一个项目） */
@@ -63,8 +71,10 @@ export interface StudioState {
   setWorkCwd: (path: string) => Promise<void>;
   /** 进入草稿态：清空当前项目，但**不**创建文件夹（首次发送才建）。 */
   startNewProject: () => void;
+  /** 草稿态选 / 取消模板（传 `null` 取消）。已有项目时不该调：模板只在建项目时绑定。 */
+  pickTemplate: (template: TemplateInfo | null) => void;
   /** 首次生成时落盘建项目：用首条输入作标题，返回新项目 id。 */
-  materializeProject: (title: string) => Promise<string>;
+  materializeProject: (title: string, template?: TemplateInfo | null) => Promise<string>;
   openProject: (id: string) => Promise<void>;
   renameProject: (id: string, title: string) => Promise<void>;
   archiveProject: (id: string) => Promise<void>;
@@ -103,9 +113,11 @@ const initialState = {
   endpoints: [],
   appKeys: null,
   tools: [],
+  templates: [],
   render: null,
   refreshing: false,
   drafting: false,
+  pickedTemplate: null,
   toast: null,
 } satisfies Pick<
   StudioState,
@@ -118,9 +130,11 @@ const initialState = {
   | "endpoints"
   | "appKeys"
   | "tools"
+  | "templates"
   | "render"
   | "refreshing"
   | "drafting"
+  | "pickedTemplate"
   | "toast"
 >;
 
@@ -139,6 +153,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         endpoints: data.endpoints,
         appKeys: data.appKeys,
         tools: data.tools,
+        // 后端没带 templates（旧版本 / 字段缺失）时当空数组，首屏退回纯文案引导
+        templates: data.templates ?? [],
         render: data.render,
         loading: false,
       });
@@ -180,32 +196,39 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   setWorkCwd: async (path) => {
     const settings = await api.patchSettings({ workCwd: path, projectId: null });
-    set({ settings, projects: [], project: null, drafting: false });
+    // 换目录后没有当前项目：就是草稿态（首次生成才建项目），首屏模板库重新可用
+    set({ settings, projects: [], project: null, drafting: true, pickedTemplate: null });
     const { projects } = await api.listProjects();
     set({ projects });
   },
 
   startNewProject: () => {
     // 只切界面：不建文件夹、不建会话。真正的项目在首次生成时（materializeProject）才落盘。
-    set({ project: null, drafting: true });
+    set({ project: null, drafting: true, pickedTemplate: null });
   },
 
-  materializeProject: async (title) => {
-    const created = await api.createProject(title.trim() || undefined);
+  pickTemplate: (template) => set({ pickedTemplate: template }),
+
+  materializeProject: async (title, template) => {
+    const picked = template ?? null;
+    const created = await api.createProject({
+      ...(title.trim() ? { title: title.trim() } : {}),
+      ...(picked ? { template: picked.id, canvas: picked.canvas } : {}),
+    });
     const [settings, { projects }, snapshot] = await Promise.all([
       api.getSettings(),
       api.listProjects(),
       // 立刻拉项目快照：中栏标题 / 状态要马上从「未命名项目」变成真项目，不等会话事件
       api.getProject(created.id),
     ]);
-    set({ settings, projects, project: snapshot, drafting: false });
+    set({ settings, projects, project: snapshot, drafting: false, pickedTemplate: null });
     return created.id;
   },
 
   openProject: async (id) => {
     const snapshot = await api.getProject(id);
     const settings = await api.patchSettings({ projectId: id });
-    set({ project: snapshot, settings, drafting: false });
+    set({ project: snapshot, settings, drafting: false, pickedTemplate: null });
   },
 
   renameProject: async (id, title) => {

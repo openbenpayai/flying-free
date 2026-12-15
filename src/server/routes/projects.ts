@@ -21,6 +21,7 @@ import {
   writeProjectMeta,
 } from "../project.ts";
 import { HttpError } from "../registry.ts";
+import { isCanvas } from "../../render/export.ts";
 
 export const registerProjects = (app: Hono, ctx: RouteContext, hub: WorkflowHub): void => {
   const { settingsStore, projectsRoot, runningProjects, requireWorkCwd, requireProject, previewBase } = ctx;
@@ -40,19 +41,35 @@ export const registerProjects = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
     }
   });
 
-  /** 新建项目：只建空目录 + 元信息；会话在第一次发消息时才建。 */
+  /**
+   * 新建项目：建空目录 + 元信息；会话在第一次发消息时才建。
+   *
+   * 可带 `template`（首屏模板库选中的 id）与 `canvas`：都写进 `.project.json`，
+   * 模型每轮从 `<project_state>` 读到它们就知道该先 read_skill 哪个模板、按什么画幅出页。
+   * 模板 id 必须是随包技能里真实存在的，否则界面上"选了个不存在的模板"而模型什么都读不到。
+   */
   app.post("/api/projects", async (c) => {
     try {
       const workCwd = await requireWorkCwd();
-      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown };
+      const body = (await c.req.json().catch(() => ({}))) as { title?: unknown; template?: unknown; canvas?: unknown };
+      const template = typeof body.template === "string" ? body.template.trim() : "";
+      if (template && !ctx.skills.get(template)) {
+        throw new HttpError(400, `没有这个模板：${template}`);
+      }
+      const canvas = typeof body.canvas === "string" ? body.canvas.trim() : "";
+      if (canvas && !isCanvas(canvas)) {
+        throw new HttpError(400, `不支持的画幅：${canvas}（可选 16:9 / 9:16 / 1:1 / 4:5）`);
+      }
       for (let attempt = 0; attempt < 8; attempt++) {
         const id = newProjectId();
         const dir = projectDirOf(workCwd, id);
         if (existsSync(dir)) continue;
         const meta = await ensureProject(dir, id);
-        if (typeof body.title === "string" && body.title.trim()) {
-          await writeProjectMeta(dir, { title: body.title.trim() });
-        }
+        const patch: { title?: string; template?: string; canvas?: string } = {};
+        if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim();
+        if (template) patch.template = template;
+        if (canvas) patch.canvas = canvas;
+        if (Object.keys(patch).length > 0) await writeProjectMeta(dir, patch);
         await settingsStore.update({ projectId: id });
         return json({ id, dir, createdAt: meta.createdAt }, 201);
       }

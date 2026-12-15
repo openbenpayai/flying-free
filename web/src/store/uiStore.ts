@@ -134,6 +134,12 @@ interface UiState extends Prefs {
   /** 把输入框文案交给外部（Composer 用）：这里只放"待填入"的文本 */
   draftPrompt: string | null;
   setDraftPrompt: (text: string | null) => void;
+  /**
+   * 模板卡填入的示例需求（Composer 用）。与 `draftPrompt` 分开是因为语义不同：
+   * 这里是**替换**输入框里的模板文案（连点两张卡不会叠成两段），用户自己写的描述不动。
+   */
+  templatePrompt: { id: string; text: string } | null;
+  setTemplatePrompt: (prompt: { id: string; text: string } | null) => void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -166,6 +172,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   pushRegistered: false,
   toast: null,
   draftPrompt: null,
+  templatePrompt: null,
 
   setTab: (tab) => set({ tab }),
 
@@ -258,6 +265,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   setDraftPrompt: (text) => set({ draftPrompt: text }),
+
+  setTemplatePrompt: (prompt) => set({ templatePrompt: prompt }),
 }));
 
 const persist = (state: UiState): void => {

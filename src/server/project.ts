@@ -21,6 +21,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { resolveInside } from "../agent/tools/path-guard.ts";
 import type { ProjectState } from "../agent/prompt.ts";
+import { isCanvas } from "../render/export.ts";
 import { STAGES, readStateFile, type Stage } from "../studio/workflow.ts";
 
 /** 五个阶段（与前端 `web/src/store/protocol.ts` 的 STAGES 一一对应；权威定义在 `studio/workflow.ts`）。 */
@@ -62,6 +63,10 @@ export interface ProjectMeta {
   createdAt: number;
   updatedAt: number;
   archived?: boolean;
+  /** 建项目时选中的模板 id（= 技能名）；模型据此先 read_skill 再出页 */
+  template?: string;
+  /** 建项目时定的画幅（`16:9` / `9:16` / `1:1` / `4:5`）：预览与导出的默认值 */
+  canvas?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -97,6 +102,9 @@ export const readProjectMeta = async (projectDir: string, fallbackId = basename(
     createdAt: typeof parsed.createdAt === "number" ? parsed.createdAt : now,
     updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : now,
     ...(parsed.archived === true ? { archived: true } : {}),
+    // 模板与画幅只认合法值：手改坏掉的元信息不该把预览比例带歪
+    ...(typeof parsed.template === "string" && parsed.template.trim() ? { template: parsed.template.trim() } : {}),
+    ...(isCanvas(parsed.canvas) ? { canvas: parsed.canvas } : {}),
   };
 };
 
@@ -525,6 +533,10 @@ export interface ProjectSummary {
   /** 已有可预览的页面 / 成片 */
   hasPage: boolean;
   hasVideo: boolean;
+  /** 建项目时选的模板 id（没有就是 undefined） */
+  template?: string;
+  /** 项目画幅（`16:9` / `9:16` / `1:1` / `4:5`）；预览与导出的默认值 */
+  canvas?: string;
 }
 
 const firstUserText = (content: unknown): string => {
@@ -661,6 +673,8 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
       stage: workflow.stage,
       hasPage: page,
       hasVideo: video,
+      ...(meta.template ? { template: meta.template } : {}),
+      ...(meta.canvas ? { canvas: meta.canvas } : {}),
     });
   }
   summaries.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -670,15 +684,18 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
 /* ───────── 注入给模型的 <project_state> ───────── */
 
 export const projectStateOf = async (projectDir: string): Promise<ProjectState> => {
-  const [workflow, listing, machine] = await Promise.all([
+  const [workflow, listing, machine, meta] = await Promise.all([
     readWorkflowEffective(projectDir),
     listProjectFiles(projectDir),
     readStateFile(projectDir),
+    readProjectMeta(projectDir),
   ]);
   const files = listing.files.filter((file) => file.type === "file").map((file) => file.path);
   return {
     stage: workflow.stage,
     ...(machine?.selectedDraftId ? { selectedDraft: machine.selectedDraftId } : {}),
+    ...(meta.template ? { template: meta.template } : {}),
+    ...(meta.canvas ? { canvas: meta.canvas } : {}),
     ...(files.length > 0 ? { files: files.slice(0, 40) } : {}),
     ...(Object.keys(workflow.artifacts).length > 0 ? { artifacts: Object.fromEntries(Object.entries(workflow.artifacts).map(([key, value]) => [key, (value ?? []).join(", ")])) } : {}),
   };
@@ -745,6 +762,8 @@ export const readProjectSnapshot = async (
       stage: workflow.stage,
       hasPage: page,
       hasVideo: video,
+      ...(meta.template ? { template: meta.template } : {}),
+      ...(meta.canvas ? { canvas: meta.canvas } : {}),
     },
     workflow,
     research,

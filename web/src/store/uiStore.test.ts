@@ -154,6 +154,13 @@ describe("uiStore", () => {
       expect(store().draftPrompt).toBe(null);
     });
 
+    test("setTemplatePrompt：只放待填入的模板示例需求", () => {
+      store().setTemplatePrompt({ id: "event-invite", text: "做一张活动邀请页" });
+      expect(store().templatePrompt).toEqual({ id: "event-invite", text: "做一张活动邀请页" });
+      store().setTemplatePrompt(null);
+      expect(store().templatePrompt).toBe(null);
+    });
+
     test("导出卡只有 idle / done；finishExport → resetExport", () => {
       store().finishExport();
       expect(store().exportPhase).toBe("done");

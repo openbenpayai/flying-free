@@ -7,7 +7,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { App } from "./App.tsx";
-import { bootstrapBody, FakeEventSource, json, stubEventSource, stubFetch } from "../test/helpers.ts";
+import { bootstrapBody, FakeEventSource, json, stubEventSource, stubFetch, template } from "../test/helpers.ts";
 import { useSessionStore } from "../store/sessionStore.ts";
 import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore } from "../store/uiStore.ts";
@@ -28,6 +28,26 @@ const bootOk = (patch: Record<string, unknown> = {}) =>
       const path = decodeURIComponent(String(url).split("path=")[1] ?? "/work");
       return json({ path, parent: path === "/" ? null : "/", dirs: path === "/work" ? [{ name: "p1", note: "3 项", project: true }] : [] });
     }
+    return json({});
+  });
+
+/** 全新状态：没有当前项目、也没记住会话 → 进草稿态，不建会话；后面可以建项目、发消息。 */
+const bootFresh = (patch: Record<string, unknown> = {}) =>
+  stubFetch((url, init) => {
+    if (String(url) === "/api/bootstrap") {
+      return json(bootstrapBody({ settings: { ...bootstrapBody().settings, projectId: null }, projects: [], project: null, ...patch }));
+    }
+    if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+    if (String(url) === "/api/settings") return json({ ...bootstrapBody().settings, projectId: "p-new" });
+    if (String(url) === "/api/projects/p-new") {
+      return json({ ...bootstrapBody().project, project: { ...bootstrapBody().project.project, id: "p-new" } });
+    }
+    if (String(url) === "/api/projects") return json({ projects: [] });
+    if (String(url) === "/api/sessions" && init?.method === "POST") {
+      return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "anthropic", revision: 1 });
+    }
+    if (String(url).endsWith("/messages")) return json({ ok: true, running: true });
+    if (String(url).startsWith("/api/sessions/")) return json({ ...snapshot, id: "s-new", projectId: "p-new", projectDir: "/work/p-new" });
     return json({});
   });
 
@@ -86,18 +106,78 @@ describe("App", () => {
     await waitFor(() => expect(useSessionStore.getState().sessionId).toBe("s1"));
     expect(document.querySelector(".hero-wrap")).toBeInTheDocument();
     expect(stream()).toHaveAttribute("hidden");
-    expect(document.querySelectorAll(".suggestion")).toHaveLength(4);
+    // 已有项目：模板只在新建项目时绑定，所以这里不出模板卡
+    expect(document.querySelectorAll(".suggestion")).toHaveLength(0);
+    expect(document.querySelector(".hero-note")).toBeInTheDocument();
   });
 
-  test("点建议 chip → 文案进输入框", async () => {
+  test("全新状态：草稿态直接可发（不用先点「新建项目」）", async () => {
     const user = userEvent.setup();
     stubEventSource();
-    bootOk();
+    bootFresh();
     render(<App />);
-    await waitFor(() => expect(useSessionStore.getState().sessionId).toBe("s1"));
+    await waitFor(() => expect(useStudioStore.getState().drafting).toBe(true));
+
+    await user.type(prompt(), "做一页落地页");
+    expect(generateButton()).toBeEnabled();
+  });
+
+  test("全新状态：首屏显示模板库；点模板卡 → 预填示例需求 + 绑定，发送时随项目落盘", async () => {
+    const user = userEvent.setup();
+    stubEventSource();
+    const fetchMock = bootFresh({ templates: [template(), template({ id: "data-story", title: "数据故事短片", canvas: "9:16" })] });
+    render(<App />);
+    await waitFor(() => expect(useStudioStore.getState().drafting).toBe(true));
+
+    expect(document.querySelectorAll(".suggestion")).toHaveLength(2);
+    // 草稿态不建会话
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/sessions")).toBe(false);
 
     await user.click(document.querySelectorAll(".suggestion")[0] as HTMLElement);
-    expect(prompt().value).toContain("做一页咖啡新品上市落地页");
+    expect(prompt().value).toBe(template().prompt);
+    expect(useStudioStore.getState().pickedTemplate?.id).toBe("event-invite");
+    expect(document.getElementById("templateChip")).toHaveTextContent("活动邀请卡");
+
+    await user.click(generateButton());
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/messages"))).toBe(true));
+    const created = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects" && init?.method === "POST");
+    // 原样发的是模板的示例需求：标题用模板名，模板与画幅随项目落盘
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "活动邀请卡", template: "event-invite", canvas: "1:1" });
+    const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(template().prompt);
+  });
+
+  test("选完工作目录：直接进入草稿态，模板库可用", async () => {
+    const user = userEvent.setup();
+    stubEventSource();
+    stubFetch((url, init) => {
+      if (String(url) === "/api/bootstrap") {
+        return json(
+          bootstrapBody({
+            settings: { ...bootstrapBody().settings, workCwd: null, projectId: null },
+            projects: [],
+            project: null,
+            templates: [template()],
+          }),
+        );
+      }
+      if (String(url).startsWith("/api/fs/dirs")) return json({ path: "/work", parent: "/", dirs: [] });
+      if (String(url) === "/api/settings" && init?.method === "PATCH") {
+        return json({ ...bootstrapBody().settings, workCwd: "/work", projectId: null });
+      }
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      return json({});
+    });
+    render(<App />);
+
+    await waitFor(() => expect(document.getElementById("cwdGate")).toHaveClass("is-open"));
+    await user.click(document.getElementById("cwdGateChoose") as HTMLElement);
+    await waitFor(() => expect(document.getElementById("picker")).toHaveClass("is-open"));
+    await user.click(document.getElementById("pickerSelect") as HTMLElement);
+
+    await waitFor(() => expect(useStudioStore.getState().drafting).toBe(true));
+    expect(useSessionStore.getState().sessionId).toBe(null);
+    expect(document.querySelectorAll(".suggestion")).toHaveLength(1);
   });
 
   test("有真实消息后 hero 消失、对话流出现", async () => {

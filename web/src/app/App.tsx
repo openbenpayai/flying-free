@@ -24,6 +24,7 @@ const Toast = (): JSX.Element => {
 export const App = (): JSX.Element => {
   const { theme, setTheme, toggleLightDark } = useTheme();
   const bootstrap = useStudioStore((state) => state.bootstrap);
+  const startNewProject = useStudioStore((state) => state.startNewProject);
   const boot = useSessionStore((state) => state.boot);
   const startDraft = useSessionStore((state) => state.startDraft);
   const openCwdGate = useUiStore((state) => state.openCwdGate);
@@ -47,13 +48,15 @@ export const App = (): JSX.Element => {
         await boot({ sessionId: remembered, ...(currentProject ? { projectId: currentProject } : {}) });
         return;
       }
-      // 3) 全新状态：进草稿态，不建任何文件夹；首次生成才建项目
+      // 3) 全新状态：进草稿态，不建任何文件夹；首次生成才建项目。
+      //    两个 store 都要进：只动会话的话输入台会停在"没连上后端"，一个字都发不出去。
+      startNewProject();
       startDraft();
     })();
     return () => {
       cancelled = true;
     };
-  }, [bootstrap, boot, startDraft, openCwdGate]);
+  }, [bootstrap, boot, startNewProject, startDraft, openCwdGate]);
 
   // 会话流里的 `project_changed` / run 结束 / 阶段变化 → 合并成一次项目快照重拉
   const projectVersion = useSessionStore((state) => state.projectVersion);

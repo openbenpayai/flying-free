@@ -1,8 +1,10 @@
 /**
  * 选稿面板：读项目里的 `drafts.json`；选中的方向写回服务端（agent 下一轮读它）。
  * 草稿缩略图直接用 iframe 渲染项目里真实的 `drafts/<id>.html`（没有就显示占位）。
+ * 缩略图按**项目画幅**的设计稿尺寸渲染再缩放（草稿和成品是同一个画幅）。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
+import { canvasSizeOf, frameVars } from "../../common/canvas.ts";
 import { fileStampOf, previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import type { ProjectFile } from "../../store/protocol.ts";
 
@@ -13,8 +15,8 @@ import { useStudioStore } from "../../store/studioStore.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
-/** 草稿缩略图：按自身宽度等比缩放 1280×720。 */
-const DraftShot = ({ src, name }: { src: string; name: string }): JSX.Element => {
+/** 草稿缩略图：按自身宽度等比缩放设计稿（`designWidth` 来自项目画幅）。 */
+const DraftShot = ({ src, name, designWidth }: { src: string; name: string; designWidth: number }): JSX.Element => {
   const ref = useRef<HTMLIFrameElement>(null);
   const [failed, setFailed] = useState(false);
 
@@ -28,13 +30,13 @@ const DraftShot = ({ src, name }: { src: string; name: string }): JSX.Element =>
     if (!frame || !box) return;
     const fit = (): void => {
       const width = box.clientWidth;
-      if (width > 0) frame.style.transform = `scale(${width / 1280})`;
+      if (width > 0) frame.style.transform = `scale(${width / designWidth})`;
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [src]);
+  }, [src, designWidth]);
 
   if (failed) {
     return <div className="draft-shot-empty">这个方向还没有生成预览页</div>;
@@ -73,6 +75,7 @@ export const DraftsPane = (): JSX.Element => {
   const workflowAction = useStudioStore((state) => state.workflowAction);
   const workflowStage = useStudioStore((state) => state.project?.workflow.stage ?? null);
   const showToast = useStudioStore((state) => state.showToast);
+  const size = canvasSizeOf(useStudioStore((state) => state.project?.project.canvas ?? null));
 
   const picked = useUiStore((state) => state.picked);
   const pickDraft = useUiStore((state) => state.pickDraft);
@@ -147,7 +150,7 @@ export const DraftsPane = (): JSX.Element => {
             className={`draft${version.recommended ? " is-rec" : ""}${isPicked ? " is-picked" : ""}`}
             key={version.id}
           >
-            <div className="draft-shot">
+            <div className="draft-shot" style={frameVars(size)}>
               <DraftShot
                 src={
                   previewBase
@@ -155,6 +158,7 @@ export const DraftsPane = (): JSX.Element => {
                     : projectFileUrl(projectId, draftPath(version), false, fileStampOf(files, draftPath(version)))
                 }
                 name={version.name}
+                designWidth={size.width}
               />
               {isPicked ? <span className="badge">已选</span> : version.recommended ? <span className="badge">推荐</span> : null}
               <span className="letter">{letterOf(version, index)}</span>

@@ -31,3 +31,16 @@ test("renderProjectState：只渲染给了的字段", () => {
   assert.match(text, / {2}- index\.html/);
   assert.ok(!text.includes("artifacts:"));
 });
+
+test("renderProjectState：选了模板 / 定了画幅时，告诉模型先读模板、按画幅出页", () => {
+  const text = renderProjectState({ stage: "generate", template: "event-invite", canvas: "1:1" });
+  assert.match(text, /template: event-invite/);
+  assert.match(text, /read_skill\("event-invite"\)/);
+  assert.match(text, /canvas: 1:1/);
+  assert.match(text, /window\.__ff\.meta/);
+
+  // 没选模板 / 没定画幅：一个字都不提（免得模型去读不存在的模板）
+  const plain = renderProjectState({ stage: "generate" });
+  assert.ok(!plain.includes("template:"));
+  assert.ok(!plain.includes("canvas:"));
+});

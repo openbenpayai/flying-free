@@ -5,7 +5,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { ExportBar } from "./ExportBar.tsx";
-import { connectSession, json, projectSnapshot, stubFetch } from "../../test/helpers.ts";
+import { connectSession, json, projectSnapshot, projectSummary, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 
@@ -87,6 +87,25 @@ describe("ExportBar", () => {
 
     act(() => useSessionStore.setState({ exportJob: { phase: "render", done: 1, total: 10, text: "渲染 1 / 10 帧" } }));
     expect(square).toBeDisabled();
+  });
+
+  test("画幅默认跟着项目走（建项目时随模板定下）；手动选过就按手动选的，换项目回到新项目的画幅", async () => {
+    const user = userEvent.setup();
+    connectSession();
+    withStage("revise", { page: "index.html", project: projectSummary({ canvas: "9:16" }) });
+    render(<ExportBar />);
+
+    expect(document.querySelector('[data-canvas-ratio="9:16"]')).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelector('[data-canvas-ratio="16:9"]')).toHaveAttribute("aria-checked", "false");
+
+    await user.click(document.querySelector('[data-canvas-ratio="1:1"]') as HTMLElement);
+    expect(document.querySelector('[data-canvas-ratio="1:1"]')).toHaveAttribute("aria-checked", "true");
+
+    act(() => {
+      useStudioStore.setState({ project: projectSnapshot({ project: projectSummary({ id: "p2", canvas: "4:5" }) }) as never });
+    });
+    expect(document.querySelector('[data-canvas-ratio="4:5"]')).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelector('[data-canvas-ratio="1:1"]')).toHaveAttribute("aria-checked", "false");
   });
 
   test("导出中：显示进度条与文案，可取消", async () => {

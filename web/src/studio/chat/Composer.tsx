@@ -5,8 +5,12 @@
  * 模型列表来自 `/api/bootstrap`（凭据配好的厂商才有），选中后同时写进设置作为新会话的默认模型。
  * 附件先上传到项目 `assets/`（`POST /api/studio/assets`），发送时把路径写进消息文本，agent 用
  * `list_dir` / `read_file` 就能看到。
+ *
+ * 模板：草稿态下首屏模板库选中的模板显示成输入框上方的一条（可取消），首次生成时随项目落盘；
+ * 已有项目则只读显示它绑定的模板。点模板卡填进来的示例需求走 `uiStore.templatePrompt`（替换而非追加）。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
+import { ratioBoxOf } from "../../common/canvas.ts";
 import { IconCheck, IconChevronDown, IconClose, IconCpu, IconPaperclip, IconSpark, IconStop } from "../../common/icons.tsx";
 import { api } from "../../store/api.ts";
 import type { UploadedAsset } from "../../store/protocol.ts";
@@ -35,6 +39,11 @@ export const Composer = (): JSX.Element => {
   const settingsProjectId = useStudioStore((state) => state.settings?.projectId ?? null);
   const drafting = useStudioStore((state) => state.drafting);
   const materializeProject = useStudioStore((state) => state.materializeProject);
+  const pickedTemplate = useStudioStore((state) => state.pickedTemplate);
+  const pickTemplate = useStudioStore((state) => state.pickTemplate);
+  const templates = useStudioStore((state) => state.templates);
+  const projectTemplate = useStudioStore((state) => state.project?.project.template ?? null);
+  const projectCanvas = useStudioStore((state) => state.project?.project.canvas ?? null);
   const refreshProject = useStudioStore((state) => state.refreshProject);
   const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
   const showToast = useStudioStore((state) => state.showToast);
@@ -52,6 +61,8 @@ export const Composer = (): JSX.Element => {
   const enterSend = useUiStore((state) => state.enterSend);
   const draftPrompt = useUiStore((state) => state.draftPrompt);
   const setDraftPrompt = useUiStore((state) => state.setDraftPrompt);
+  const templatePrompt = useUiStore((state) => state.templatePrompt);
+  const setTemplatePrompt = useUiStore((state) => state.setTemplatePrompt);
 
   // 挂载时恢复上次没发出去的内容（刷新 / 崩溃 / 发送失败都不该让用户白写）
   const [text, setText] = useState(() => loadComposerDraft());
@@ -63,6 +74,8 @@ export const Composer = (): JSX.Element => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 上一次由模板卡填进来的文案：用来判断输入框里现在装的是不是"还是模板文案" */
+  const templateTextRef = useRef<string | null>(null);
 
   // 外部填入文案（建议 chip / 混搭 / 改这帧）
   useEffect(() => {
@@ -75,6 +88,21 @@ export const Composer = (): JSX.Element => {
       input.setSelectionRange(input.value.length, input.value.length);
     }
   }, [draftPrompt, setDraftPrompt]);
+
+  // 模板卡填入示例需求：输入框是空的、或装的还是上一个模板的文案时替换；
+  // 用户自己写的描述不动（只换模板，不吃输入）。
+  // 用这一轮渲染的 `text` 直接算新值（不用 updater）：updater 是延迟执行的，那时 ref 已经换成新文案了。
+  useEffect(() => {
+    if (templatePrompt === null) return;
+    setText(text.trim() === "" || text === templateTextRef.current ? templatePrompt.text : text);
+    templateTextRef.current = templatePrompt.text;
+    setTemplatePrompt(null);
+    const input = textareaRef.current;
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }, [templatePrompt, setTemplatePrompt, text]);
 
   // 点外面关掉模型菜单
   useEffect(() => {
@@ -90,6 +118,21 @@ export const Composer = (): JSX.Element => {
   const hasContent = text.trim().length > 0 || attachments.length > 0 || pendingFiles.length > 0;
   const canSend = hasContent && (sessionId !== null || drafting) && bootError === null;
   const current = models.find((model) => model.id === (sessionModel ?? defaultModel?.model)) ?? models[0];
+
+  /**
+   * 输入框上方的那条模板：草稿态显示选中的（可取消），已有项目显示它绑定的（只读）。
+   * 只有"还没有会话"时才能取消：模板在建项目时落盘，之后换不了。
+   */
+  const draftTemplate = sessionId === null ? pickedTemplate : null;
+  const chip = draftTemplate
+    ? { title: draftTemplate.title, canvas: draftTemplate.canvas, removable: true }
+    : projectTemplate
+      ? {
+          title: templates.find((item) => item.id === projectTemplate)?.title ?? projectTemplate,
+          canvas: projectCanvas,
+          removable: false,
+        }
+      : null;
 
   const [sending, setSending] = useState(false);
 
@@ -146,20 +189,24 @@ export const Composer = (): JSX.Element => {
       .join("\n\n");
     const pending = pendingFiles;
     const sentAttachments = attachments;
+    // 首次生成失败时把模板选择也还回去：重试时建的新项目还得按这个模板来
+    const sentTemplate = pickedTemplate;
     setText("");
     setAttachments([]);
     setPendingFiles([]);
     // 首次生成：先落盘建项目（用首条输入作标题）+ 建会话，再发消息。
     if (sessionId === null) {
-      // 项目标题取首条输入的首行，避免多行长文本把标题撑爆。
-      const title = (trimmed.split("\n").map((line) => line.trim()).find(Boolean)
+      // 项目标题取首条输入的首行，避免多行长文本把标题撑爆；
+      // 原样发的是模板的示例需求时，用模板名当标题（否则项目列表里全是半句示例文案）。
+      const firstLine = trimmed.split("\n").map((line) => line.trim()).find(Boolean)
         ?? sentAttachments[0]?.name
         ?? pending[0]?.name
-        ?? "未命名项目").slice(0, 60);
+        ?? "未命名项目";
+      const title = (sentTemplate && trimmed === sentTemplate.prompt ? sentTemplate.title : firstLine).slice(0, 60);
       setSending(true);
       void (async () => {
         try {
-          const projectId = await materializeProject(title);
+          const projectId = await materializeProject(title, sentTemplate);
           await boot({ sessionId: null, projectId });
           // boot 把错误吞进 bootError（后端没连上 / 没模型）：这里必须当成失败，把内容还回去
           const booted = useSessionStore.getState();
@@ -177,6 +224,7 @@ export const Composer = (): JSX.Element => {
           clearComposerDraft();
         } catch (error) {
           restore(trimmed, sentAttachments, pending);
+          if (sentTemplate) pickTemplate(sentTemplate);
           showToast(error instanceof Error ? error.message : "创建项目失败");
         } finally {
           setSending(false);
@@ -193,6 +241,25 @@ export const Composer = (): JSX.Element => {
   return (
     <div className="dock">
       <div className="composer" id="composer">
+        {chip ? (
+          <div className="template-bar">
+            <span className={`template-chip${chip.removable ? "" : " is-bound"}`} id="templateChip">
+              <span className="template-label">模板</span>
+              <b>{chip.title}</b>
+              {chip.canvas ? (
+                <span className="template-ratio">
+                  <i style={ratioBoxOf(chip.canvas)} />
+                  {chip.canvas}
+                </span>
+              ) : null}
+              {chip.removable ? (
+                <button type="button" className="template-remove" aria-label="取消模板" onClick={() => pickTemplate(null)}>
+                  <IconClose size={11} />
+                </button>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
         {attachments.length > 0 || pendingFiles.length > 0 ? (
           <div className="attach-list" aria-label="附件">
             {attachments.map((asset) => (

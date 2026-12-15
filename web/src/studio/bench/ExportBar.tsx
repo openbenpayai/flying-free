@@ -1,10 +1,12 @@
 /**
  * 导出卡：headless Chrome 逐帧渲染 index.html + ffmpeg 编码（`render/export.ts`）。
  * 进度来自 `export_progress` 事件；完成后项目快照会刷新（`project_changed`），给出下载入口。
+ * 画幅默认跟着项目走（建项目时随模板定下的那个），用户手动选过就按手动选的。
  */
-import { useState, type JSX } from "react";
+import { useEffect, useState, type JSX } from "react";
 import { IconDownload } from "../../common/icons.tsx";
 import { projectFileUrl } from "../../store/api.ts";
+import { isCanvasRatio, type CanvasRatio } from "../../store/protocol.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 
@@ -16,8 +18,6 @@ const CANVASES = [
   { value: "4:5", label: "4:5 竖版", w: 10, h: 12.5 },
 ] as const;
 
-type CanvasRatio = (typeof CANVASES)[number]["value"];
-
 const formatBytes = (bytes: number): string =>
   bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
@@ -26,6 +26,7 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const video = useStudioStore((state) => state.project?.video ?? null);
   const page = useStudioStore((state) => state.project?.page ?? null);
   const stage = useStudioStore((state) => state.project?.workflow.stage ?? null);
+  const projectCanvas = useStudioStore((state) => state.project?.project.canvas ?? null);
   const sessionId = useSessionStore((state) => state.sessionId);
   const job = useSessionStore((state) => state.exportJob);
   const result = useSessionStore((state) => state.exportResult);
@@ -37,7 +38,11 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const missing = render?.missing ?? [];
   const depsOk = render === null || render.ok;
 
-  const [canvas, setCanvas] = useState<CanvasRatio>("16:9");
+  /** 用户手动选过的画幅（`null` = 还没选，用项目自己的） */
+  const [picked, setPicked] = useState<CanvasRatio | null>(null);
+  // 换项目时回到新项目自己的画幅：上一个项目里手动选的画幅不该带过来
+  useEffect(() => setPicked(null), [projectId]);
+  const canvas: CanvasRatio = picked ?? (isCanvasRatio(projectCanvas) ? projectCanvas : "16:9");
   const exporting = job !== null;
   // 状态机只在「生成 / 修改」阶段放行导出；这里提前禁用并说明原因
   const stageOk = stage === "generate" || stage === "revise";
@@ -96,7 +101,7 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
                 data-canvas-ratio={item.value}
                 className={canvas === item.value ? "is-active" : undefined}
                 disabled={exporting}
-                onClick={() => setCanvas(item.value)}
+                onClick={() => setPicked(item.value)}
               >
                 <span className="ratio-box">
                   <i style={{ width: item.w, height: item.h }} />

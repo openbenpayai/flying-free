@@ -287,6 +287,10 @@ export interface ProjectSummary {
   stage: StageKey;
   hasPage: boolean;
   hasVideo: boolean;
+  /** 建项目时选的模板 id（没有就是 undefined） */
+  template?: string;
+  /** 项目画幅（`16:9` / `9:16` / `1:1` / `4:5`）；预览与导出的默认值 */
+  canvas?: string;
 }
 
 export interface ProjectSnapshot {
@@ -368,10 +372,42 @@ export interface Bootstrap {
   appKeys: MaskedAppKeys;
   /** 内置工具目录（设置 › 常规 › 内置工具） */
   tools: { name: string; label: string; description: string }[];
+  /** 首屏模板库（由随包技能派生；没有模板就是空数组） */
+  templates: TemplateInfo[];
   /** 导出依赖自检（服务端启动时探测一次）：缺什么、怎么装 */
   render: RenderDepsInfo;
   sessionId: string | null;
 }
+
+/** 首屏模板库的一张卡片（服务端 `src/agent/skills/index.ts` 的镜像）。 */
+export interface TemplateInfo {
+  /** 模板 id = 技能名 */
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  icon: "spark" | "image" | "play" | "code";
+  /** 点模板时预填进输入框的示例需求 */
+  prompt: string;
+  /** 默认画幅（`16:9` / `9:16` / `1:1` / `4:5`） */
+  canvas: string;
+  /** 建议时长（毫秒） */
+  durationMs?: number;
+}
+
+/** 画幅（导出与预览共用；服务端 `render/export.ts` 的 `Canvas`）。 */
+export type CanvasRatio = "16:9" | "9:16" | "1:1" | "4:5";
+
+/** 画幅 → 设计稿尺寸：预览按它等比缩放，导出按它出片。 */
+export const CANVAS_SIZES: Record<CanvasRatio, { width: number; height: number }> = {
+  "16:9": { width: 1280, height: 720 },
+  "9:16": { width: 720, height: 1280 },
+  "1:1": { width: 1080, height: 1080 },
+  "4:5": { width: 1080, height: 1350 },
+};
+
+export const isCanvasRatio = (value: unknown): value is CanvasRatio =>
+  typeof value === "string" && value in CANVAS_SIZES;
 
 export interface RenderDepsInfo {
   ok: boolean;

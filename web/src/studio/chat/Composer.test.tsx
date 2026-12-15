@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
-import { connectSession, json, projectSnapshot, settings, stubFetch } from "../../test/helpers.ts";
+import { connectSession, json, projectSnapshot, projectSummary, settings, stubFetch, template } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -218,6 +218,209 @@ describe("Composer", () => {
 
     expect(textarea().value).toBe("做一页落地页 补充：");
     expect(useUiStore.getState().draftPrompt).toBe(null);
+  });
+
+  test("模板卡填入示例需求：换一张模板就替换，不叠成两段", () => {
+    render(<Composer />);
+
+    act(() => {
+      useUiStore.getState().setTemplatePrompt({ id: "event-invite", text: "模板 A 的示例需求" });
+    });
+    expect(textarea().value).toBe("模板 A 的示例需求");
+
+    act(() => {
+      useUiStore.getState().setTemplatePrompt({ id: "data-story", text: "模板 B 的示例需求" });
+    });
+    expect(textarea().value).toBe("模板 B 的示例需求");
+    expect(useUiStore.getState().templatePrompt).toBe(null);
+  });
+
+  test("模板卡填入示例需求：用户自己写的描述不动（只换模板，不吃输入）", async () => {
+    const user = userEvent.setup();
+    render(<Composer />);
+    await user.type(textarea(), "我自己写的需求");
+
+    act(() => {
+      useUiStore.getState().setTemplatePrompt({ id: "event-invite", text: "模板的示例需求" });
+    });
+
+    expect(textarea().value).toBe("我自己写的需求");
+    expect(useUiStore.getState().templatePrompt).toBe(null);
+  });
+
+  test("草稿态选了模板：输入框上方出现模板条，点 ✕ 取消", async () => {
+    const user = userEvent.setup();
+    const picked = template();
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        drafting: true,
+        project: null,
+        projects: [],
+        templates: [picked],
+        pickedTemplate: picked,
+        loading: false,
+      });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    render(<Composer />);
+
+    const chip = document.getElementById("templateChip");
+    expect(chip).toHaveTextContent("活动邀请卡");
+    expect(chip).toHaveTextContent("1:1");
+
+    await user.click(screen.getByRole("button", { name: "取消模板" }));
+    expect(useStudioStore.getState().pickedTemplate).toBe(null);
+    expect(document.getElementById("templateChip")).toBeNull();
+  });
+
+  test("草稿态带模板首次生成：建项目的请求带上 template / canvas", async () => {
+    const user = userEvent.setup();
+    const picked = template();
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        drafting: true,
+        project: null,
+        projects: [],
+        templates: [picked],
+        pickedTemplate: picked,
+        loading: false,
+      });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    const fetchMock = stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") {
+        return json(projectSnapshot({ project: projectSummary({ id: "p-new", title: "市集邀请页", template: "event-invite", canvas: "1:1" }) }));
+      }
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      if (String(url) === "/api/sessions" && init?.method === "POST") {
+        return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });
+      }
+      if (String(url) === "/api/sessions/s-new") return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", revision: 0, running: false, messages: [], pendingChoices: [] });
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+
+    await user.type(textarea(), "市集邀请页");
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
+    const created = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects" && init?.method === "POST");
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "市集邀请页", template: "event-invite", canvas: "1:1" });
+    // 建好之后由项目快照接手：输入框上方那条变成只读
+    expect(useStudioStore.getState().pickedTemplate).toBe(null);
+    expect(document.getElementById("templateChip")).toHaveTextContent("活动邀请卡");
+    expect(screen.queryByRole("button", { name: "取消模板" })).toBeNull();
+  });
+
+  test("首次生成失败：模板选择还在（重试仍然按模板建项目）", async () => {
+    const user = userEvent.setup();
+    const picked = template();
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        drafting: true,
+        project: null,
+        projects: [],
+        templates: [picked],
+        pickedTemplate: picked,
+        loading: false,
+      });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") return json(projectSnapshot());
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      // 没有可用模型：建会话被服务端拒掉
+      if (String(url) === "/api/sessions") return json({ error: "没有可用模型；先在设置 › 模型 里加一个 LLM 端点" }, 400);
+      return json({ ok: true });
+    });
+    render(<Composer />);
+
+    await user.type(textarea(), "市集邀请页");
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(textarea().value).toBe("市集邀请页"));
+    expect(useStudioStore.getState().pickedTemplate?.id).toBe("event-invite");
+    expect(screen.getByRole("button", { name: "取消模板" })).toBeInTheDocument();
+  });
+
+  test("原样发模板的示例需求：项目标题用模板名（不是半句示例文案）", async () => {
+    const user = userEvent.setup();
+    const picked = template();
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        drafting: true,
+        project: null,
+        projects: [],
+        templates: [picked],
+        pickedTemplate: picked,
+        loading: false,
+      });
+    });
+    useSessionStore.setState({ sessionId: null, loading: false, bootError: null });
+    const fetchMock = stubFetch((url, init) => {
+      if (String(url) === "/api/projects" && init?.method === "POST") return json({ id: "p-new", dir: "/work/p-new", createdAt: 1 }, 201);
+      if (String(url) === "/api/settings") return json(settings({ projectId: "p-new" }));
+      if (String(url) === "/api/projects/p-new") return json(projectSnapshot());
+      if (String(url) === "/api/projects") return json({ projects: [] });
+      if (String(url) === "/api/sessions" && init?.method === "POST") {
+        return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", workCwd: "/work", model: "m", provider: "p", revision: 0 });
+      }
+      if (String(url) === "/api/sessions/s-new") return json({ id: "s-new", projectId: "p-new", projectDir: "/work/p-new", revision: 0, running: false, messages: [], pendingChoices: [] });
+      return json({ ok: true, running: true });
+    });
+    render(<Composer />);
+    // 输入框是空的：模板卡把示例需求填进来，用户一个字没改
+    act(() => {
+      useUiStore.getState().setTemplatePrompt({ id: picked.id, text: picked.prompt });
+    });
+
+    await user.click(sendButton());
+
+    await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
+    const created = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects" && init?.method === "POST");
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "活动邀请卡", template: "event-invite", canvas: "1:1" });
+    // 发出去的消息还是完整的示例需求
+    const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
+    expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(picked.prompt);
+  });
+
+  test("已有项目：只读显示它绑定的模板（没有取消按钮）", () => {
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        project: projectSnapshot({ project: projectSummary({ template: "event-invite", canvas: "1:1" }) }) as never,
+        templates: [template()],
+        loading: false,
+      });
+    });
+    render(<Composer />);
+
+    const chip = document.getElementById("templateChip");
+    expect(chip).toHaveTextContent("活动邀请卡");
+    expect(chip).toHaveTextContent("1:1");
+    expect(screen.queryByRole("button", { name: "取消模板" })).toBeNull();
+  });
+
+  test("已有项目绑定的模板不在模板库里（模板被删了）：显示 id，不假装有标题", () => {
+    act(() => {
+      useStudioStore.setState({
+        settings: settings() as never,
+        project: projectSnapshot({ project: projectSummary({ template: "gone-template", canvas: "4:5" }) }) as never,
+        templates: [],
+        loading: false,
+      });
+    });
+    render(<Composer />);
+
+    expect(document.getElementById("templateChip")).toHaveTextContent("gone-template");
   });
 
   test("模型按钮显示可用模型，点开列出全部并写默认模型", async () => {

@@ -21,10 +21,10 @@
 | `web/src/studio/stage/StageBar.tsx` | 项目名 · 运行状态 · 阶段条 | 122 |
 | `web/src/studio/chat/Transcript.tsx` | 对话流：真实 item + 演示内容 + 尾部状态行 | 382 |
 | `web/src/studio/chat/MessageItem.tsx` | 用户气泡 / 助手正文（markdown + thinking）/ 提示行 | 111 |
-| `web/src/studio/chat/Composer.tsx` | 输入台：发送 / 停止、两种发送按键、附件占位、模型占位 | 186 |
+| `web/src/studio/chat/Composer.tsx` | 输入台：发送 / 停止、两种发送按键、附件、模型选择、模板条 | 186 |
 | `web/src/studio/chat/ToolCard.tsx` | 工具卡片：状态 · 参数摘要 · 耗时 · 结果摘要 · 可展开 diff | 120 |
 | `web/src/studio/chat/cards/ChoiceCard.tsx` | `ask_choice` 选择卡：单选 / 多选 / 确定 / 跳过 | 80 |
-| `web/src/studio/chat/Hero.tsx` | 首屏空态：问候 + 流程 + 四个建议 chip | 53 |
+| `web/src/studio/chat/Hero.tsx` | 首屏空态：问候 + 流程 + 模板库（卡片来自 `/api/bootstrap` 的 `templates`） | 53 |
 | `web/src/studio/bench/Workbench.tsx` | 右侧工作台：四页签 + 原始数据抽屉 | 98 |
 | `web/src/studio/bench/PreviewPane.tsx` | 预览舞台：iframe 等比缩放、页面 / 成片、逐帧、播放、「改这帧」 | 149 |
 | `web/src/studio/bench/DraftsPane.tsx` | 选稿面板：方向卡、选稿、混搭输入 | 130 |
@@ -229,10 +229,19 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 - `sessionId === null`（后端没连上）时「生成」禁用。
 - 附件、模型选择仍是原型占位：附件只把文件名带进消息，模型按钮只切名字 + Toast。
 - 外部填入文案（建议 chip / 「改这帧」/ 混搭）追加到已有内容前面并聚焦。
+- 模板卡填入的示例需求走另一条通道（`uiStore.templatePrompt`）：输入框是空的、或装的还是上一个模板的文案时**替换**，用户自己写的描述不动。
+- 输入框上方有一条模板：草稿态显示选中的（可取消），已有项目显示它绑定的（只读）。首次生成失败时模板选择会还回去，重试仍按模板建项目。
+
+### 5.3.1 首屏模板库（`Hero`）
+
+- 模板**就是技能**：卡片由 `src/agent/skills/<id>/SKILL.md` 的 frontmatter 派生（`template: true` + `title` / `summary` / `category` / `icon` / `prompt` / `canvas` / `duration-ms`），界面上不写死；加模板只加一个 `SKILL.md`。
+- 点一张卡 = 预填示例需求 + 绑定（`studioStore.pickedTemplate`）：首次生成时随 `POST /api/projects` 落盘成 `.project.json` 的 `template` / `canvas`，模型每轮从 `<project_state>` 读到就先 `read_skill` 再出页。
+- 只在**草稿态**（没有会话）可选；已有项目不出模板卡（半路换版式会前后不一致），只留一句说明。
+- 画幅跟着项目走：预览外框 / 放大浮层 / 草稿缩略图按 `project.canvas` 的设计稿尺寸缩放（`common/canvas.ts` 的 `frameVars`），导出卡默认选中项目画幅。
 
 ### 5.4 工作台
 
-- **画布**：iframe `srcDoc`（演示草稿 HTML），按容器尺寸等比缩放 1280×720（`ResizeObserver`）；页面 / 成片切换；6 帧帧条；900ms 播放；「改这帧」把"关于第 N 帧："填进输入框。
+- **画布**：iframe 指向项目里真实的 `index.html`，按项目画幅的设计稿尺寸（没定画幅就是 1280×720）等比缩放（`ResizeObserver`）；页面 / 成片切换；「改这帧」把"关于这一帧："填进输入框。
 - **资料 / 选稿 / 文件 / 原始数据 / 导出**：全部演示数据（见 §9）。
 - **导出卡**：`idle` → `busy`（每次 +4%，阶段文案随进度）→ `done`（自动切到成片）；完成后点一下切回页面。
 
@@ -255,7 +264,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 | store | 关键字段 |
 | --- | --- |
 | `sessionStore` | `sessionId` · `projectDir` · `revision` · `connection` · `loading` · `bootError` · `toast` + `SessionViewState`（`items` / `tools` / `choices` / `streamingKey` / `running` / `stage` / `retry` / `lastError` / `usage` / `lastSeq` / `summary`） |
-| `uiStore` | `demoState` · `tab` · `canvasMode` · `picked` / `previewDraft` · `frameIndex` / `playing` · `railCollapsed` · `title` · `exportPhase` / `exportProgress` · `modalOpen` · `settingsOpen` / `settingsTab` · `pickerOpen` / `pickerPath` / `workCwd` / `fs` · `rawOpen` / `rawFile` · `fileFilter` · `enterSend` · 三个开关 · `locale` · `projects` · `toast` · `draftPrompt` |
+| `uiStore` | `demoState` · `tab` · `canvasMode` · `picked` / `previewDraft` · `frameIndex` / `playing` · `railCollapsed` · `title` · `exportPhase` / `exportProgress` · `modalOpen` · `settingsOpen` / `settingsTab` · `pickerOpen` / `pickerPath` / `workCwd` / `fs` · `rawOpen` / `rawFile` · `fileFilter` · `enterSend` · 三个开关 · `locale` · `projects` · `toast` · `draftPrompt` · `templatePrompt` |
 
 - 组件用 **selector 精确订阅**；流式状态放在 React 之外（reducer 直接改 store），只在渲染时读。
 - `sessionId` 存 `localStorage["studio:session"]`：刷新页面接着同一个会话；被回收（404）自动新建。
@@ -312,13 +321,13 @@ json(body, status);
 - 整棵树里设置 / 目录浮层也挂在 DOM 上（靠 CSS 显隐），`getByRole` 会撞到隐藏元素——按 `id` 取（`#prompt`、`#generateBtn`）。
 - 文本被拆到多个元素里时用 `toHaveTextContent`（整体匹配），不要 `getByText` 精确匹配。
 
-### 9.3 现有用例清单（277 个）
+### 9.3 现有用例清单（343 个）
 
 | 文件 | 数 | 覆盖 |
 | --- | --- | --- |
 | `store/uiStore.test.ts` | 27 | 演示状态切换、帧夹紧、播放到末帧停、导出到 100% 收尾、目录选择器、项目列表、Toast 定时器 |
 | `store/sessionStore.test.ts` | 26 | boot（续会话 / 404 重建 / 失败）、先接流再拉快照、SSE 接线、`reset` 触发对账、对账单飞与 revision、send 乐观 / 明确被拒 / 网络不明不重发、`retryFailed`、abort / compact、选择提交与取消、dispose |
-| `app/App.test.tsx` | 15 | 整棵树冒烟、boot、SSE → 界面、hero 与对话流切换、顶栏折叠 / 主题 / 设置 / 演示状态、Toast 合并、发消息端到端、放大预览、401 拦截 |
+| `app/App.test.tsx` | 20 | 整棵树冒烟、boot、SSE → 界面、hero 与对话流切换、顶栏折叠 / 主题 / 设置、Toast 合并、发消息端到端、放大预览、401 拦截、全新状态草稿态、模板库点选到落盘、选完工作目录进草稿态 |
 | `studio/chat/ToolCard.test.tsx` | 14 | 四种状态文案、参数摘要优先级、流式不显示半截 JSON、耗时格式、details 摘要（diff / 行数 / 字节 / 处数 / 项数）、80 字截断、展开收起、diff 染色 |
 | `settings/SettingsDialog.test.tsx` | 13 | 开闭（Esc / 背景）、五分区切换、14 套主题、发送按键、开关、工具 chip、模型增删保存、密钥掩码与清除、服务商填地址 |
 | `store/eventReducer.test.ts` | 13 | seq 幂等、message_end 封口、thinking 与正文分离、toolCallId 聚合、事件乱序、run_end 收尾、abort 收选择、乐观发送替换与失败标记、压缩提示与阶段、reset 重建 |
@@ -328,13 +337,14 @@ json(body, status);
 | `studio/stage/StageBar.test.tsx` | 11 | 五阶段与三种状态、真实阶段优先、未知阶段回退、已完成的勾、运行计时（秒 / 分）、状态优先级、重命名（prompt 取消 / 空白 / 确认）、阶段点击 |
 | `studio/chat/Transcript.test.tsx` | 11 | 空态隐藏、真实 item 渲染、缺卡片不渲染、提示行、重试 / 错误 / 未连接 / 已停止 / 运行中尾部行、空转不显示"运行中…"、演示与真实共存顺序、贴底自动滚 |
 | `studio/bench/FilesPane.test.tsx` | 10 | 全部 / 图片 / 文件夹 / 视频 / 页面筛选与子项规则、恢复全部、空态、点文件切画布模式、其他文件只提示、下载不冒泡 |
-| `studio/bench/PreviewPane.test.tsx` | 10 | 首屏占位、页面 / 成片切换、跳帧停播与 `is-current`、900ms 播放到末帧停、末帧重播、帧号夹紧、「改这帧」、选中方向后的标题与 URL、无障碍名字 |
-| `store/api.test.ts` | 9 | 成功 / 空体 / 状态码 → `ApiError`、错误体 `error` 字段、非 JSON 兜底、网络层 `status 0`、401 拦截、八个接口的路径与请求体 |
-| `studio/chat/Composer.test.tsx` | 9 | 未连接禁用、空文本不可发、Enter 发送并清空、Shift+Enter 换行、输入法组字、Ctrl+Enter 模式、运行中变停止、附件占位、建议 chip 填入、模型占位 |
+| `studio/bench/PreviewPane.test.tsx` | 20 | 首屏占位、页面 / 成片切换、草稿预览、版本戳换地址、「改这帧」、放大入口、无障碍名字、竖版项目的外框比例与缩放系数 |
+| `store/api.test.ts` | 14 | 成功 / 空体 / 状态码 → `ApiError`、错误体 `error` 字段、非 JSON 兜底、网络层 `status 0`、401 拦截、各接口的路径与请求体、建项目带模板 / 画幅 |
+| `studio/chat/Composer.test.tsx` | 27 | 未连接禁用、空文本不可发、Enter 发送并清空、Shift+Enter 换行、输入法组字、Ctrl+Enter 模式、运行中变停止、附件、草稿态首次生成、模板条与取消、带模板建项目、失败后模板还在、模型选择 |
+| `studio/chat/Hero.test.tsx` | 5 | 模板卡渲染（标题 / 一句话 / 画幅 / 分类 / 时长）、点选绑定与换绑、已有会话不出模板卡、后端没有模板时不渲染 |
 | `studio/chat/cards/ChoiceCard.test.tsx` | 8 | 单选 / 多选、确定 POST 与提交中、跳过取消、提交失败回退、已解决回显与禁用、未连接不发请求 |
-| `studio/bench/DraftsPane.test.tsx` | 7 | 三方向与推荐徽标、对比维度、选稿、「在画布预览」、混搭 Enter / 按钮发送、空混搭不发、未连接提示 |
+| `studio/bench/DraftsPane.test.tsx` | 11 | 方向卡与推荐徽标、对比维度、选稿（写回 / 阶段动作 / 失败）、「在画布预览」、混搭发送、空混搭不发、未连接提示、竖版项目的缩略图比例 |
 | `studio/sidebar/ProjectSidebar.test.tsx` | 6 | 列表与当前项、切换激活、键盘操作、归档、刷新、新建项目（dispose + boot） |
-| `studio/bench/ExportBar.test.tsx` | 5 | hidden、idle、进度与阶段推进到 done、重复开始幂等、完成后切回页面 |
+| `studio/bench/ExportBar.test.tsx` | 13 | hidden、阶段与依赖校验、画幅单选（默认跟项目、手动选、换项目重置）、导出中进度与取消、完成规格与下载、失败可重试 |
 | `studio/bench/Workbench.test.tsx` | 4 | 四页签显隐与 `aria-selected`、计数徽标、原始数据抽屉开合与切换文件 |
 
 ### 9.4 测试暴露出的实现问题（已记下，未修）

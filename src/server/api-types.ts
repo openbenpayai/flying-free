@@ -8,6 +8,7 @@
  * 只描述线上 JSON 的形状（前端拿到的就是这个），不描述服务端内部结构。
  */
 import type { LlmEndpointConfig, ModelInfo } from "../agent/models.ts";
+import type { TemplateInfo } from "../agent/skills/index.ts";
 import type { AgentMessage } from "../agent/types.ts";
 import type { MissingDep } from "../render/deps.ts";
 import type { ProjectSnapshot, ProjectSummary } from "./project.ts";
@@ -30,6 +31,9 @@ export interface ToolInfo {
   label: string;
   description: string;
 }
+
+/** 首屏模板库的一张卡片：与 `src/agent/skills/index.ts` 的 `TemplateInfo` 同源（不另抄一份，免得两边走样）。 */
+export type { TemplateInfo };
 
 /** `GET /api/sessions/:id`：transcript 快照（重连对账用）。 */
 export interface SessionSnapshot {
@@ -76,6 +80,8 @@ export interface Bootstrap {
   endpoints: EndpointInfo[];
   appKeys: MaskedAppKeys;
   tools: ToolInfo[];
+  /** 首屏模板库（由随包技能派生；没有模板就是空数组） */
+  templates: TemplateInfo[];
   render: RenderDepsInfo;
   sessionId: string | null;
 }

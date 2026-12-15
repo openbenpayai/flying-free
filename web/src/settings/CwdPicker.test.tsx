@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { CwdPicker } from "./CwdPicker.tsx";
 import { json, stubFetch } from "../test/helpers.ts";
+import { useSessionStore } from "../store/sessionStore.ts";
 import { useStudioStore } from "../store/studioStore.ts";
 import { useUiStore } from "../store/uiStore.ts";
 
@@ -153,6 +154,9 @@ describe("CwdPicker", () => {
     expect(useUiStore.getState().pickerOpen).toBe(false);
     expect(useUiStore.getState().cwdGateOpen).toBe(false);
     expect(useStudioStore.getState().toast).toBe("工作目录已保存：/work");
+    // 换目录后没有"当前项目"：会话也退回草稿态，不留旧目录的会话
+    expect(useStudioStore.getState().drafting).toBe(true);
+    expect(useSessionStore.getState().sessionId).toBeNull();
   });
 
   test("Esc：先关新建目录小框，再关选择器", async () => {

@@ -6,7 +6,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 import { DraftsPane } from "./DraftsPane.tsx";
-import { connectSession, json, projectSnapshot, stubFetch } from "../../test/helpers.ts";
+import { connectSession, json, projectSnapshot, projectSummary, stubFetch } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -130,6 +130,16 @@ describe("DraftsPane", () => {
     render(<DraftsPane />);
     const frame = document.querySelector('iframe[title="自定义"]') as HTMLIFrameElement;
     expect(frame).toHaveAttribute("src", `/api/projects/p1/raw/v2/${encodeURIComponent("方向一")}.html`);
+  });
+
+  test("竖版项目：草稿缩略图按项目画幅留比例（iframe 按 720×1280 的设计稿渲染）", () => {
+    setDrafts({ project: projectSummary({ canvas: "9:16" }) });
+    render(<DraftsPane />);
+
+    const shot = document.querySelector(".draft-shot") as HTMLElement;
+    expect(shot.style.getPropertyValue("--frame-ratio")).toBe("720 / 1280");
+    expect(shot.style.getPropertyValue("--frame-w")).toBe("720px");
+    expect(shot.style.getPropertyValue("--frame-h")).toBe("1280px");
   });
 
   test("混搭输入：Enter 或点「发送」都发真实会话消息，并清空输入框", async () => {

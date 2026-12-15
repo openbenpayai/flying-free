@@ -1377,9 +1377,17 @@ svg {
   display: flex;
   flex: 1;
   flex-direction: column;
-  justify-content: center;
   min-height: 0;
   overflow: auto;
+}
+
+/* 垂直居中交给首尾的 auto 外边距：内容比容器高时（模板多、窗口矮）不会像 justify-content: center 那样把顶部裁掉 */
+.hero-wrap > :first-child {
+  margin-top: auto;
+}
+
+.hero-wrap > :last-child {
+  margin-bottom: auto;
 }
 
 .hero {
@@ -1451,12 +1459,40 @@ svg {
   opacity: 0.6;
 }
 
+.templates-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-width: 780px;
+  padding: 20px 24px 0;
+  margin: 0 auto;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.templates-head b {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-muted);
+}
+
+/* 已有项目、还没有对话：没有模板可选（模板只在新建项目时绑定），只留一句说明 */
+.hero-note {
+  max-width: 780px;
+  padding: 18px 24px 8px;
+  margin: 0 auto;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-dim);
+}
+
 .suggestions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   max-width: 780px;
-  padding: 22px 24px 8px;
+  padding: 10px 24px 8px;
   margin: 0 auto;
 }
 
@@ -1478,7 +1514,12 @@ svg {
   transform: translateY(-1px);
 }
 
-/* 选择器要比 `.suggestion span`（0,1,1）更具体，否则 display:block 会把图标块脱开居中布局 */
+/* 选中的模板：描边 + 一圈淡色光环，和「选稿」里已选方向的观感一致 */
+.suggestion.is-picked {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm), 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .suggestion .suggestion-icon {
   display: grid;
   place-items: center;
@@ -1495,18 +1536,57 @@ svg {
   display: block;
 }
 
+.suggestion .suggestion-body {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+
 .suggestion b {
   display: block;
   font-size: 12.5px;
   font-weight: 650;
 }
 
-.suggestion span {
+.suggestion .suggestion-body span {
   display: block;
   margin-top: 2px;
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-dim);
+}
+
+/* 右侧：画幅小方框 + 分类 / 时长 */
+.suggestion .suggestion-meta {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin-top: 0;
+}
+
+.suggestion .suggestion-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.suggestion .suggestion-meta i {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.75;
+}
+
+.suggestion.is-picked .suggestion-meta i {
+  opacity: 1;
 }
 
 /* ───────────────────────── 右侧阶段面板 ───────────────────────── */
@@ -1665,6 +1745,10 @@ svg {
 
 /* 浏览器外框 */
 .frame {
+  /* 画幅跟着项目走（`--frame-*` 由组件按项目画幅写入）：竖版 / 方形不被拉成 16:9，
+     太高时按 `--frame-cap` 收窄外框（保持比例），而不是让整块预览顶到屏幕外 */
+  width: min(100%, calc(var(--frame-cap, 62dvh) * var(--frame-ratio-n, 1.7778)));
+  margin-inline: auto;
   overflow: hidden;
   background: var(--surface-raised);
   border: 1px solid var(--border);
@@ -1729,22 +1813,23 @@ svg {
 
 .frame-view {
   position: relative;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--frame-ratio, 16 / 9);
   overflow: hidden;
   background: #0b0b0c;
 }
 
-/* 草稿 HTML 按 1280×720 设计：外层按容器宽度缩放，保证看到完整画面。 */
+/* 页面按设计稿尺寸（默认 1280×720，随画幅变）渲染：外层按容器实际尺寸缩放，保证看到完整画面。 */
 .frame-scale {
   position: absolute;
   top: 0;
   left: 0;
-  width: 1280px;
-  height: 720px;
+  width: var(--frame-w, 1280px);
+  height: var(--frame-h, 720px);
   transform-origin: 0 0;
 }
 
-.frame-view iframe {
+.frame-view iframe,
+.frame-view video {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1756,11 +1841,18 @@ svg {
   background: var(--frame-bg);
 }
 
+/* 成片按自己的比例放进画幅框里：页面声明的画幅和导出画幅不一致时也不拉伸 */
+.frame-view video {
+  object-fit: contain;
+}
+
 .frame-empty {
   display: grid;
   place-items: center;
-  aspect-ratio: 16 / 9;
+  width: min(100%, calc(var(--frame-cap, 62dvh) * var(--frame-ratio-n, 1.7778)));
+  aspect-ratio: var(--frame-ratio, 16 / 9);
   padding: 20px;
+  margin-inline: auto;
   text-align: center;
   color: var(--text-dim);
   background: var(--bg);
@@ -2173,7 +2265,10 @@ progress.progress::-moz-progress-bar {
 
 .draft-shot {
   position: relative;
-  aspect-ratio: 16 / 9;
+  /* 草稿与成品同一个画幅：缩略图按项目画幅留比例，太高时收窄（不拉伸） */
+  width: min(100%, calc(var(--draft-cap, 56dvh) * var(--frame-ratio-n, 1.7778)));
+  aspect-ratio: var(--frame-ratio, 16 / 9);
+  margin-inline: auto;
   overflow: hidden;
   background: #fff;
   border: 1px solid var(--border-soft);
@@ -2184,8 +2279,8 @@ progress.progress::-moz-progress-bar {
   position: absolute;
   top: 0;
   left: 0;
-  width: 1280px;
-  height: 720px;
+  width: var(--frame-w, 1280px);
+  height: var(--frame-h, 720px);
   border: 0;
   transform-origin: 0 0;
   pointer-events: none;
@@ -3125,6 +3220,81 @@ progress.progress::-moz-progress-bar {
 }
 
 /* ───────── 输入台附件（会话接线新增）───────── */
+
+.template-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 0;
+}
+
+.template-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 4px 0 9px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--stage-tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 999px;
+}
+
+/* 已有项目绑定的模板：只读，没有取消按钮 */
+.template-chip.is-bound {
+  padding-right: 9px;
+}
+
+.template-label {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.template-chip b {
+  overflow: hidden;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.template-ratio {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.template-ratio i {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+
+.template-remove {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.template-remove:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
 
 .attach-list {
   display: flex;

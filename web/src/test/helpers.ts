@@ -15,6 +15,7 @@ import type {
   ProjectSummary,
   SessionEvent,
   SessionEventEnvelope,
+  TemplateInfo,
 } from "../store/protocol.ts";
 import { useSessionStore } from "../store/sessionStore.ts";
 import { useStudioStore } from "../store/studioStore.ts";
@@ -173,6 +174,19 @@ export const endpoint = (patch: Partial<EndpointInfo> = {}): EndpointInfo => ({
   ...patch,
 });
 
+/** 首屏模板库的一张卡（服务端由随包技能的 frontmatter 派生）。 */
+export const template = (patch: Partial<TemplateInfo> = {}): TemplateInfo => ({
+  id: "event-invite",
+  title: "活动邀请卡",
+  summary: "时间地点加报名入口，方形可直接发群",
+  category: "活动",
+  icon: "image",
+  prompt: "做一张周末市集的活动邀请页：要有活动名、时间、地点和报名入口，方形，可以直接发到群里。",
+  canvas: "1:1",
+  durationMs: 5000,
+  ...patch,
+});
+
 /* ───────── 假 EventSource ───────── */
 
 type Listener = (event: Event | MessageEvent<string>) => void;
@@ -281,6 +295,7 @@ export const bootstrapBody = (patch: Record<string, unknown> = {}) => ({
     { name: "read_file", label: "读取文件", description: "读文本或图片" },
     { name: "write_file", label: "写入文件", description: "写文件" },
   ],
+  templates: [],
   render: { ok: true, missing: [] },
   sessionId: null,
   ...patch,

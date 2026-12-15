@@ -16,6 +16,7 @@ import {
   type ProjectSummary,
 } from "../project.ts";
 import { maskAppKeys, readAppKeys } from "../settings.ts";
+import { isCanvas } from "../../render/export.ts";
 
 export const registerBootstrap = (app: Hono, ctx: RouteContext, hub: WorkflowHub): void => {
   const { registry, settingsStore, projectsRoot, syncEndpoints, runningProjects, availableModels, endpointSummaries } = ctx;
@@ -60,6 +61,8 @@ export const registerBootstrap = (app: Hono, ctx: RouteContext, hub: WorkflowHub
         endpoints,
         appKeys: maskAppKeys(appKeys),
         tools: builtinToolCatalog(),
+        // 模板库的画幅来自 frontmatter：写错的值在这里滤掉，不让它把预览比例带歪
+        templates: ctx.skills.templates().filter((template) => isCanvas(template.canvas)),
         render: { ok: ctx.renderDeps.ok, missing: ctx.renderDeps.missing },
         sessionId: session?.sessionId ?? null,
       } satisfies Bootstrap);

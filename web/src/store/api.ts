@@ -234,8 +234,12 @@ export const api = {
   listProjects: (includeArchived = false): Promise<{ projects: ProjectSummary[] }> =>
     request<{ projects: ProjectSummary[] }>(`/api/projects${includeArchived ? "?archived=1" : ""}`),
 
-  createProject: (title?: string): Promise<{ id: string; dir: string; createdAt: number }> =>
-    request("/api/projects", { method: "POST", body: JSON.stringify(title === undefined ? {} : { title }) }),
+  /**
+   * 新建项目。`template` / `canvas` 只在用户从首屏模板库选了模板时带：
+   * 服务端把它们写进 `.project.json`，模型每轮从 `<project_state>` 读到就会先读模板、按画幅出页。
+   */
+  createProject: (input: { title?: string; template?: string; canvas?: string } = {}): Promise<{ id: string; dir: string; createdAt: number }> =>
+    request("/api/projects", { method: "POST", body: JSON.stringify(input) }),
 
   getProject: (id: string): Promise<ProjectSnapshot> => request<ProjectSnapshot>(`/api/projects/${encodeURIComponent(id)}`),
 

@@ -2,6 +2,7 @@
  * 放大预览（原型 `div.modal`）：同一份项目文件，放大到浮层里再看。
  */
 import { useEffect, useRef, type JSX } from "react";
+import { canvasSizeOf, frameVars } from "../../common/canvas.ts";
 import { IconClose } from "../../common/icons.tsx";
 import { fileStampOf, previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import type { ProjectFile } from "../../store/protocol.ts";
@@ -29,6 +30,8 @@ export const ZoomModal = (): JSX.Element => {
   const previewBase = useStudioStore((state) => state.project?.previewBase ?? null);
   // 选择器必须返回稳定引用：每次新建数组会让 useSyncExternalStore 反复重渲染
   const files = useStudioStore((state) => state.project?.files) ?? EMPTY_FILES;
+  // 画幅跟着项目走：卡片贴着这个比例的画面留白边，页面按它的设计稿尺寸缩放
+  const size = canvasSizeOf(useStudioStore((state) => state.project?.project.canvas ?? null));
 
   const stageRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -36,7 +39,7 @@ export const ZoomModal = (): JSX.Element => {
   const viewRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<HTMLDivElement>(null);
 
-  // 外框卡片贴着 16:9 的画面走（宽度由可用空间算），画面区不留白边；再按卡片宽度等比缩放 1280×720
+  // 外框卡片贴着项目画幅的画面走（宽度由可用空间算），画面区不留白边；再按卡片宽度等比缩放设计稿
   useEffect(() => {
     if (!open) return;
     const stage = stageRef.current;
@@ -50,17 +53,17 @@ export const ZoomModal = (): JSX.Element => {
       // 卡片 = 外框条 + 画面 + 上下边框；画面区要正好 16:9
       const availableHeight = stage.clientHeight - bar.offsetHeight - 2;
       if (!availableWidth || availableHeight <= 0) return;
-      card.style.width = `${Math.floor(Math.min(availableWidth, (availableHeight * 16) / 9))}px`;
+      card.style.width = `${Math.floor(Math.min(availableWidth, (availableHeight * size.width) / size.height))}px`;
       const width = view.clientWidth;
       const height = view.clientHeight;
       if (!width || !height) return;
-      scale.style.transform = `scale(${Math.min(width / 1280, height / 720)})`;
+      scale.style.transform = `scale(${Math.min(width / size.width, height / size.height)})`;
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [open, canvasMode, canvas?.path]);
+  }, [open, canvasMode, canvas?.path, size.width, size.height]);
 
   useEffect(() => {
     if (!open) return;
@@ -133,7 +136,7 @@ export const ZoomModal = (): JSX.Element => {
         </div>
         <div className="modal-body">
           <div className="modal-stage" id="modalStage" ref={stageRef}>
-            <div className="frame" id="modalCard" ref={cardRef}>
+            <div className="frame" id="modalCard" ref={cardRef} style={frameVars(size)}>
               <div className="frame-bar" ref={barRef}>
                 <div className="frame-dots">
                   <i />

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../agent/models.ts";
+import type { SkillIndex, TemplateInfo } from "../agent/skills/index.ts";
 import { ExportError } from "../render/export.ts";
 import { createApp } from "./app.ts";
 import { SessionRegistry } from "./registry.ts";
@@ -25,9 +26,42 @@ interface Harness {
   close: () => Promise<void>;
 }
 
+/** 带模板库的技能索引：一个合法模板 + 一个画幅写错的（bootstrap 应把它滤掉）。 */
+const templateSkills = (): SkillIndex => {
+  const templates: TemplateInfo[] = [
+    {
+      id: "event-invite",
+      title: "活动邀请卡",
+      summary: "时间地点加报名入口",
+      category: "活动",
+      icon: "image",
+      prompt: "做一张活动邀请页",
+      canvas: "1:1",
+      durationMs: 5000,
+    },
+    {
+      id: "broken-canvas",
+      title: "画幅写错的模板",
+      summary: "不该出现在首屏",
+      category: "测试",
+      icon: "spark",
+      prompt: "p",
+      canvas: "21:9",
+    },
+  ];
+  const skill = { name: "event-invite", description: "做活动邀请页时读我", body: "正文", hash: "h", meta: {} };
+  return {
+    dir: "",
+    list: () => [skill],
+    get: (name) => (name === "event-invite" ? skill : undefined),
+    renderIndex: () => "",
+    templates: () => templates,
+  };
+};
+
 const startHarness = async (
   responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0] = [],
-  options: { withFaux?: boolean; exportVideo?: Parameters<typeof createApp>[0]["exportVideo"] } = {},
+  options: { withFaux?: boolean; exportVideo?: Parameters<typeof createApp>[0]["exportVideo"]; skills?: SkillIndex } = {},
 ): Promise<Harness> => {
   const root = await mkdtemp(join(tmpdir(), "ff-api-"));
   const workCwd = join(root, "work");
@@ -44,7 +78,7 @@ const startHarness = async (
   if (options.withFaux !== false) models.setProvider(faux.provider);
   faux.setResponses(responses);
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
-  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
+  const skills = options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
   const app = createApp({
     registry,
     models,
@@ -232,6 +266,52 @@ test("项目重命名与归档；非法项目 id 400，不存在的项目 404", 
 
     assert.equal((await call(h.base, "/api/projects/..%2Fetc")).status, 400);
     assert.equal((await call(h.base, "/api/projects/p-nope")).status, 404);
+  } finally {
+    await h.close();
+  }
+});
+
+test("模板：bootstrap 给出模板库（画幅写错的滤掉）；建项目带 template / canvas 写进元信息；不存在的模板与非法画幅 400", async () => {
+  const h = await startHarness([], { skills: templateSkills() });
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+
+    const boot = await call(h.base, "/api/bootstrap");
+    assert.equal(boot.status, 200);
+    assert.deepEqual(
+      boot.body.templates.map((item: { id: string }) => item.id),
+      ["event-invite"],
+      "画幅不合法的模板不进首屏模板库",
+    );
+
+    const created = await call(h.base, "/api/projects", {
+      method: "POST",
+      body: { title: "市集邀请", template: "event-invite", canvas: "1:1" },
+    });
+    assert.equal(created.status, 201);
+    const projectId = created.body.id as string;
+    const metaFile = join(h.workCwd, projectId, ".project.json");
+    const meta = JSON.parse(await readFile(metaFile, "utf8")) as Record<string, unknown>;
+    assert.equal(meta.template, "event-invite");
+    assert.equal(meta.canvas, "1:1");
+
+    const snapshot = await call(h.base, `/api/projects/${projectId}`);
+    assert.equal(snapshot.body.project.template, "event-invite");
+    assert.equal(snapshot.body.project.canvas, "1:1");
+    assert.equal((await call(h.base, "/api/projects")).body.projects[0].canvas, "1:1");
+
+    const unknown = await call(h.base, "/api/projects", { method: "POST", body: { template: "nope" } });
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.body.error, /没有这个模板/);
+    const badCanvas = await call(h.base, "/api/projects", { method: "POST", body: { canvas: "21:9" } });
+    assert.equal(badCanvas.status, 400);
+    assert.match(badCanvas.body.error, /不支持的画幅/);
+
+    // 手改坏的元信息不该把画幅带歪
+    await writeFile(metaFile, JSON.stringify({ ...meta, canvas: "21:9" }), "utf8");
+    const after = await call(h.base, `/api/projects/${projectId}`);
+    assert.equal(after.body.project.canvas, undefined);
+    assert.equal(after.body.project.template, "event-invite");
   } finally {
     await h.close();
   }

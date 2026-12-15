@@ -18,6 +18,10 @@ export interface ProjectState {
   audio?: string[];
   /** 标题 + 一句话摘要，上限 20 条 */
   research?: { title: string; summary: string }[];
+  /** 建项目时选的模板 id（= 技能名）：先 read_skill 读正文，再按它出页 */
+  template?: string;
+  /** 项目画幅（`16:9` / `9:16` / `1:1` / `4:5`）：页面按它做，导出也按它出片 */
+  canvas?: string;
 }
 
 export interface SkillSummary {
@@ -37,6 +41,14 @@ export const renderProjectState = (state: ProjectState): string => {
   const lines: string[] = [`stage: ${state.stage}`];
   if (state.currentVersion) lines.push(`currentVersion: ${state.currentVersion}`);
   if (state.selectedDraft) lines.push(`selectedDraft: ${state.selectedDraft}`);
+  if (state.template) {
+    lines.push(`template: ${state.template}`);
+    lines.push(`  → 用户建项目时选了模板「${state.template}」：出页前先 read_skill("${state.template}") 读它的版式与页面契约，按它来做。`);
+  }
+  if (state.canvas) {
+    lines.push(`canvas: ${state.canvas}`);
+    lines.push(`  → 这个项目的画幅是 ${state.canvas}：页面按它设计（并在 window.__ff.meta 里写对应 width / height），不要做成别的比例。`);
+  }
   if (state.files?.length) {
     lines.push("files:");
     for (const file of state.files) lines.push(`  - ${file}`);

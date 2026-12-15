@@ -1,10 +1,11 @@
 /**
  * 预览舞台：浏览器外框 + iframe（页面 / 草稿）或 <video>（成片）。
  * 数据源是项目里真实存在的文件：`index.html` / `index.mp4` / `drafts/<id>.html`。
- * 页面按 1280×720 设计，按容器实际尺寸等比缩放（原型 `fitFrames`）。
+ * 页面按**项目画幅**的设计稿尺寸渲染（没定画幅就是 1280×720），再按容器实际尺寸等比缩放（原型 `fitFrames`）。
  * 放大预览（`ZoomModal`）有两个入口：外框条上的按钮、双击页面。
  */
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
+import { canvasSizeOf, frameVars } from "../../common/canvas.ts";
 import { IconCanvasEmpty, IconExpand, IconRefresh } from "../../common/icons.tsx";
 import { fileStampOf, previewFileUrl, projectFileUrl } from "../../store/api.ts";
 import type { ProjectFile } from "../../store/protocol.ts";
@@ -14,8 +15,8 @@ const EMPTY_FILES: ProjectFile[] = [];
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
-/** 按 1280×720 等比缩放 iframe，容器尺寸变化时重算。 */
-const useFit = (): { viewRef: React.RefObject<HTMLDivElement | null>; scaleRef: React.RefObject<HTMLDivElement | null> } => {
+/** 按设计稿尺寸等比缩放 iframe，容器尺寸或画幅变化时重算。 */
+const useFit = (size: { width: number; height: number }): { viewRef: React.RefObject<HTMLDivElement | null>; scaleRef: React.RefObject<HTMLDivElement | null> } => {
   const viewRef = useRef<HTMLDivElement>(null);
   const scaleRef = useRef<HTMLDivElement>(null);
 
@@ -27,13 +28,13 @@ const useFit = (): { viewRef: React.RefObject<HTMLDivElement | null>; scaleRef: 
       const width = view.clientWidth;
       const height = view.clientHeight;
       if (!width || !height) return;
-      scale.style.transform = `scale(${Math.min(width / 1280, height / 720)})`;
+      scale.style.transform = `scale(${Math.min(width / size.width, height / size.height)})`;
     };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(view);
     return () => observer.disconnect();
-  }, []);
+  }, [size.width, size.height]);
 
   return { viewRef, scaleRef };
 };
@@ -48,6 +49,8 @@ export const PreviewStage = (): JSX.Element => {
   // 选择器必须返回稳定引用：每次新建数组会让 useSyncExternalStore 反复重渲染
   const files = useStudioStore((state) => state.project?.files) ?? EMPTY_FILES;
   const loading = useStudioStore((state) => state.loading);
+  // 项目的画幅（建项目时随模板定下）：预览外框按它留比例，页面按它的设计稿尺寸渲染
+  const size = canvasSizeOf(useStudioStore((state) => state.project?.project.canvas ?? null));
 
   const canvasMode = useUiStore((state) => state.canvasMode);
   const setCanvasMode = useUiStore((state) => state.setCanvasMode);
@@ -57,7 +60,7 @@ export const PreviewStage = (): JSX.Element => {
   const showToast = useUiStore((state) => state.showToast);
   const openModal = useUiStore((state) => state.openModal);
 
-  const { viewRef, scaleRef } = useFit();
+  const { viewRef, scaleRef } = useFit(size);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const zoomRef = useRef<{ doc: Document; handler: () => void } | null>(null);
 
@@ -175,7 +178,7 @@ export const PreviewStage = (): JSX.Element => {
         </div>
       </div>
 
-      <div className="frame" id="previewBox" hidden={isEmpty}>
+      <div className="frame" id="previewBox" hidden={isEmpty} style={frameVars(size)}>
         <div className="frame-bar">
           <div className="frame-dots">
             <i />
@@ -236,7 +239,7 @@ export const PreviewStage = (): JSX.Element => {
       </div>
 
       {/* 还没有作品时的占位 */}
-      <div className="frame-empty" id="canvasEmpty" hidden={!isEmpty}>
+      <div className="frame-empty" id="canvasEmpty" hidden={!isEmpty} style={frameVars(size)}>
         <div>
           <IconCanvasEmpty size={26} />
           {loading ? "正在读取项目…" : "成品会出现在这里"}

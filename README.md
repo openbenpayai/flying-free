@@ -97,9 +97,28 @@ npm run dev:web                       # Vite，127.0.0.1:5173（/api 代理到 3
 
 1. **设置 › 模型 → 添加端点**：填接口地址 + 模型 id + 密钥（任何 OpenAI 兼容接口都行）。应用不预置任何厂商，模型只来自你自己配的端点。
 2. **右上角「工作目录」**：选一个文件夹，所有项目的产物都生成在它下面。
-3. **新建项目**，在输入台里描述你想要的页面，例如「做一页咖啡新品上市落地页，首屏要有价格和预约按钮」。
+3. **新建项目**，在输入台里描述你想要的页面，例如「做一页咖啡新品上市落地页，首屏要有价格和预约按钮」；或者在首屏点一个**模板**（见下）。
 
 要带素材时点输入台左下角的「附件」：文件上传到项目的 `assets/` 目录，发送时把路径一起写进消息（对话里显示成附件卡片），agent 直接用 `read_file` 读（图片 / 音频 / 视频 / 文本 / PDF，单个 ≤ 20 MB，一次最多 10 个；同名不会覆盖）。刚点「新建项目」还没发第一条消息时，附件会先留在本地，发送时随新项目一起上传。
+
+### 模板
+
+首屏空态（全新启动或刚点「新建项目」）显示模板库。点一张模板卡 = 把示例需求填进输入框 + **绑定**这个模板：首次生成时模板 id 与画幅写进项目的 `.project.json`，模型先读模板正文再按它的版式与画幅出页；预览、放大、选稿缩略图和导出都跟着这个画幅走。输入框上方那条模板可以随时取消；项目建好之后不能换模板（要换就新建项目）。
+
+模板**就是技能**，随包 6 个，在 `src/agent/skills/<id>/SKILL.md`。加一个模板只要加一个目录，frontmatter 里写：
+
+```yaml
+template: true            # 出不出现在首屏模板库
+title: 活动邀请卡          # 卡片标题
+summary: 一句话说明         # 卡片副标题（不写就用 title）
+category: 活动             # 卡片右下角的分类
+icon: image               # spark / image / play / code
+canvas: 1:1               # 默认画幅：16:9 / 9:16 / 1:1 / 4:5（写错会被滤掉，不进模板库）
+duration-ms: 5000         # 建议时长（可选），显示成「5 秒」
+prompt: 做一张……          # 点卡片时预填进输入框的示例需求
+```
+
+正文照常写给模型看（版式、必备模块、节奏、常见坑、页面契约）。模板在首屏的顺序按 id 字母序。
 
 ### 导出视频
 
@@ -194,11 +213,11 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 | POST | `/api/sessions/:id/actions` | `compact` / `set_stage` / `set_model` / `confirm_brief` / `skip_brief` / `request_more_directions` / `select_draft` / `start_export` / `cancel_export` |
 | DELETE | `/api/sessions/:id` | 回收会话（flush JSONL） |
 | GET | `/api/sessions/:id/events` | SSE：`data: {id, sessionId, ts, event}` |
-| GET | `/api/bootstrap` | 首屏全量：设置 + 项目列表 + 当前项目快照 + 模型 + 端点（密钥掩码）+ 工具目录 + 当前会话 id |
+| GET | `/api/bootstrap` | 首屏全量：设置 + 项目列表 + 当前项目快照 + 模型 + 端点（密钥掩码）+ 工具目录 + 模板库 + 当前会话 id |
 | GET / PATCH | `/api/settings` | 全局设置 |
 | GET / POST | `/api/fs/dirs` | 目录浏览与新建（工作目录选择器） |
 | GET | `/api/projects` · `/api/projects/:id` | 项目列表（`?archived=1` 含归档）· 项目快照 |
-| POST / PATCH | `/api/projects` · `/api/projects/:id` | 新建 · 重命名 / 归档 |
+| POST / PATCH | `/api/projects` · `/api/projects/:id` | 新建（可带 `template` / `canvas`，服务端校验后写进 `.project.json`）· 重命名 / 归档 |
 | POST | `/api/projects/:id/drafts/select` | 选稿写回 `drafts.json` |
 | GET | `/api/projects/:id/files/content?path=` | 项目内文本文件内容 |
 | GET | `/api/projects/:id/raw/*` | 项目内静态资源（iframe 预览 / `<video>` / 下载），路径经守卫 |
@@ -213,7 +232,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 
 ## 现状与没做的
 
-已经跑通：五阶段全流程、三栏界面、设置与密钥、工作目录选择、导出成片（需本机 ffmpeg + Chrome）、桌面打包。
+已经跑通：五阶段全流程、三栏界面、首屏模板库（点模板即绑定版式与画幅）、设置与密钥、工作目录选择、导出成片（需本机 ffmpeg + Chrome）、桌面打包。
 
 还没做：
 

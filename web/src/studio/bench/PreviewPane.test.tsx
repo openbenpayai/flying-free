@@ -6,7 +6,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { PreviewStage } from "./PreviewPane.tsx";
-import { projectSnapshot } from "../../test/helpers.ts";
+import { projectSnapshot, projectSummary } from "../../test/helpers.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 
@@ -44,6 +44,33 @@ describe("PreviewStage", () => {
     expect(document.getElementById("frameUrl")).toHaveTextContent("index.html");
     expect(document.getElementById("previewFrame")).toHaveAttribute("src", "/api/projects/p1/raw/index.html");
     expect(document.getElementById("player")).toHaveAttribute("hidden");
+  });
+
+  test("竖版项目（9:16）：外框按项目画幅留比例，页面按 720×1280 的设计稿渲染", () => {
+    setProject({ page: "index.html", project: projectSummary({ canvas: "9:16" }) });
+    render(<PreviewStage />);
+
+    const box = document.getElementById("previewBox") as HTMLElement;
+    expect(box.style.getPropertyValue("--frame-ratio")).toBe("720 / 1280");
+    expect(box.style.getPropertyValue("--frame-w")).toBe("720px");
+    expect(box.style.getPropertyValue("--frame-h")).toBe("1280px");
+  });
+
+  test("竖版项目：页面按画幅等比缩放（不是写死 1280×720）", () => {
+    // jsdom 没有布局：给容器一个 360×640 的可用空间，看缩放系数
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 360 });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 640 });
+    try {
+      setProject({ page: "index.html", project: projectSummary({ canvas: "9:16" }) });
+      render(<PreviewStage />);
+      // min(360 / 720, 640 / 1280) = 0.5
+      expect(document.getElementById("previewScale")?.style.transform).toBe("scale(0.5)");
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, "clientWidth", original);
+      else delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+      delete (HTMLElement.prototype as { clientHeight?: unknown }).clientHeight;
+    }
   });
 
   test("只有 index.mp4：自动切到成片，用 <video> 播放", () => {
