@@ -148,6 +148,8 @@ describe("App", () => {
     const sentText = JSON.parse(String(sent?.[1]?.body)).text as string;
     expect(sentText).toContain(template().prompt);
     expect(sentText).toContain("模板（已绑定到项目）：event-invite · 活动邀请卡 · 1:1");
+    // 发出去之后输入台上那条模板就没了（气泡里有标签，落盘在项目里）
+    expect(document.getElementById("templateChip")).toBeNull();
   });
 
   test("选完工作目录：直接进入草稿态，模板库可用", async () => {

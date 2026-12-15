@@ -41,9 +41,6 @@ export const Composer = (): JSX.Element => {
   const materializeProject = useStudioStore((state) => state.materializeProject);
   const pickedTemplate = useStudioStore((state) => state.pickedTemplate);
   const pickTemplate = useStudioStore((state) => state.pickTemplate);
-  const templates = useStudioStore((state) => state.templates);
-  const projectTemplate = useStudioStore((state) => state.project?.project.template ?? null);
-  const projectCanvas = useStudioStore((state) => state.project?.project.canvas ?? null);
   const refreshProject = useStudioStore((state) => state.refreshProject);
   const setDefaultModel = useStudioStore((state) => state.setDefaultModel);
   const showToast = useStudioStore((state) => state.showToast);
@@ -120,19 +117,12 @@ export const Composer = (): JSX.Element => {
   const current = models.find((model) => model.id === (sessionModel ?? defaultModel?.model)) ?? models[0];
 
   /**
-   * 输入框上方的那条模板：草稿态显示选中的（可取消），已有项目显示它绑定的（只读）。
-   * 只有"还没有会话"时才能取消：模板在建项目时落盘，之后换不了。
+   * 输入框上方的那条模板：只在**还没发送**时出现（草稿态选中的那个，可取消）。
+   * 发出去之后它就没了——模板已经落盘到项目、对话气泡里也有标签，输入台不用再重复一遍。
    */
-  const draftTemplate = sessionId === null ? pickedTemplate : null;
-  const chip = draftTemplate
-    ? { title: draftTemplate.title, canvas: draftTemplate.canvas, removable: true }
-    : projectTemplate
-      ? {
-          title: templates.find((item) => item.id === projectTemplate)?.title ?? projectTemplate,
-          canvas: projectCanvas,
-          removable: false,
-        }
-      : null;
+  const chip = sessionId === null && pickedTemplate !== null
+    ? { title: pickedTemplate.title, canvas: pickedTemplate.canvas }
+    : null;
 
   const [sending, setSending] = useState(false);
 
@@ -245,20 +235,16 @@ export const Composer = (): JSX.Element => {
       <div className="composer" id="composer">
         {chip ? (
           <div className="template-bar">
-            <span className={`template-chip${chip.removable ? "" : " is-bound"}`} id="templateChip">
+            <span className="template-chip" id="templateChip">
               <span className="template-label">模板</span>
               <b>{chip.title}</b>
-              {chip.canvas ? (
-                <span className="template-ratio">
-                  <i style={ratioBoxOf(chip.canvas)} />
-                  {chip.canvas}
-                </span>
-              ) : null}
-              {chip.removable ? (
-                <button type="button" className="template-remove" aria-label="取消模板" onClick={() => pickTemplate(null)}>
-                  <IconClose size={11} />
-                </button>
-              ) : null}
+              <span className="template-ratio">
+                <i style={ratioBoxOf(chip.canvas)} />
+                {chip.canvas}
+              </span>
+              <button type="button" className="template-remove" aria-label="取消模板" onClick={() => pickTemplate(null)}>
+                <IconClose size={11} />
+              </button>
             </span>
           </div>
         ) : null}

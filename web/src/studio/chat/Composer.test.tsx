@@ -311,10 +311,9 @@ describe("Composer", () => {
     await vi.waitFor(() => expect(useStudioStore.getState().drafting).toBe(false));
     const created = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/projects" && init?.method === "POST");
     expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "市集邀请页", template: "event-invite", canvas: "1:1" });
-    // 建好之后由项目快照接手：输入框上方那条变成只读
+    // 发出去之后输入台上那条模板就消失：已经落盘、气泡里也有标签，不用再重复
     expect(useStudioStore.getState().pickedTemplate).toBe(null);
-    expect(document.getElementById("templateChip")).toHaveTextContent("活动邀请卡");
-    expect(screen.queryByRole("button", { name: "取消模板" })).toBeNull();
+    expect(document.getElementById("templateChip")).toBeNull();
   });
 
   test("首次生成失败：模板选择还在（重试仍然按模板建项目）", async () => {
@@ -394,7 +393,7 @@ describe("Composer", () => {
     expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(`${picked.prompt}\n\n${formatTemplateBlock(picked)}`);
   });
 
-  test("已有项目：只读显示它绑定的模板（没有取消按钮）", () => {
+  test("已有项目（模板早就发过了）：输入台上不再显示模板条", () => {
     act(() => {
       useStudioStore.setState({
         settings: settings() as never,
@@ -405,13 +404,10 @@ describe("Composer", () => {
     });
     render(<Composer />);
 
-    const chip = document.getElementById("templateChip");
-    expect(chip).toHaveTextContent("活动邀请卡");
-    expect(chip).toHaveTextContent("1:1");
-    expect(screen.queryByRole("button", { name: "取消模板" })).toBeNull();
+    expect(document.getElementById("templateChip")).toBeNull();
   });
 
-  test("已有项目绑定的模板不在模板库里（模板被删了）：显示 id，不假装有标题", () => {
+  test("项目绑定的模板不在模板库里：输入台也不显示模板条（不显示一个裸 id）", () => {
     act(() => {
       useStudioStore.setState({
         settings: settings() as never,
@@ -422,7 +418,7 @@ describe("Composer", () => {
     });
     render(<Composer />);
 
-    expect(document.getElementById("templateChip")).toHaveTextContent("gone-template");
+    expect(document.getElementById("templateChip")).toBeNull();
   });
 
   test("模型按钮显示可用模型，点开列出全部并写默认模型", async () => {
