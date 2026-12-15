@@ -43,7 +43,7 @@ const makeDeps = async (
     session: { projectDir, markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     appKeys: async () => keys,
     net: { fetch: fakeFetch, lookup },
   };
@@ -289,7 +289,7 @@ test("web_fetch：不注入 fetch 时走钉死地址（生产路径），不会�
     session: { projectDir, markRead: () => undefined, hasRead: () => false },
     bus: new SessionBus("t"),
     choices: new ChoiceRegistry(new SessionBus("t")),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     // 只给 lookup：校验通过（TEST-NET-1 是公网地址），随后连接必然失败
     net: { lookup: async () => ["192.0.2.1"] },
   };

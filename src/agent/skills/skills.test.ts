@@ -1,0 +1,108 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { loadSkills, parseSkill, templateOf } from "./index.ts";
+
+const SHIPPED_SKILLS_DIR = join(dirname(fileURLToPath(import.meta.url)));
+
+const writeSkill = async (dir: string, id: string, source: string): Promise<void> => {
+  await mkdir(join(dir, id), { recursive: true });
+  await writeFile(join(dir, id, "SKILL.md"), source, "utf8");
+};
+
+const tempDir = (): Promise<string> => mkdtemp(join(tmpdir(), "ff-skills-"));
+
+test("parseSkill：frontmatter 之外的字段进 meta，不进正文", () => {
+  const skill = parseSkill(
+    "---\nname: demo\ndescription: 什么时候读我\ntemplate: true\ntitle: 演示\ncanvas: 9:16\nduration-ms: 6000\n---\n\n正文内容",
+    "demo",
+  );
+  assert.ok(skill);
+  assert.equal(skill.name, "demo");
+  assert.equal(skill.body, "正文内容");
+  assert.equal(skill.meta.title, "演示");
+  assert.equal(skill.meta.canvas, "9:16");
+  assert.ok(!skill.meta.name && !skill.meta.description, "name / description 不重复进 meta");
+});
+
+test("templateOf：只有带齐 title / prompt / canvas 的技能才算模板", () => {
+  const full = parseSkill(
+    "---\nname: t\ndescription: d\ntemplate: true\ntitle: 标题\nprompt: 提示词\ncanvas: 1:1\n---\n\n正文",
+    "t",
+  );
+  assert.ok(full);
+  const info = templateOf(full);
+  assert.deepEqual(info, {
+    id: "t",
+    title: "标题",
+    summary: "标题",
+    category: "通用",
+    icon: "spark",
+    prompt: "提示词",
+    canvas: "1:1",
+  });
+
+  // 没标 template / 缺字段：一律不是模板
+  const plain = parseSkill("---\nname: p\ndescription: d\n---\n\n正文", "p");
+  assert.ok(plain);
+  assert.equal(templateOf(plain), undefined);
+
+  const missing = parseSkill("---\nname: m\ndescription: d\ntemplate: true\ntitle: 标题\n---\n\n正文", "m");
+  assert.ok(missing);
+  assert.equal(templateOf(missing), undefined);
+});
+
+test("templateOf：脏字段被规整（未知图标 → spark；非正整数时长 → 丢弃）", () => {
+  const skill = parseSkill(
+    "---\nname: t\ndescription: d\ntemplate: true\ntitle: 标题\nsummary: 一句话\ncategory: 营销\nicon: rocket\nprompt: 提示词\ncanvas: 16:9\nduration-ms: abc\n---\n\n正文",
+    "t",
+  );
+  assert.ok(skill);
+  const info = templateOf(skill);
+  assert.ok(info);
+  assert.equal(info.icon, "spark");
+  assert.equal(info.category, "营销");
+  assert.equal(info.summary, "一句话");
+  assert.equal(info.durationMs, undefined);
+});
+
+test("loadSkills：目录不存在返回空索引（还没有技能不是错误）", async () => {
+  const index = await loadSkills(join(await tempDir(), "nope"));
+  assert.deepEqual(index.list(), []);
+  assert.equal(index.renderIndex(), "");
+  assert.deepEqual(index.templates(), []);
+  assert.equal(index.get("any"), undefined);
+});
+
+test("loadSkills：模板与普通技能同住一个目录，模板进模板库、普通技能不进", async () => {
+  const dir = await tempDir();
+  await writeSkill(dir, "tpl", "---\nname: tpl\ndescription: d\ntemplate: true\ntitle: 模板\nprompt: p\ncanvas: 4:5\nduration-ms: 5000\n---\n\n正文");
+  await writeSkill(dir, "plain", "---\nname: plain\ndescription: 普通技能\n---\n\n正文");
+  await writeSkill(dir, "broken", "没有 frontmatter");
+
+  const index = await loadSkills(dir);
+  assert.deepEqual(index.list().map((skill) => skill.name), ["plain", "tpl"]);
+  assert.match(index.renderIndex(), /- plain：普通技能/);
+  assert.match(index.renderIndex(), /- tpl：d/);
+  assert.deepEqual(index.templates(), [
+    { id: "tpl", title: "模板", summary: "模板", category: "通用", icon: "spark", prompt: "p", canvas: "4:5", durationMs: 5000 },
+  ]);
+});
+
+test("随包模板：每个模板的 id 与目录名一致、画幅合法、必填字段齐全", async () => {
+  const index = await loadSkills(SHIPPED_SKILLS_DIR);
+  const templates = index.templates();
+  assert.ok(templates.length > 0, "应该随包带模板");
+  const valid = new Set(["16:9", "9:16", "1:1", "4:5"]);
+  for (const template of templates) {
+    const skill = index.get(template.id);
+    assert.ok(skill, `${template.id} 应该能按 id 取到技能正文`);
+    assert.ok(template.title && template.summary && template.prompt, `${template.id} 必填字段齐全`);
+    assert.ok(valid.has(template.canvas), `${template.id} 画幅合法：${template.canvas}`);
+    // 模型读到的技能索引必须说清"什么时候读我"，否则模型永远不会去读
+    assert.ok(skill.description.length >= 10, `${template.id} 的 description 要写清触发时机`);
+  }
+});

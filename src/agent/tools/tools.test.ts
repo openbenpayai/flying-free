@@ -11,7 +11,7 @@ import { editFileTool, listDirTool, readFileTool, writeFileTool } from "./fs.ts"
 import { createSemaphore } from "./gate.ts";
 import { abortError, resolveInside } from "./path-guard.ts";
 
-const emptySkills: SkillIndex = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
+const emptySkills: SkillIndex = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
 
 const makeDeps = async () => {
   const projectDir = await mkdtemp(join(tmpdir(), "ff-tools-"));

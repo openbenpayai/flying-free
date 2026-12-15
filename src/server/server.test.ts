@@ -27,7 +27,7 @@ const startTestServer = async (
   models.setProvider(faux.provider);
   faux.setResponses(responses);
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
-  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
+  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
   const projectsRoot = await mkdtemp(join(tmpdir(), "ff-server-projects-"));
   // 隔离用户真实配置：settings / app-keys / keys 都落到临时目录。
   // 否则会读到开发者 ~/.flying-free/settings.json 里的 workCwd，建会话时去真实

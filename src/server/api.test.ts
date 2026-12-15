@@ -44,7 +44,7 @@ const startHarness = async (
   if (options.withFaux !== false) models.setProvider(faux.provider);
   faux.setResponses(responses);
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
-  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
+  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
   const app = createApp({
     registry,
     models,

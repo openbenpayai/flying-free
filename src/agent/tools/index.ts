@@ -77,7 +77,7 @@ export const builtinToolCatalog = (): ToolInfo[] => {
     session: { projectDir: "", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
   });
   return tools.map((tool) => ({
     name: tool.name,

@@ -14,6 +14,29 @@ export interface Skill {
   body: string;
   /** 正文内容 hash：变了就强制重读 */
   hash: string;
+  /** frontmatter 里的其余字段（模板的 title / prompt / canvas 等）；只给界面与装配读，不进模型 */
+  meta: Readonly<Record<string, string>>;
+}
+
+/**
+ * 首屏模板库里的一张卡片（`skills/<id>/SKILL.md` 的 frontmatter 派生）。
+ *
+ * 模板**就是技能**：正文给模型读（版式、节奏、常见坑），frontmatter 给界面读（标题、预填提示词、默认画幅）。
+ * 两者同源，改一处两边一起变，不会出现"界面上叫 A、模型读到的是 B"。
+ */
+export interface TemplateInfo {
+  /** 模板 id = 技能名（`read_skill` 用它读正文） */
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  icon: "spark" | "image" | "play" | "code";
+  /** 点模板时预填进输入框的示例需求 */
+  prompt: string;
+  /** 默认画幅（`16:9` / `9:16` / `1:1` / `4:5`）；由服务端用 `isCanvas` 校验 */
+  canvas: string;
+  /** 建议时长（毫秒）；页面没写 `data-duration-ms` 时按它写 */
+  durationMs?: number;
 }
 
 export interface SkillIndex {
@@ -21,9 +44,20 @@ export interface SkillIndex {
   list(): readonly Skill[];
   get(name: string): Skill | undefined;
   renderIndex(): string;
+  /** 首屏模板库（没有模板时返回空数组）；由 `template: true` 的技能派生 */
+  templates(): readonly TemplateInfo[];
 }
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/;
+
+/** frontmatter 里的数值字段：只认正整数，脏值当没有。 */
+const positiveInt = (value: string | undefined): number | undefined => {
+  if (value === undefined) return undefined;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+const TEMPLATE_ICONS = new Set(["spark", "image", "play", "code"]);
 
 export const parseSkill = (source: string, fallbackName: string): Skill | undefined => {
   const match = FRONTMATTER.exec(source);
@@ -38,7 +72,33 @@ export const parseSkill = (source: string, fallbackName: string): Skill | undefi
   const description = fields.get("description");
   if (!description) return undefined;
   const body = source.slice(match[0].length).trim();
-  return { name, description, body, hash: createHash("sha256").update(body).digest("hex").slice(0, 8) };
+  const meta: Record<string, string> = {};
+  for (const [key, value] of fields) {
+    if (key !== "name" && key !== "description") meta[key] = value;
+  }
+  return { name, description, body, hash: createHash("sha256").update(body).digest("hex").slice(0, 8), meta };
+};
+
+/**
+ * 技能 → 模板卡片。**只有带齐 title / prompt / canvas 的技能才算模板**：
+ * 缺字段的技能照常进技能索引（模型自己判断什么时候读），只是不出现在首屏模板库里。
+ */
+export const templateOf = (skill: Skill): TemplateInfo | undefined => {
+  if (skill.meta.template !== "true") return undefined;
+  const { title, summary, prompt, canvas } = skill.meta;
+  if (!title || !prompt || !canvas) return undefined;
+  const icon = skill.meta.icon;
+  const durationMs = positiveInt(skill.meta["duration-ms"]);
+  return {
+    id: skill.name,
+    title,
+    summary: summary ?? title,
+    category: skill.meta.category ?? "通用",
+    icon: icon !== undefined && TEMPLATE_ICONS.has(icon) ? (icon as TemplateInfo["icon"]) : "spark",
+    prompt,
+    canvas,
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
 };
 
 /** 扫描 `<dir>` 下每个子目录里的 `SKILL.md`。目录不存在时返回空索引（还没有技能不是错误）。 */
@@ -57,6 +117,7 @@ export const loadSkills = async (dir: string): Promise<SkillIndex> => {
   }
   skills.sort((a, b) => a.name.localeCompare(b.name));
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
+  const templates = skills.map(templateOf).filter((item): item is TemplateInfo => item !== undefined);
   return {
     dir,
     list: () => skills,
@@ -65,6 +126,7 @@ export const loadSkills = async (dir: string): Promise<SkillIndex> => {
       skills.length === 0
         ? ""
         : skills.map((skill) => `- ${skill.name}：${skill.description}`).join("\n"),
+    templates: () => templates,
   };
 };
 

@@ -41,7 +41,7 @@ const setup = async (): Promise<Harness> => {
 
   const models = createModels();
   const registry = new SessionRegistry({ idleMs: 60_000, sweepMs: 60_000 });
-  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" };
+  const skills = { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] };
   const app = createApp({
     registry,
     models,

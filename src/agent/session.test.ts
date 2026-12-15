@@ -386,6 +386,7 @@ test("技能兜底：没读过就拦下并注入正文，读过之后放行", as
     list: () => [skill],
     get: (name) => (name === "demo" ? skill : undefined),
     renderIndex: () => "- demo：用 gated 之前读",
+    templates: () => [],
   };
   const gated: StudioTool = {
     name: "gated",

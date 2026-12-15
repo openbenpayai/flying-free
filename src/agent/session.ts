@@ -266,7 +266,7 @@ export class Session {
         dir: join(this.options.sessionsDir ?? defaultSessionsDir(this.options.projectId), "sub", this.options.sessionId),
         ...(this.options.disabledTools === undefined ? {} : { disabledTools: this.options.disabledTools }),
       },
-      skills: this.options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+      skills: this.options.skills ?? { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     };
   }
 

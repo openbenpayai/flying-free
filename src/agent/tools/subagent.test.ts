@@ -217,7 +217,7 @@ test("参数校验：label / prompt 不能为空；不给运行时报明确错�
     session: { projectDir: "/tmp", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
   };
   const tool = createTools(deps).find((item) => item.name === "spawn_subagents");
   assert.ok(tool, "工具目录里要有 spawn_subagents");
@@ -231,7 +231,7 @@ test("子代理工具集：只读 fs + web；永远没有 spawn_subagents；canW
     session: { projectDir: "/tmp", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
   };
   const runtime = { model: () => undefined as never, streamFn: undefined as never };
   const names = (canWrite: boolean, disabled: string[] = []) =>

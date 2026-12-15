@@ -29,7 +29,7 @@ const make = (run: ToolDeps["exportVideo"]) => {
     session: { projectDir: "/tmp/project", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     exportVideo: async (options) => {
       calls.push(options);
       return run ? await run(options) : result;
@@ -92,7 +92,7 @@ test("render_video 在默认工具目录里", () => {
     session: { projectDir: "", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
   }).map((tool) => tool.name);
   assert.ok(names.includes("render_video"));
 });

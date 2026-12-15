@@ -29,7 +29,7 @@ const make = (run: ToolDeps["previewSheet"]) => {
     session: { projectDir: "/tmp/project", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     previewSheet: async (options) => {
       calls.push(options);
       // 真实现会把入口回填到结果里（默认 index.html）
@@ -108,7 +108,7 @@ test("preview_sheet 在默认工具目录里", () => {
     session: { projectDir: "", markRead: () => undefined, hasRead: () => false },
     bus,
     choices: new ChoiceRegistry(bus),
-    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "" },
+    skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
   }).map((tool) => tool.name);
   assert.ok(names.includes("preview_sheet"));
 });
