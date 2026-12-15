@@ -37,6 +37,8 @@ export interface TemplateInfo {
   canvas: string;
   /** 建议时长（毫秒）；页面没写 `data-duration-ms` 时按它写 */
   durationMs?: number;
+  /** 篇幅分组：`short` 短视频（单屏 5–10 秒）/ `long` 长视频（多幕 30–60 秒） */
+  length: "short" | "long";
 }
 
 export interface SkillIndex {
@@ -58,6 +60,16 @@ const positiveInt = (value: string | undefined): number | undefined => {
 };
 
 const TEMPLATE_ICONS = new Set(["spark", "image", "play", "code"]);
+
+const TEMPLATE_LENGTHS = new Set(["short", "long"]);
+
+/** frontmatter 没写 `length` 时的兜底阈值：建议时长达到 15 秒算长视频，其余算短视频。 */
+const LONG_VIDEO_MIN_MS = 15_000;
+
+const lengthOf = (value: string | undefined, durationMs: number | undefined): TemplateInfo["length"] => {
+  if (value !== undefined && TEMPLATE_LENGTHS.has(value)) return value as TemplateInfo["length"];
+  return durationMs !== undefined && durationMs >= LONG_VIDEO_MIN_MS ? "long" : "short";
+};
 
 export const parseSkill = (source: string, fallbackName: string): Skill | undefined => {
   const match = FRONTMATTER.exec(source);
@@ -98,6 +110,7 @@ export const templateOf = (skill: Skill): TemplateInfo | undefined => {
     prompt,
     canvas,
     ...(durationMs === undefined ? {} : { durationMs }),
+    length: lengthOf(skill.meta.length, durationMs),
   };
 };
 
@@ -117,7 +130,11 @@ export const loadSkills = async (dir: string): Promise<SkillIndex> => {
   }
   skills.sort((a, b) => a.name.localeCompare(b.name));
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
-  const templates = skills.map(templateOf).filter((item): item is TemplateInfo => item !== undefined);
+  // 首屏按「短视频 → 长视频」分组，组内保持 id 字母序
+  const templates = skills
+    .map(templateOf)
+    .filter((item): item is TemplateInfo => item !== undefined)
+    .sort((a, b) => (a.length === b.length ? a.id.localeCompare(b.id) : a.length === "short" ? -1 : 1));
   return {
     dir,
     list: () => skills,

@@ -2,6 +2,7 @@
 name: data-story
 description: 用户要把数据（年报 / 战报 / 调研结论）做成短片或竖屏数据页时读我；一屏只讲一个数字，竖屏 9:16。
 template: true
+length: short
 title: 数据故事短片
 summary: 一个数字一个画面，竖屏可直接导出
 category: 数据

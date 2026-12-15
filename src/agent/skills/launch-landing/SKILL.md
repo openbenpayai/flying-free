@@ -2,6 +2,7 @@
 name: launch-landing
 description: 用户要做「新品上市 / 发布会 / 促销」的首屏落地页，或明确说"照落地页模板来"时读我；只出一屏，不做长滚动页。
 template: true
+length: short
 title: 新品上市首屏
 summary: 价格、上市日期、预约按钮一屏讲完
 category: 营销

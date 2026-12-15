@@ -38,6 +38,7 @@ const templateSkills = (): SkillIndex => {
       prompt: "做一张活动邀请页",
       canvas: "1:1",
       durationMs: 5000,
+      length: "short",
     },
     {
       id: "broken-canvas",
@@ -47,6 +48,7 @@ const templateSkills = (): SkillIndex => {
       icon: "spark",
       prompt: "p",
       canvas: "21:9",
+      length: "short",
     },
   ];
   const skill = { name: "event-invite", description: "做活动邀请页时读我", body: "正文", hash: "h", meta: {} };

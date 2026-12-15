@@ -1,7 +1,6 @@
 ---
 name: product-showcase
 description: 用户要做「产品介绍 / 卖点讲解 / 发布会分屏」页面时读我；一屏内用分屏叙事 + 卖点卡片讲清三到四个卖点。
-template: true
 title: 产品介绍分屏
 summary: 分屏叙事 + 卖点卡片，适合发布会
 category: 营销

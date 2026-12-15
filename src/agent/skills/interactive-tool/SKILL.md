@@ -1,7 +1,6 @@
 ---
 name: interactive-tool
 description: 用户要做「可交互的小工具 / 计算器 / 拖拽原型」时读我；单页、无后端、状态驱动，导出时按初始状态出片。
-template: true
 title: 交互小工具
 summary: 可拖拽可计算的单页应用，无需后端
 category: 工具

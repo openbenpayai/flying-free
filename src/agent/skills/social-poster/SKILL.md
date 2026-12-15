@@ -1,7 +1,6 @@
 ---
 name: social-poster
 description: 用户要做「社媒竖版海报 / 小红书封面 / 朋友圈图」时读我；竖版 4:5，一屏一个大标题加一句钩子。
-template: true
 title: 社媒竖版海报
 summary: 4:5 竖版，一个大标题抓眼球
 category: 营销

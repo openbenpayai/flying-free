@@ -2,6 +2,7 @@
 name: event-invite
 description: 用户要做「活动邀请 / 报名页 / 倒计时海报」时读我；方形 1:1，一屏讲清时间、地点、怎么报名。
 template: true
+length: short
 title: 活动邀请卡
 summary: 时间地点加报名入口，方形可直接发群
 category: 活动

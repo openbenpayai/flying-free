@@ -234,7 +234,8 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 
 ### 5.3.1 首屏模板库（`Hero`）
 
-- 模板**就是技能**：卡片由 `src/agent/skills/<id>/SKILL.md` 的 frontmatter 派生（`template: true` + `title` / `summary` / `category` / `icon` / `prompt` / `canvas` / `duration-ms`），界面上不写死；加模板只加一个 `SKILL.md`。
+- 模板**就是技能**：卡片由 `src/agent/skills/<id>/SKILL.md` 的 frontmatter 派生（`template: true` + `title` / `summary` / `category` / `icon` / `prompt` / `canvas` / `duration-ms` / `length`），界面上不写死；加模板只加一个 `SKILL.md`。
+- 首屏模板库按 `length` 分两栏：左「短视频」（`short`，单屏 5–10 秒）、右「长视频」（`long`，多幕 30–60 秒），组标题带该组时长范围；缺省按 `duration-ms ≥ 15s` 兜底。两栏共用同一个 `radiogroup`，跨组仍是单选。
 - 点一张卡 = 预填示例需求 + 绑定（`studioStore.pickedTemplate`）：首次生成时随 `POST /api/projects` 落盘成 `.project.json` 的 `template` / `canvas`，模型每轮从 `<project_state>` 读到就先 `read_skill` 再出页。
 - 只在**草稿态**（没有会话）可选；已有项目不出模板卡（半路换版式会前后不一致），只留一句说明。
 - 画幅跟着项目走：预览外框 / 放大浮层 / 草稿缩略图按 `project.canvas` 的设计稿尺寸缩放（`common/canvas.ts` 的 `frameVars`），导出卡默认选中项目画幅。
@@ -341,7 +342,7 @@ json(body, status);
 | `studio/bench/PreviewPane.test.tsx` | 20 | 首屏占位、页面 / 成片切换、草稿预览、版本戳换地址、「改这帧」、放大入口、无障碍名字、竖版项目的外框比例与缩放系数 |
 | `store/api.test.ts` | 14 | 成功 / 空体 / 状态码 → `ApiError`、错误体 `error` 字段、非 JSON 兜底、网络层 `status 0`、401 拦截、各接口的路径与请求体、建项目带模板 / 画幅 |
 | `studio/chat/Composer.test.tsx` | 27 | 未连接禁用、空文本不可发、Enter 发送并清空、Shift+Enter 换行、输入法组字、Ctrl+Enter 模式、运行中变停止、附件、草稿态首次生成、模板条与取消、带模板建项目、失败后模板还在、模型选择 |
-| `studio/chat/Hero.test.tsx` | 5 | 模板卡渲染（标题 / 一句话 / 画幅 / 分类 / 时长）、点选绑定与换绑、已有会话不出模板卡、后端没有模板时不渲染 |
+| `studio/chat/Hero.test.tsx` | 7 | 模板卡渲染（标题 / 一句话 / 画幅 / 分类 / 时长）、点选绑定与换绑、按短视频 / 长视频分两栏并带组标题与时长范围、跨组单选、只有一类模板时只渲染一组、已有会话不出模板卡、后端没有模板时不渲染 |
 | `studio/chat/cards/ChoiceCard.test.tsx` | 8 | 单选 / 多选、确定 POST 与提交中、跳过取消、提交失败回退、已解决回显与禁用、未连接不发请求 |
 | `studio/bench/DraftsPane.test.tsx` | 11 | 方向卡与推荐徽标、对比维度、选稿（写回 / 阶段动作 / 失败）、「在画布预览」、混搭发送、空混搭不发、未连接提示、竖版项目的缩略图比例 |
 | `studio/sidebar/ProjectSidebar.test.tsx` | 6 | 列表与当前项、切换激活、键盘操作、归档、刷新、新建项目（dispose + boot） |

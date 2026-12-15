@@ -43,6 +43,7 @@ test("templateOf：只有带齐 title / prompt / canvas 的技能才算模板", 
     icon: "spark",
     prompt: "提示词",
     canvas: "1:1",
+    length: "short",
   });
 
   // 没标 template / 缺字段：一律不是模板
@@ -67,6 +68,24 @@ test("templateOf：脏字段被规整（未知图标 → spark；非正整数时
   assert.equal(info.category, "营销");
   assert.equal(info.summary, "一句话");
   assert.equal(info.durationMs, undefined);
+  assert.equal(info.length, "short");
+});
+
+test("templateOf：length 显式优先，缺省或脏值按建议时长兜底（≥ 15 秒算 long）", () => {
+  const make = (extra: string): ReturnType<typeof templateOf> => {
+    const skill = parseSkill(
+      `---\nname: t\ndescription: d\ntemplate: true\ntitle: 标题\nprompt: 提示词\ncanvas: 16:9\n${extra}---\n\n正文`,
+      "t",
+    );
+    assert.ok(skill);
+    return templateOf(skill);
+  };
+
+  assert.equal(make("length: long\nduration-ms: 5000\n")?.length, "long", "显式 long 不被时长覆盖");
+  assert.equal(make("length: short\nduration-ms: 45000\n")?.length, "short", "显式 short 不被时长覆盖");
+  assert.equal(make("duration-ms: 45000\n")?.length, "long", "没写 length 时按 45 秒兜底为 long");
+  assert.equal(make("length: medium\nduration-ms: 45000\n")?.length, "long", "非法 length 回退到时长推断");
+  assert.equal(make("length: medium\nduration-ms: 9000\n")?.length, "short");
 });
 
 test("loadSkills：目录不存在返回空索引（还没有技能不是错误）", async () => {
@@ -88,7 +107,17 @@ test("loadSkills：模板与普通技能同住一个目录，模板进模板库�
   assert.match(index.renderIndex(), /- plain：普通技能/);
   assert.match(index.renderIndex(), /- tpl：d/);
   assert.deepEqual(index.templates(), [
-    { id: "tpl", title: "模板", summary: "模板", category: "通用", icon: "spark", prompt: "p", canvas: "4:5", durationMs: 5000 },
+    {
+      id: "tpl",
+      title: "模板",
+      summary: "模板",
+      category: "通用",
+      icon: "spark",
+      prompt: "p",
+      canvas: "4:5",
+      durationMs: 5000,
+      length: "short",
+    },
   ]);
 });
 
@@ -105,4 +134,23 @@ test("随包模板：每个模板的 id 与目录名一致、画幅合法、必�
     // 模型读到的技能索引必须说清"什么时候读我"，否则模型永远不会去读
     assert.ok(skill.description.length >= 10, `${template.id} 的 description 要写清触发时机`);
   }
+});
+
+test("随包模板：短视频与长视频各占一半，且分组按 short → long、组内按 id 排", async () => {
+  const index = await loadSkills(SHIPPED_SKILLS_DIR);
+  const templates = index.templates();
+  const shorts = templates.filter((template) => template.length === "short");
+  const longs = templates.filter((template) => template.length === "long");
+  assert.ok(shorts.length > 0 && longs.length > 0, "两类模板都要有");
+  assert.equal(shorts.length, longs.length, "模板库一半短视频、一半长视频");
+  assert.deepEqual(
+    templates.map((template) => template.length),
+    [...shorts.map(() => "short"), ...longs.map(() => "long")],
+    "short 全部排在 long 前面",
+  );
+  assert.equal(new Set(templates.map((template) => template.id)).size, templates.length, "模板 id 不重复");
+  assert.ok(
+    longs.every((template) => (template.durationMs ?? 0) >= 30_000),
+    "长视频模板的建议时长至少 30 秒",
+  );
 });

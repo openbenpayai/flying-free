@@ -393,6 +393,8 @@ export interface TemplateInfo {
   canvas: string;
   /** 建议时长（毫秒） */
   durationMs?: number;
+  /** 篇幅分组：`short` 短视频（单屏）/ `long` 长视频（多幕时间线） */
+  length: "short" | "long";
 }
 
 /** 画幅（导出与预览共用；服务端 `render/export.ts` 的 `Canvas`）。 */

@@ -21,6 +21,18 @@ const dataStory = template({
   icon: "play",
   canvas: "9:16",
   durationMs: 9000,
+  length: "short",
+});
+
+const launchFilm = template({
+  id: "product-launch-film",
+  title: "产品发布长片",
+  summary: "六幕时间线讲完定位、卖点与行动号召",
+  category: "营销",
+  icon: "play",
+  canvas: "16:9",
+  durationMs: 45000,
+  length: "long",
 });
 
 /** 草稿态（没有会话）+ 两个模板。 */
@@ -83,6 +95,45 @@ describe("Hero 模板库", () => {
 
     expect(cards()).toHaveLength(0);
     expect(document.querySelector(".hero-note")).toBeInTheDocument();
+  });
+
+  test("按篇幅分两栏：短视频在前、长视频在后，各带组标题与时长范围；跨组仍是单选", async () => {
+    const user = userEvent.setup();
+    seed({ templates: [template(), dataStory, launchFilm] });
+    render(<Hero />);
+
+    const groups = [...document.querySelectorAll<HTMLElement>(".suggestion-group")];
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveAttribute("data-length", "short");
+    expect(groups[0]).toHaveAttribute("aria-label", "短视频");
+    expect(groups[0]).toHaveTextContent("短视频");
+    expect(groups[0]).toHaveTextContent("5–9 秒");
+    expect(groups[1]).toHaveAttribute("data-length", "long");
+    expect(groups[1]).toHaveAttribute("aria-label", "长视频");
+    expect(groups[1]).toHaveTextContent("长视频");
+    expect(groups[1]).toHaveTextContent("45 秒");
+    expect(groups[1]).toHaveTextContent("产品发布长片");
+    expect(cards().map((card) => card.getAttribute("data-template"))).toEqual([
+      "event-invite",
+      "data-story",
+      "product-launch-film",
+    ]);
+
+    // 跨组换绑：选中长视频后，短视频组的卡片自动取消
+    await user.click(cards()[2] as HTMLElement);
+    expect(useStudioStore.getState().pickedTemplate?.id).toBe("product-launch-film");
+    expect(cards()[2]).toHaveAttribute("aria-checked", "true");
+    expect(cards()[0]).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("只有一类模板时只渲染那一组", () => {
+    seed({ templates: [launchFilm] });
+    render(<Hero />);
+
+    const groups = [...document.querySelectorAll<HTMLElement>(".suggestion-group")];
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toHaveAttribute("data-length", "long");
+    expect(cards()).toHaveLength(1);
   });
 
   test("后端没有模板：不渲染模板区", () => {

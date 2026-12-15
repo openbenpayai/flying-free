@@ -184,6 +184,7 @@ export const template = (patch: Partial<TemplateInfo> = {}): TemplateInfo => ({
   prompt: "做一张周末市集的活动邀请页：要有活动名、时间、地点和报名入口，方形，可以直接发到群里。",
   canvas: "1:1",
   durationMs: 5000,
+  length: "short",
   ...patch,
 });
 

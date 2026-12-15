@@ -16,9 +16,25 @@ import { useUiStore } from "../../store/uiStore.ts";
 
 const FLOW = ["需求", "资料", "选稿", "预览", "导出"];
 
+/** 首屏模板分两栏：左边短视频、右边长视频。 */
+const GROUPS: ReadonlyArray<{ length: TemplateInfo["length"]; label: string }> = [
+  { length: "short", label: "短视频" },
+  { length: "long", label: "长视频" },
+];
+
 /** 建议时长（毫秒）→ "5 秒"；没写就不显示。 */
 const durationLabel = (durationMs: number | undefined): string | null =>
   durationMs === undefined ? null : `${Math.round(durationMs / 1000)} 秒`;
+
+/** 一组的时长范围（如 "5–9 秒"）；组里都没写时长就返回 null。 */
+const durationRange = (items: readonly TemplateInfo[]): string | null => {
+  const values = items.flatMap((item) => (item.durationMs === undefined ? [] : [item.durationMs]));
+  if (values.length === 0) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const seconds = (ms: number): number => Math.round(ms / 1000);
+  return min === max ? `${seconds(min)} 秒` : `${seconds(min)}–${seconds(max)} 秒`;
+};
 
 const TemplateCard = ({
   template,
@@ -97,17 +113,36 @@ export const Hero = (): JSX.Element => {
         <div className="templates">
           <div className="templates-head">
             <b>从模板开始</b>
-            <span>点一个模板：预填示例需求，并按它的版式与画幅出页</span>
+            <span>点一个模板：预填示例需求，短视频一屏成片，长视频多幕叙事</span>
           </div>
           <div className="suggestions" id="suggestions" role="radiogroup" aria-label="模板">
-            {templates.map((template) => (
-              <TemplateCard
-                key={template.id}
-                template={template}
-                picked={picked?.id === template.id}
-                onPick={choose}
-              />
-            ))}
+            {GROUPS.map(({ length, label }) => {
+              const items = templates.filter((template) => template.length === length);
+              if (items.length === 0) return null;
+              const range = durationRange(items);
+              return (
+                <div
+                  key={length}
+                  className="suggestion-group"
+                  role="group"
+                  aria-label={label}
+                  data-length={length}
+                >
+                  <div className="suggestion-group-head">
+                    <b>{label}</b>
+                    {range === null ? null : <span>{range}</span>}
+                  </div>
+                  {items.map((template) => (
+                    <TemplateCard
+                      key={template.id}
+                      template={template}
+                      picked={picked?.id === template.id}
+                      onPick={choose}
+                    />
+                  ))}
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : sessionId !== null ? (
