@@ -28,7 +28,7 @@
 | 阶段 | 目标 | 硬拦（禁止调用） | 产出 | 退出信号 |
 | --- | --- | --- | --- | --- |
 | `brief` 简报 | 问清缺口、采集资料 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` | `brief.json` `research.json` | 动作 `confirm_brief` / `skip_brief`（选择卡） |
-| `directions` 方向 | 2–3 个方向草稿 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
+| `directions` 方向 | 2–3 个方向草稿 | `build_page` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
 | `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `index.html` | `build_page` 成功且 `ok`（自动） |
 | `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 | 动作 `start_export`（选择卡或导出条） |
 | `deliver` 交付 | 出片并核对规格 | — | `mp4` | 导出成功（工具或 UI） |
@@ -39,6 +39,7 @@
 - **`deliver` 可重入**：导出完成回到 `revise`；阶段条的"交付"显示最近一次导出时间，不是一次性终态。
 - **`directions` 可原地重来**：`request_more_directions` 不迁移，只让 `runsInStage + 1`、`draftsReady = false`。
 - **硬拦清单故意短**。`write_file` `edit_file` `read_file` `list_dir` `web_*` `ask_choice` `spawn_subagents` `read_skill` 在所有阶段放行——便宜、可逆、跨阶段通用。
+- **`preview_sheet` 从「方向」阶段起放行**（最初简报 / 方向都拦）。草稿是选稿面板里直接渲染给用户看的真页面，模板正文也要求"写完用 preview_sheet 自检"；拦着的话每批草稿都撞一次闸门。它不驱动任何阶段迁移，放行不影响状态机。代价是每个草稿多起一次无头 Chrome。
 - **硬拦按名字生效**：未实现的工具（`build_page` 等）现在就能写进拦截表，工具上线时自动受控。
 
 ### 与 v0 / 现状的差异：阶段名

@@ -3296,6 +3296,14 @@ progress.progress::-moz-progress-bar {
   background: var(--bg-hover);
 }
 
+/* 用户气泡里的模板标签：带模板发出的那条消息上方 */
+.msg-template {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 6px;
+}
+
 .attach-list {
   display: flex;
   flex-wrap: wrap;

@@ -100,15 +100,15 @@ test("联网搜索没配置：指令里不提 web_search，配好了才提", () 
   }
 });
 
-test("有页面的阶段（生成 / 修改）让模型用 preview_sheet 自检；简报 / 方向阶段不提它（那时还被硬拦）", () => {
-  for (const stage of ["generate", "revise"] as const) {
+test("写页面的阶段（方向 / 生成 / 修改）让模型用 preview_sheet 自检；简报阶段不提它（那时还被硬拦）", () => {
+  for (const stage of ["directions", "generate", "revise"] as const) {
     assert.match(STAGE_SPECS[stage].instruction, /preview_sheet/, `${stage} 没有提自检`);
     assert.match(STAGE_SPECS[stage].instruction, /自检：/, `${stage} 缺少自检行`);
+    assert.ok(!STAGE_SPECS[stage].blockedTools.includes("preview_sheet"), `${stage} 不该拦 preview_sheet`);
   }
-  for (const stage of ["brief", "directions"] as const) {
-    assert.ok(!STAGE_SPECS[stage].instruction.includes("preview_sheet"), `${stage} 不该提被硬拦的工具`);
-    assert.ok(STAGE_SPECS[stage].blockedTools.includes("preview_sheet"), `${stage} 应该硬拦 preview_sheet`);
-  }
+  // 草稿也是要给用户看的真页面：方向阶段放行自检（模板正文要求"写完用 preview_sheet"）
+  assert.ok(!STAGE_SPECS.brief.instruction.includes("preview_sheet"), "brief 不该提被硬拦的工具");
+  assert.ok(STAGE_SPECS.brief.blockedTools.includes("preview_sheet"), "brief 应该硬拦 preview_sheet");
 });
 
 /* ───────── 选择卡选项上的阶段动作 ───────── */
@@ -420,7 +420,8 @@ const ALWAYS_ALLOWED = [
 
 const BLOCKED: Record<Stage, string[]> = {
   brief: [...EXPENSIVE, "save_drafts"],
-  directions: EXPENSIVE,
+  // 方向阶段放行 preview_sheet：草稿页写完要自检（见 STAGE_SPECS.directions）
+  directions: EXPENSIVE.filter((tool) => tool !== "preview_sheet"),
   generate: ["render_video"],
   revise: ["render_video"],
   deliver: [],
@@ -451,6 +452,7 @@ test("硬拦：reason 说明工具在哪些阶段才可用", async () => {
   assert.match(reason, /「生成」/);
   assert.match(reason, /「修改」/);
   assert.match(workflow.canCall("render_video").reason ?? "", /「交付」/);
+  assert.match(workflow.canCall("preview_sheet").reason ?? "", /「方向」/);
 });
 
 test("硬拦：迁移后立刻生效（brief 拦 build_page，到 generate 放行）", async () => {

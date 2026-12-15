@@ -144,7 +144,10 @@ describe("App", () => {
     // 原样发的是模板的示例需求：标题用模板名，模板与画幅随项目落盘
     expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "活动邀请卡", template: "event-invite", canvas: "1:1" });
     const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
-    expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(template().prompt);
+    // 发出去的消息是完整的示例需求，文末带一行模板标记（气泡里显示成模板标签）
+    const sentText = JSON.parse(String(sent?.[1]?.body)).text as string;
+    expect(sentText).toContain(template().prompt);
+    expect(sentText).toContain("模板（已绑定到项目）：event-invite · 活动邀请卡 · 1:1");
   });
 
   test("选完工作目录：直接进入草稿态，模板库可用", async () => {

@@ -17,7 +17,7 @@ import type { UploadedAsset } from "../../store/protocol.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
-import { formatAttachmentBlock } from "./attachments.ts";
+import { formatAttachmentBlock, formatTemplateBlock } from "./attachments.ts";
 import { clearComposerDraft, loadComposerDraft, saveComposerDraft } from "./draftStore.ts";
 
 const PLACEHOLDER_ENTER = "描述你想生成的网页，例如：做一页咖啡新品上市落地页，首屏要有价格和预约按钮…";
@@ -183,14 +183,16 @@ export const Composer = (): JSX.Element => {
       return;
     }
     const trimmed = text.trim();
-    // 附件只把路径告诉模型：文件已经在项目里，agent 用 list_dir / read_file 就能看到。
-    const body = [trimmed, formatAttachmentBlock(attachments.map((asset) => asset.path))]
-      .filter((part) => part !== "")
-      .join("\n\n");
     const pending = pendingFiles;
     const sentAttachments = attachments;
     // 首次生成失败时把模板选择也还回去：重试时建的新项目还得按这个模板来
     const sentTemplate = pickedTemplate;
+    // 附件只把路径告诉模型：文件已经在项目里，agent 用 list_dir / read_file 就能看到。
+    const body = [trimmed, formatAttachmentBlock(attachments.map((asset) => asset.path))]
+      .filter((part) => part !== "")
+      .join("\n\n");
+    // 带模板发出的消息在文末记一行：气泡里显示成模板标签，落盘后刷新也还在（只有首次生成会带）。
+    const templateBlock = sentTemplate === null ? "" : formatTemplateBlock(sentTemplate);
     setText("");
     setAttachments([]);
     setPendingFiles([]);
@@ -212,11 +214,11 @@ export const Composer = (): JSX.Element => {
           const booted = useSessionStore.getState();
           if (booted.sessionId === null) throw new Error(booted.bootError ?? "会话没有建起来");
           // 草稿态攒下的文件：项目建好后再上传（传进**新**项目），再把路径补进消息。
-          let finalBody = body;
+          let finalBody = [body, templateBlock].filter((part) => part !== "").join("\n\n");
           if (pending.length > 0) {
             const { assets } = await api.uploadAssets(pending, projectId);
             await refreshProject(projectId);
-            finalBody = [trimmed, formatAttachmentBlock(assets.map((asset) => asset.path))]
+            finalBody = [trimmed, formatAttachmentBlock(assets.map((asset) => asset.path)), templateBlock]
               .filter((part) => part !== "")
               .join("\n\n");
           }

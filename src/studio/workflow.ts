@@ -31,6 +31,13 @@ export interface StageSpec {
 
 const EXPENSIVE = ["build_page", "preview_sheet", "synth_voice", "synth_music", "render_video"] as const;
 
+/**
+ * 「方向」阶段拦的：出页 / 配音配乐 / 导出。`preview_sheet` 从「方向」起放行——
+ * 草稿也是要给用户看的真页面（选稿面板直接渲染成缩略图），模板正文也要求写完自检；
+ * 拦着的话模型每批草稿都会撞一次闸门。它不驱动任何阶段迁移，放行不影响状态机。
+ */
+const DIRECTIONS_BLOCKED = EXPENSIVE.filter((tool) => tool !== "preview_sheet");
+
 export const STAGE_SPECS: Record<Stage, StageSpec> = {
   brief: {
     id: "brief",
@@ -52,7 +59,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
   directions: {
     id: "directions",
     label: "方向",
-    blockedTools: EXPENSIVE,
+    blockedTools: DIRECTIONS_BLOCKED,
     nextHint:
       "给出 2–3 个方向草稿并写入 drafts.json，然后用 ask_choice 让用户选方向（选项带 action: select_draft:<草稿 id>）或再来一批（action: request_more_directions）。",
     instruction: [
@@ -61,7 +68,8 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "产出物：drafts.json。严格按这个 schema 写（顶层数组键必须是 versions，系统只认它）：",
       "  { \"comparisonDimensions\": [\"对比维度\"], \"versions\": [ { \"id\": \"A\", \"name\": \"方向名\", \"recommended\": true, \"recommendReason\": \"为什么推荐\", \"tags\": [\"标签\"], \"highlights\": { \"对比维度\": \"一句话对比\" }, \"file\": \"drafts/A.html\" } ] }",
       "  id 用 A / B / C；除 id 和 name 外都可省略，写了就原样渲染到选稿面板。selected 由系统在你选稿时写回，不要自己写。",
-      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / ask_choice / spawn_subagents（并行起草）。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / preview_sheet / ask_choice / spawn_subagents（并行起草）。",
+      "自检：每个草稿写完用 preview_sheet 看一眼拼图（画幅、溢出、首屏、报错），有问题先改再让用户选。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
       "停点：草稿写好后，简述每个方向的差异，然后调用 ask_choice 让用户选下一步。",
       "选项：每个方向一个（label 写方向名，action 写 select_draft:<草稿 id>，如 select_draft:B；id 必须和 drafts.json 里 versions[].id 完全一致），再加「这批都不合适，再来一批」（action: request_more_directions）。",

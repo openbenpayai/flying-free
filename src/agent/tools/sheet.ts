@@ -3,7 +3,7 @@
  *
  * 与 `render_video` 共用同一条渲染路径（`render/sheet.ts` → `ChromePage`），区别只有两点：
  * 不编码、不写项目文件；结果里带一张拼图，模型能直接看到画幅、溢出、首屏和时长是否如预期。
- * 阶段硬拦：简报 / 方向阶段不可用（`studio/workflow.ts` 的 EXPENSIVE），有页面之后才放行。
+ * 阶段硬拦：只在简报阶段不可用（`studio/workflow.ts` 的 EXPENSIVE）；方向阶段起放行——草稿页也要自检。
  */
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { isCanvas } from "../../render/export.ts";

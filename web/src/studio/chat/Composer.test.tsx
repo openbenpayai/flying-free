@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
+import { formatTemplateBlock } from "./attachments.ts";
 import { connectSession, json, projectSnapshot, projectSummary, settings, stubFetch, template } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
@@ -389,7 +390,8 @@ describe("Composer", () => {
     expect(JSON.parse(String(created?.[1]?.body))).toEqual({ title: "活动邀请卡", template: "event-invite", canvas: "1:1" });
     // 发出去的消息还是完整的示例需求
     const sent = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/messages"));
-    expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(picked.prompt);
+    // ……并在文末记一行模板标记（气泡里显示成模板标签）
+    expect(JSON.parse(String(sent?.[1]?.body)).text).toBe(`${picked.prompt}\n\n${formatTemplateBlock(picked)}`);
   });
 
   test("已有项目：只读显示它绑定的模板（没有取消按钮）", () => {

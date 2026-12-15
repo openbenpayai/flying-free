@@ -6,6 +6,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import { AssistantMessage, NoticeLine, UserMessage } from "./MessageItem.tsx";
+import { formatTemplateBlock } from "./attachments.ts";
 import {
   assistantItem,
   connectSession,
@@ -13,7 +14,9 @@ import {
   noteItem,
   projectFile,
   projectSnapshot,
+  projectSummary,
   stubFetch,
+  template,
   userItem,
 } from "../../test/helpers.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
@@ -84,6 +87,79 @@ describe("UserMessage", () => {
     const { container } = render(<UserMessage item={userItem("普通消息")} />);
     expect(container.querySelector(".msg-attach")).toBeNull();
     expect(container.querySelector(".bubble")).toHaveTextContent("普通消息");
+  });
+
+  test("带模板发出：气泡里显示模板标签，不显示标记行原文", () => {
+    const { container } = render(
+      <UserMessage
+        item={userItem(
+          `做一页咖啡新品上市首屏\n\n${formatTemplateBlock({ id: "launch-landing", title: "新品上市首屏", canvas: "16:9" })}`,
+        )}
+      />,
+    );
+
+    const tag = container.querySelector(".msg-template");
+    expect(tag).toHaveTextContent("模板");
+    expect(tag).toHaveTextContent("新品上市首屏");
+    expect(tag).toHaveTextContent("16:9");
+    expect(container.querySelector(".bubble")).toHaveTextContent("做一页咖啡新品上市首屏");
+    expect(container.querySelector(".bubble")).not.toHaveTextContent("模板（已绑定到项目）");
+  });
+
+  test("没带模板的消息没有模板标签", () => {
+    const { container } = render(<UserMessage item={userItem("普通消息")} />);
+    expect(container.querySelector(".msg-template")).toBeNull();
+  });
+
+  test("老消息没有标记行：项目绑定了模板时，第一条用户消息补出模板标签，第二条不补", () => {
+    const first = userItem("做一页咖啡新品上市首屏");
+    const second = userItem("标题再大一点");
+    useSessionStore.setState({ items: [first, second] });
+    useStudioStore.setState({
+      project: projectSnapshot({ project: projectSummary({ template: "launch-landing", canvas: "16:9" }) }) as never,
+      templates: [template({ id: "launch-landing", title: "新品上市首屏", canvas: "16:9" })],
+      loading: false,
+    });
+
+    const firstRender = render(<UserMessage item={first} />);
+    expect(firstRender.container.querySelector(".msg-template")).toHaveTextContent("新品上市首屏");
+    expect(firstRender.container.querySelector(".msg-template")).toHaveTextContent("16:9");
+    firstRender.unmount();
+
+    const secondRender = render(<UserMessage item={second} />);
+    expect(secondRender.container.querySelector(".msg-template")).toBeNull();
+  });
+
+  test("有标记行时以标记行为准（项目里后来记的模板不覆盖这条消息的）", () => {
+    const only = userItem(`做一张活动邀请页\n\n${formatTemplateBlock({ id: "event-invite", title: "活动邀请卡", canvas: "1:1" })}`);
+    useSessionStore.setState({ items: [only] });
+    useStudioStore.setState({
+      project: projectSnapshot({ project: projectSummary({ template: "launch-landing", canvas: "16:9" }) }) as never,
+      templates: [template({ id: "launch-landing", title: "新品上市首屏", canvas: "16:9" })],
+      loading: false,
+    });
+
+    const { container } = render(<UserMessage item={only} />);
+    const tag = container.querySelector(".msg-template");
+    expect(tag).toHaveTextContent("活动邀请卡");
+    expect(tag).not.toHaveTextContent("新品上市首屏");
+  });
+
+  test("模板 + 附件：模板标签和附件卡片都在", () => {
+    connectSession();
+    useSessionStore.setState({ projectId: "p1" });
+    useStudioStore.setState({ project: projectSnapshot({ files: [projectFile("assets/cat.jpg")] }) as never, loading: false });
+    const { container } = render(
+      <UserMessage
+        item={userItem(
+          `做一页猫粮落地页\n\n附件（已上传到项目目录，可直接读取）：\n- assets/cat.jpg\n\n${formatTemplateBlock({ id: "launch-landing", title: "新品上市首屏", canvas: "16:9" })}`,
+        )}
+      />,
+    );
+
+    expect(container.querySelector(".msg-template")).toHaveTextContent("新品上市首屏");
+    expect(container.querySelector(".msg-attach-item")).toHaveTextContent("cat.jpg");
+    expect(container.querySelector(".bubble")).not.toHaveTextContent("模板（已绑定到项目）");
   });
 });
 

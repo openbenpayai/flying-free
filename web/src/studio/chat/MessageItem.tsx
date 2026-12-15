@@ -3,21 +3,40 @@
  * class 沿用原型：`.msg` `.msg-user` `.msg-agent` `.msg-role` `.avatar` `.body` `.bubble`。
  */
 import { useState, type JSX } from "react";
+import { ratioBoxOf } from "../../common/canvas.ts";
 import { IconFile, IconSpark } from "../../common/icons.tsx";
 import { Markdown } from "../../common/Markdown.tsx";
 import { projectFileUrl } from "../../store/api.ts";
 import type { ChatItem } from "../../store/eventReducer.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
-import { baseName, formatBytes, isImagePath, parseAttachmentBlock } from "./attachments.ts";
+import { baseName, formatBytes, isImagePath, parseAttachmentBlock, parseTemplateBlock, type MessageTemplate } from "./attachments.ts";
 
 export const UserMessage = ({ item }: { item: ChatItem }): JSX.Element => {
   // 附件路径在文本里（模型要 read_file），这里拆出来做成卡片，别让用户看一串裸路径。
   const { text, paths } = parseAttachmentBlock(item.text ?? "");
+  // 模板标记行同理：拆出来做成气泡里的模板标签，别让用户看一行裸标记。
+  const { text: body, template: marked } = parseTemplateBlock(text);
+  // 没有标记行的老消息（这个功能之前发的）：项目绑定了模板，就在第一条用户消息上补出来——
+  // 模板只在建项目时绑定，那一条就是绑定它的那条。
+  const projectTemplate = useStudioStore((state) => state.project?.project.template ?? null);
+  const projectCanvas = useStudioStore((state) => state.project?.project.canvas ?? null);
+  const templates = useStudioStore((state) => state.templates);
+  const isFirst = useSessionStore((state) => state.items.find((candidate) => candidate.kind === "user")?.key === item.key);
+  const template =
+    marked ??
+    (isFirst && projectTemplate
+      ? {
+          id: projectTemplate,
+          title: templates.find((candidate) => candidate.id === projectTemplate)?.title ?? projectTemplate,
+          canvas: projectCanvas ?? "",
+        }
+      : null);
   return (
     <div className={`msg msg-user${item.pending ? " is-pending" : ""}${item.failed ? " is-failed" : ""}`}>
       <div className="bubble">
-        {text}
+        {template ? <TemplateTag template={template} /> : null}
+        {body}
         {paths.length > 0 ? <AttachmentList paths={paths} /> : null}
       </div>
       {item.pending ? <div className="msg-foot">发送中…</div> : null}
@@ -30,6 +49,20 @@ export const UserMessage = ({ item }: { item: ChatItem }): JSX.Element => {
     </div>
   );
 };
+
+/** 气泡里的模板标签：这条消息是带着哪个模板发的。 */
+const TemplateTag = ({ template }: { template: MessageTemplate }): JSX.Element => (
+  <span className="template-chip is-bound msg-template">
+    <span className="template-label">模板</span>
+    <b>{template.title}</b>
+    {template.canvas ? (
+      <span className="template-ratio">
+        <i style={ratioBoxOf(template.canvas)} />
+        {template.canvas}
+      </span>
+    ) : null}
+  </span>
+);
 
 /** 附件卡片：图片给缩略图，其余给文件图标；体积取项目快照里的文件树。 */
 const AttachmentList = ({ paths }: { paths: string[] }): JSX.Element => {
