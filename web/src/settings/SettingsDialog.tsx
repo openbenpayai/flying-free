@@ -1,10 +1,10 @@
 /**
- * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 插件 / 密钥 五个分区。
+ * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 密钥 四个分区。
  *
  * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
  * - 模型：用户自己配的 LLM 端点（地址 + 模型 id + 密钥），就地管理；**不展示能力 / 费用**；
  * - 密钥：只管 TTS / 联网搜索（app-keys.json）——LLM 的密钥跟着端点走，在「模型」分区配；
- * - 子代理：说明 + 开关（spawn_subagents）；插件：内核还没有对应机制，保留入口并标注未接入。
+ * - 子代理：说明 + 开关（spawn_subagents）。
  */
 import { useEffect, useRef, useState, type JSX } from "react";
 import {
@@ -13,7 +13,6 @@ import {
   IconChip,
   IconClose,
   IconKey,
-  IconPlug,
   IconPlus,
   IconSliders,
 } from "../common/icons.tsx";
@@ -27,7 +26,6 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
   { id: "general", label: "常规", icon: <IconSliders size={15} /> },
   { id: "models", label: "模型", icon: <IconChip size={15} /> },
   { id: "agents", label: "子代理", icon: <IconBot size={15} /> },
-  { id: "plugins", label: "插件", icon: <IconPlug size={15} /> },
   { id: "keys", label: "密钥", icon: <IconKey size={15} /> },
 ];
 
@@ -489,24 +487,6 @@ const ModelsPage = (): JSX.Element => {
   );
 };
 
-/* ───────── 子代理 / 插件：未接入 ───────── */
-
-const NotWiredPage = ({ kind }: { kind: "plugins" }): JSX.Element => (
-  <div className="settings-page" data-settings-page={kind}>
-    <section className="settings-group">
-      <h3>插件</h3>
-      <p className="settings-note" id={`${kind}Note`}>
-        当前内核还没有插件机制，这个分区未接入。
-      </p>
-      <div className="blank">
-        <div>
-          <p>未接入</p>
-        </div>
-      </div>
-    </section>
-  </div>
-);
-
 /* ───────── 子代理：说明 + 开关（开关就是「常规 › 内置工具」里的 spawn_subagents） ───────── */
 
 const AgentsPage = (): JSX.Element => {
@@ -768,7 +748,6 @@ export const SettingsDialog = ({
           {tab === "general" ? <GeneralPage theme={theme} onPickTheme={onPickTheme} /> : null}
           {tab === "models" ? <ModelsPage /> : null}
           {tab === "agents" ? <AgentsPage /> : null}
-          {tab === "plugins" ? <NotWiredPage kind="plugins" /> : null}
           {tab === "keys" ? <KeysPage /> : null}
         </div>
       </div>

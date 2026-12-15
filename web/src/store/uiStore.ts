@@ -8,7 +8,7 @@ import { create } from "zustand";
 import type { PanelTab } from "./protocol.ts";
 
 export type CanvasMode = "page" | "video";
-export type SettingsTab = "general" | "models" | "agents" | "plugins" | "keys";
+export type SettingsTab = "general" | "models" | "agents" | "keys";
 
 /** 画布预览的来源：成品 / 某个草稿。 */
 export interface CanvasTarget {

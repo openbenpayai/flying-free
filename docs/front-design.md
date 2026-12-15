@@ -32,7 +32,7 @@
 | `web/src/studio/bench/ResearchPane.tsx` | 资料面板：三路采集 + 注意事项 | 54 |
 | `web/src/studio/bench/ExportBar.tsx` | 导出卡：按钮 → 进度 + 阶段 → 完成 | 90 |
 | `web/src/studio/bench/ZoomModal.tsx` | 放大预览浮层（同一套舞台 + 播放器） | 139 |
-| `web/src/settings/SettingsDialog.tsx` | 设置：常规 / 模型 / 子代理 / 插件 / 密钥 | 647 |
+| `web/src/settings/SettingsDialog.tsx` | 设置：常规 / 模型 / 子代理 / 密钥 | 647 |
 | `web/src/settings/CwdPicker.tsx` | 工作目录选择器 + 首次进入引导 | 215 |
 | `web/src/store/protocol.ts` | 前端侧协议类型（与服务端一一对应）+ `STAGES` | 192 |
 | `web/src/store/eventReducer.ts` | 事件 → 视图状态（纯函数） | 578 |
@@ -238,7 +238,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 
 ### 5.5 浮层
 
-- **设置**（`SettingsDialog`）：常规 / 模型 / 子代理 / 插件 / 密钥五分区；Esc 与点背景关闭；主题切换是真的（写 localStorage + `data-theme`），其余是演示数据；密钥只显示末四位。
+- **设置**（`SettingsDialog`）：常规 / 模型 / 子代理 / 密钥四分区；Esc 与点背景关闭；主题切换是真的（写 localStorage + `data-theme`），其余是演示数据；密钥只显示末四位。
 - **目录选择器**（`CwdPicker`）：假文件系统导航、面包屑、路径输入（`~` 展开）、新建目录、选择；Esc 先关新建小框再关选择器。**首次进入引导**（`cwdGateOpen`）当前没有触发方。
 - **放大预览**（`ZoomModal`）：与画布共用 `uiStore` 的帧 / 播放状态；Esc、点背景、关闭按钮三种关闭方式。
 
@@ -247,7 +247,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 - v0 §4.4 的**方向对比卡、子任务条、issues 列表**都还没做：选稿对比在右侧面板（`DraftsPane`），不在对话流里。
 - v0 §4.6 的**帧条**在画布上（v0 在舞台下方），没有缩略图。
 - v0 §4.7 的骨架屏、Toast 只有一条（`#toast`，`uiStore` 优先于 `sessionStore`）。
-- v0 §4.8 的设置是"通用 / 模型 / 密钥 / 高级"四分组；实现按原型是 **常规 / 模型 / 子代理 / 插件 / 密钥** 五分区。
+- v0 §4.8 的设置是"通用 / 模型 / 密钥 / 高级"四分组；实现是 **常规 / 模型 / 子代理 / 密钥** 四分区（原型里的「插件」占位已移除）。
 - v0 §4.5 的"运行中发送按钮变插话 + 已排队 N 条"没做：运行中只有「停止」，追加消息走 `followUp` 队列但界面不显示排队数。
 
 ## 6. 状态

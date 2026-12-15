@@ -1,6 +1,6 @@
 /**
- * 设置面板（`SettingsDialog.tsx`）：五个分区、主题、发送按键、工具开关、
- * 模型（用户自配 LLM 端点，就地管理）、密钥只回末四位、子代理 / 插件标注未接入。
+ * 设置面板（`SettingsDialog.tsx`）：四个分区、主题、发送按键、工具开关、
+ * 模型（用户自配 LLM 端点，就地管理）、密钥只回末四位、子代理说明与开关。
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -76,12 +76,12 @@ describe("SettingsDialog", () => {
     expect(useUiStore.getState().settingsOpen).toBe(false);
   });
 
-  test("分区切换：五个分区各自渲染", async () => {
+  test("分区切换：四个分区各自渲染", async () => {
     const user = userEvent.setup();
     renderDialog();
     open();
 
-    for (const id of ["models", "agents", "plugins", "keys", "general"]) {
+    for (const id of ["models", "agents", "keys", "general"]) {
       await user.click(settingsTab(id));
       expect(page()).toHaveAttribute("data-settings-page", id);
       expect(useUiStore.getState().settingsTab).toBe(id);
@@ -270,7 +270,7 @@ describe("SettingsDialog", () => {
     expect(document.querySelector("[data-endpoint-empty]")).toHaveTextContent("还没有端点");
   });
 
-  test("子代理：说明 + 开关写进停用列表；插件仍标注未接入", async () => {
+  test("子代理：说明 + 开关写进停用列表", async () => {
     const user = userEvent.setup();
     const fetchMock = stubFetch(() => json({ workCwd: null, projectId: null, defaultModel: null, disabledTools: ["spawn_subagents"], endpoints: [] }));
     renderDialog();
@@ -286,8 +286,6 @@ describe("SettingsDialog", () => {
     const call = fetchMock.mock.calls.find(([url]) => String(url) === "/api/settings");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ disabledTools: ["spawn_subagents"] });
 
-    await user.click(settingsTab("plugins"));
-    expect(document.getElementById("pluginsNote")).toHaveTextContent("未接入");
   });
 
 

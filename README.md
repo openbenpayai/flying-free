@@ -128,7 +128,7 @@ brew install ffmpeg
 <工作目录>/<projectId>/.project.json  项目元信息（标题、归档）
 ```
 
-设置里的其它分区：**常规**（主题、发送按键、内置工具开关）、**子代理**（`spawn_subagents` 开关）、**密钥**（TTS / 联网搜索）。「插件」分区保留入口但尚未接入。
+设置里的其它分区：**常规**（主题、发送按键、内置工具开关）、**子代理**（`spawn_subagents` 开关）、**密钥**（TTS / 联网搜索）。
 
 agent 能用的工具：`read_file` · `list_dir` · `write_file` · `edit_file`（路径守卫在项目目录内）· `ask_choice`（停下来等你选）· `read_skill` · `web_search` / `web_fetch`（内网地址拦截）· `synth_voice`（MiniMax）· `spawn_subagents` · `render_video`。
 
@@ -219,6 +219,5 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`npm ci` → `typ
 
 - `build_page` / `preview_sheet` / `save_drafts` 这类 studio 工具目前由 agent 直接写文件 + 状态机信号驱动，快照与版本回退依赖它们（见 [docs/workflow-design.md §8](docs/workflow-design.md)）。
 - 配乐（`synth_music`）；`synth_voice` 只适配了 MiniMax，且没有用真实 key 验证过。
-- 设置里的「插件」分区保留入口，未接入。
 - 登录、多语言。
 - 前端只有 jsdom 行为测试，没有视觉回归；待补清单见 [docs/front-design.md §9.5](docs/front-design.md)。
