@@ -69,7 +69,7 @@ describe("StageBar", () => {
     expect(step("deliver")).toHaveClass("is-current");
   });
 
-  test("运行中：显示「正在生成 · Ns」并每秒刷新，同时出现停止按钮", () => {
+  test("运行中：显示「正在生成」（不计时），同时出现停止按钮", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
     setProject();
@@ -78,19 +78,15 @@ describe("StageBar", () => {
     });
     render(<StageBar />);
 
-    expect(statusText()).toHaveTextContent("正在生成 · 0s");
+    expect(statusText().textContent).toBe("正在生成");
     expect(pill()).toHaveClass("is-running");
     expect(document.getElementById("headStopBtn")).toBeInTheDocument();
 
     act(() => {
-      vi.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(63_000);
     });
-    expect(statusText()).toHaveTextContent("正在生成 · 3s");
-
-    act(() => {
-      vi.advanceTimersByTime(60_000);
-    });
-    expect(statusText()).toHaveTextContent("正在生成 · 1m 3s");
+    // 跑得再久也只说「正在生成」，不带计时
+    expect(statusText().textContent).toBe("正在生成");
   });
 
   test("挂起的选择优先于就绪：等待选择", () => {

@@ -2,10 +2,11 @@
  * 右侧工作台（原型 `aside.panel`）：页签 + 面板内容 + 原始数据抽屉。
  * 四个页签的数据全部来自项目目录（`studioStore.project`），计数也是真实数量。
  */
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { IconCanvas, IconColumns, IconFolder, IconSearch } from "../../common/icons.tsx";
 import { api } from "../../store/api.ts";
 import type { PanelTab, ProjectFile } from "../../store/protocol.ts";
+import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
 import { DraftsPane } from "./DraftsPane.tsx";
@@ -95,6 +96,38 @@ const RawDrawer = (): JSX.Element => {
 export const Workbench = (): JSX.Element => {
   const tab = useUiStore((state) => state.tab);
   const setTab = useUiStore((state) => state.setTab);
+
+  /**
+   * 选稿时右侧自动切到「选稿」页签：方向卡就在那儿，用户才能直接看到效果。两种时机：
+   * - 选稿阶段的草稿写好 / 换了一批（`drafts.json` 变了）；
+   * - agent 让用户选方向（选择卡里带 `select_draft` / `request_more_directions` 动作）。
+   * 每个时机只切一次——用户之后自己切走，就不再拉回来（除非草稿又变了或 agent 又问了一次）。
+   */
+  const draftChoiceId = useSessionStore(
+    (state) =>
+      Object.values(state.choices).find(
+        (card) =>
+          !card.resolved &&
+          card.options.some((option) => option.action?.startsWith("select_draft") === true || option.action === "request_more_directions"),
+      )?.toolCallId ?? null,
+  );
+  const projectId = useStudioStore((state) => state.project?.project.id ?? null);
+  const stage = useStudioStore((state) => state.project?.workflow.stage ?? null);
+  const draftsStamp = useStudioStore((state) => state.project?.files.find((file) => file.path === "drafts.json")?.mtime ?? null);
+  const draftsKey = stage === "directions" && projectId !== null && draftsStamp !== null ? `${projectId}:${draftsStamp}` : null;
+  const switchedFor = useRef(new Set<string>());
+  useEffect(() => {
+    if (draftChoiceId === null) return;
+    const key = `choice:${draftChoiceId}`;
+    if (switchedFor.current.has(key)) return;
+    switchedFor.current.add(key);
+    setTab("drafts");
+  }, [draftChoiceId, setTab]);
+  useEffect(() => {
+    if (draftsKey === null || switchedFor.current.has(draftsKey)) return;
+    switchedFor.current.add(draftsKey);
+    setTab("drafts");
+  }, [draftsKey, setTab]);
 
   const research = useStudioStore((state) => state.project?.research ?? null);
   const drafts = useStudioStore((state) => state.project?.drafts ?? null);

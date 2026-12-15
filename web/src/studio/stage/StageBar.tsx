@@ -6,7 +6,7 @@
  * 阶段停点上的"确认需求 / 选定方向 / 再来一批 / 导出"不在这里放按钮：
  * 由 agent 在停点调用 `ask_choice`，用户在对话流的选择卡里选（选项带 action 时服务端自动推进阶段）。
  */
-import { useEffect, useState, type JSX } from "react";
+import type { JSX } from "react";
 import { IconPencil, IconStepCheck } from "../../common/icons.tsx";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { STAGES, type StageKey } from "../../store/protocol.ts";
@@ -15,13 +15,6 @@ import { useUiStore } from "../../store/uiStore.ts";
 
 /** 选择器里不能用 `?? []`：每次都是新引用，zustand 会判定状态一直在变 → 无限重渲染。 */
 const NO_COMPLETED: StageKey[] = [];
-
-const elapsed = (startedAt: number | null, now: number): string => {
-  if (startedAt === null) return "0s";
-  const seconds = Math.max(0, Math.round((now - startedAt) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-};
 
 const relativeTime = (timestamp: number, now: number): string => {
   const seconds = Math.max(0, Math.round((now - timestamp) / 1000));
@@ -41,26 +34,16 @@ export const StageBar = (): JSX.Element => {
   const setTab = useUiStore((state) => state.setTab);
 
   const running = useSessionStore((state) => state.running);
-  const runStartedAt = useSessionStore((state) => state.runStartedAt);
   const connection = useSessionStore((state) => state.connection);
   const abort = useSessionStore((state) => state.abort);
   const bootError = useSessionStore((state) => state.bootError);
-
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!running) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
 
   const current = workflow ? STAGES.findIndex((candidate) => candidate.key === workflow.stage) : -1;
   const completed = workflow?.completed ?? NO_COMPLETED;
 
   const pendingChoice = useSessionStore((state) => Object.values(state.choices).some((card) => !card.resolved));
   const status = running
-    ? { kind: "running" as const, text: `正在生成 · ${elapsed(runStartedAt, now)}` }
+    ? { kind: "running" as const, text: "正在生成" }
     : pendingChoice
       ? { kind: "waiting" as const, text: "等待选择" }
       : bootError
@@ -75,7 +58,7 @@ export const StageBar = (): JSX.Element => {
   const meta = project
     ? running
       ? "正在生成"
-      : relativeTime(project.updatedAt, now)
+      : relativeTime(project.updatedAt, Date.now())
     : error
       ? "读取失败"
       : loading

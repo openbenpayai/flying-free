@@ -219,7 +219,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 
 五个阶段：需求 → 资料 → 选稿 → 预览 → 导出。**可点**（按原型），点了切右侧页签；点到还没开始的阶段额外提示"这一阶段还没开始"。
 
-状态优先级（从高到低）：`running`（"正在生成 · Ns"，每秒刷新）→ 有挂起的选择（"等待选择"）→ `bootError`（"未连接后端"）→ `reconnecting`（"重连中…"）→ 演示状态。
+状态优先级（从高到低）：`running`（"正在生成"，不计时）→ 有挂起的选择（"等待选择"）→ `bootError`（"未连接后端"）→ `reconnecting`（"重连中…"）→ 演示状态。
 阶段来源：真实 `stage` 优先（`stage_changed`），否则退回演示状态。
 
 ### 5.3 输入台（`Composer`）
@@ -242,6 +242,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 ### 5.4 工作台
 
 - **画布**：iframe 指向项目里真实的 `index.html`，按项目画幅的设计稿尺寸（没定画幅就是 1280×720）等比缩放（`ResizeObserver`）；页面 / 成片切换；「改这帧」把"关于这一帧："填进输入框。
+- **自动切页签**：选稿阶段的草稿写好 / 换了一批（`drafts.json` 变了），或 agent 让用户选方向（选择卡带 `select_draft`）时，右侧自动切到「选稿」；每个时机只切一次，用户自己切走就不再拉回来。
 - **资料 / 选稿 / 文件 / 原始数据 / 导出**：全部演示数据（见 §9）。
 - **导出卡**：`idle` → `busy`（每次 +4%，阶段文案随进度）→ `done`（自动切到成片）；完成后点一下切回页面。
 
@@ -334,7 +335,7 @@ json(body, status);
 | `studio/chat/MessageItem.test.tsx` | 13 | pending / failed / 手动重试、markdown、thinking 折叠、流式占位、note / summary 提示行与「展开原文」 |
 | `settings/CwdPicker.test.tsx` | 12 | 导航、面包屑、上级禁用、路径输入与 `~`、不存在的路径只提示、新建目录、选择、Esc 两级关闭、首次引导 |
 | `store/sse.test.ts` | 11 | 首连 / open 帧带 revision、data 帧解析、坏 JSON、`reset`、`ping`、断线两态、`?after=` 续传、连接代数丢弃旧帧、close 后的行为 |
-| `studio/stage/StageBar.test.tsx` | 11 | 五阶段与三种状态、真实阶段优先、未知阶段回退、已完成的勾、运行计时（秒 / 分）、状态优先级、重命名（prompt 取消 / 空白 / 确认）、阶段点击 |
+| `studio/stage/StageBar.test.tsx` | 14 | 五阶段与三种状态、真实阶段优先、未知阶段回退、已完成的勾、运行中状态与停止按钮（不计时）、状态优先级、重命名（prompt 取消 / 空白 / 确认）、阶段点击 |
 | `studio/chat/Transcript.test.tsx` | 11 | 空态隐藏、真实 item 渲染、缺卡片不渲染、提示行、重试 / 错误 / 未连接 / 已停止 / 运行中尾部行、空转不显示"运行中…"、演示与真实共存顺序、贴底自动滚 |
 | `studio/bench/FilesPane.test.tsx` | 10 | 全部 / 图片 / 文件夹 / 视频 / 页面筛选与子项规则、恢复全部、空态、点文件切画布模式、其他文件只提示、下载不冒泡 |
 | `studio/bench/PreviewPane.test.tsx` | 20 | 首屏占位、页面 / 成片切换、草稿预览、版本戳换地址、「改这帧」、放大入口、无障碍名字、竖版项目的外框比例与缩放系数 |
