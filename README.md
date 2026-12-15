@@ -8,6 +8,12 @@
 
 > 截图里的项目是为 README 准备的演示数据（虚构的「周末市集」落地页），不是真实用户项目。
 
+## 60 秒项目介绍视频
+
+[![点击播放项目介绍视频（60 秒）](docs/video/flying-free-60s-tutorial-poster.jpg)](docs/video/flying-free-60s-tutorial.mp4)
+
+60 秒上手演示（1920×1080，H.264，带中文字幕提示）：先看成品效果，再从首次配置 AI 模型、新建项目并选模板开始，走完需求 → 选稿 → 生成 → 在画布预览里提修改意见 → 选画幅导出成片的完整流程。点击封面在 GitHub 上打开播放，或下载 [`docs/video/flying-free-60s-tutorial.mp4`](docs/video/flying-free-60s-tutorial.mp4)（约 28 MB）本地观看。
+
 ---
 
 ## 它是怎么工作的
