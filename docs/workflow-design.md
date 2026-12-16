@@ -31,7 +31,7 @@
 | `directions` 方向 | 2–3 个方向草稿 | `build_page` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
 | `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `page.html` | `build_page` 成功且 `ok`（自动） |
 | `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 | 动作 `start_export`（选择卡或导出条） |
-| `deliver` 交付 | 出片并核对规格 | — | `mp4` | 导出成功（工具或 UI） |
+| `deliver` 交付 | 核对导出结果与规格（导出由系统启动） | `render_video`（不要自行再导出） | `mp4` | 导出成功（UI / 系统 job） |
 
 要点：
 

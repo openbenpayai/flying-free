@@ -424,7 +424,8 @@ const BLOCKED: Record<Stage, string[]> = {
   directions: EXPENSIVE.filter((tool) => tool !== "preview_sheet"),
   generate: ["render_video"],
   revise: ["render_video"],
-  deliver: [],
+  // 导出由 system 的 start_export 起 job，交付阶段也拦，免得模型并行再导一次
+  deliver: ["render_video"],
 };
 
 for (const stage of STAGES) {
@@ -451,7 +452,8 @@ test("硬拦：reason 说明工具在哪些阶段才可用", async () => {
   const reason = workflow.canCall("build_page").reason ?? "";
   assert.match(reason, /「生成」/);
   assert.match(reason, /「修改」/);
-  assert.match(workflow.canCall("render_video").reason ?? "", /「交付」/);
+  // render_video 现在五个阶段都拦（导出统一由 system / UI 触发）
+  assert.match(workflow.canCall("render_video").reason ?? "", /当前不可用/);
   assert.match(workflow.canCall("preview_sheet").reason ?? "", /「方向」/);
 });
 

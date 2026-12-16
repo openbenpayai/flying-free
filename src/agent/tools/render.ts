@@ -1,6 +1,7 @@
 /**
  * render_video：模型侧的导出入口（tool-design-v0 §3.6）。和 UI 的「导出成片」走同一个 `exportVideo`。
- * 进度走 `onUpdate`（工具卡片），取消走 `signal`（agent abort）。阶段硬拦：只有「交付」阶段能调。
+ * 进度走 `onUpdate`（工具卡片），取消走 `signal`（agent abort）。阶段硬拦：导出统一由
+ * `start_export` / UI 导出条启动，`deliver` 阶段不再让模型调它（否则会并行导出第二份）。
  */
 import { str, obj, opt } from "@earendil-works/pi-schema";
 import { exportVideo, isCanvas, type ExportResult } from "../../render/export.ts";

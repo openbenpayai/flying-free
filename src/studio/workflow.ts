@@ -118,13 +118,15 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
   deliver: {
     id: "deliver",
     label: "交付",
-    blockedTools: [],
-    nextHint: "导出并核对规格。",
+    // 导出由 start_export / UI 导出条自己起 job；模型再调 render_video 会并行导第二份
+    blockedTools: ["render_video"],
+    nextHint: "导出已由系统启动：等导出结果回来，报告实测规格，再用 ask_choice 问用户下一步。",
     instruction: [
       "当前阶段：交付（第 5 / 5 阶段）",
-      "目标：导出成片并核对规格。",
-      "产出物：mp4。",
-      "可以做：全部工具。",
+      "目标：核对系统已经启动的导出结果并报告实测规格。",
+      "产出物：mp4（由系统导出，不需要你调 render_video）。",
+      "可以做：全部工具，但 render_video 已被拦截，不要自己再导出。",
+      "不要做：不要调 render_video——导出已由系统启动，等导出结果即可。",
       "停点：导出完成后报告实测规格（时长、分辨率、体积），再用 ask_choice 问用户下一步。",
       "选项至少两个：「再改一轮」和「就这样，交付」（都不带 action）。",
       "导出完成或失败后系统会把阶段退回「修改」，你按用户的反馈继续。",
