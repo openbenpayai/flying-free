@@ -190,3 +190,25 @@ test("随包模板：不按长短视频数量配平；按场景排序、场景�
     "长视频模板的建议时长至少 30 秒",
   );
 });
+
+test("随包模板：新增 6 个教学 / 科研模板，与原 6 个合成 12 个场景模板", async () => {
+  const index = await loadSkills(SHIPPED_SKILLS_DIR);
+  const templates = index.templates();
+  assert.equal(templates.length, 12);
+  const ids = new Set(templates.map((template) => template.id));
+  for (const id of ["knowledge-micro-lesson", "math-dynamic-demo", "interactive-quiz", "paper-explainer", "research-data-compare", "academic-report"]) {
+    assert.ok(ids.has(id), `${id} 应随包提供`);
+  }
+  const teaching = templates.filter((template) => template.category === "教学").map((template) => template.id).sort();
+  assert.deepEqual(teaching, ["explainer-video", "interactive-quiz", "knowledge-micro-lesson", "math-dynamic-demo"]);
+  assert.deepEqual(
+    templates.filter((template) => template.category === "科研").map((template) => template.id).sort(),
+    ["academic-report", "paper-explainer", "research-data-compare"],
+  );
+  assert.equal(templates.find((template) => template.id === "paper-explainer")?.domain, "research");
+  assert.equal(templates.find((template) => template.id === "math-dynamic-demo")?.domain, "education");
+  for (const template of templates) {
+    assert.ok(template.category, `${template.id} 有场景分类`);
+    assert.ok(template.format, `${template.id} 有表现形式`);
+  }
+});

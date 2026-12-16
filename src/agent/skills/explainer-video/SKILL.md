@@ -5,7 +5,10 @@ template: true
 length: long
 title: 知识讲解长片
 summary: 章节标题卡加进度条，分章讲清一个主题
-category: 知识
+category: 教学
+domain: education
+format: explainer
+tags: 知识讲解, 科普, 教程
 icon: play
 canvas: 16:9
 duration-ms: 60000

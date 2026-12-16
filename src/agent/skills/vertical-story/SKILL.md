@@ -5,7 +5,10 @@ template: true
 length: long
 title: 竖屏故事长片
 summary: 字幕加分镜切换，竖屏讲完一个案例故事
-category: 内容
+category: 创意
+domain: creative
+format: story
+tags: 故事, 案例, 口播, 分镜
 icon: play
 canvas: 9:16
 duration-ms: 45000

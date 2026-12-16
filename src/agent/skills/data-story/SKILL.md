@@ -6,6 +6,9 @@ length: short
 title: 数据故事短片
 summary: 一个数字一个画面，竖屏可直接导出
 category: 数据
+domain: data
+format: dataviz
+tags: 年报, 战报, 调研, 数据故事
 icon: play
 canvas: 9:16
 duration-ms: 9000

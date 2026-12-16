@@ -6,6 +6,9 @@ length: short
 title: 新品上市首屏
 summary: 价格、上市日期、预约按钮一屏讲完
 category: 营销
+domain: marketing
+format: landing
+tags: 新品, 上市, 落地页, 预约
 icon: spark
 canvas: 16:9
 duration-ms: 6000

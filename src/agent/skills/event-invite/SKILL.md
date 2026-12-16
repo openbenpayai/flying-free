@@ -5,7 +5,10 @@ template: true
 length: short
 title: 活动邀请卡
 summary: 时间地点加报名入口，方形可直接发群
-category: 活动
+category: 生活
+domain: life
+format: poster
+tags: 活动, 邀请, 报名, 海报
 icon: image
 canvas: 1:1
 duration-ms: 5000

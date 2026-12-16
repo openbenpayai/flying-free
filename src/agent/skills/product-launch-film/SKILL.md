@@ -6,6 +6,9 @@ length: long
 title: 产品发布长片
 summary: 六幕时间线讲完定位、卖点与行动号召
 category: 营销
+domain: marketing
+format: explainer
+tags: 产品发布, 卖点, 发布会
 icon: play
 canvas: 16:9
 duration-ms: 45000
