@@ -44,6 +44,8 @@ test("templateOf：只有带齐 title / prompt / canvas 的技能才算模板", 
     prompt: "提示词",
     canvas: "1:1",
     length: "short",
+    format: "explainer",
+    tags: [],
   });
 
   // 没标 template / 缺字段：一律不是模板
@@ -69,6 +71,32 @@ test("templateOf：脏字段被规整（未知图标 → spark；非正整数时
   assert.equal(info.summary, "一句话");
   assert.equal(info.durationMs, undefined);
   assert.equal(info.length, "short");
+  assert.equal(info.format, "explainer");
+  assert.deepEqual(info.tags, []);
+});
+
+test("templateOf：domain / format / tags 向下兼容解析，tags 去空去重", () => {
+  const skill = parseSkill(
+    "---\nname: t\ndescription: d\ntemplate: true\ntitle: 标题\nprompt: 提示词\ncanvas: 16:9\ndomain: research\nformat: dataviz\ntags: 论文, 学术，论文、组会, ,\n---\n\n正文",
+    "t",
+  );
+  assert.ok(skill);
+  const info = templateOf(skill);
+  assert.ok(info);
+  assert.equal(info.domain, "research");
+  assert.equal(info.format, "dataviz");
+  assert.deepEqual(info.tags, ["论文", "学术", "组会"]);
+
+  // 没写 domain：不凭空造字段；format / tags 给稳定缺省
+  const minimal = parseSkill(
+    "---\nname: m\ndescription: d\ntemplate: true\ntitle: 标题\nprompt: 提示词\ncanvas: 16:9\ndomain:   \nformat:   \n---\n\n正文",
+    "m",
+  );
+  assert.ok(minimal);
+  const basic = templateOf(minimal);
+  assert.ok(basic);
+  assert.equal(basic.domain, undefined);
+  assert.equal(basic.format, "explainer");
 });
 
 test("templateOf：length 显式优先，缺省或脏值按建议时长兜底（≥ 15 秒算 long）", () => {
@@ -117,6 +145,8 @@ test("loadSkills：模板与普通技能同住一个目录，模板进模板库�
       canvas: "4:5",
       durationMs: 5000,
       length: "short",
+      format: "explainer",
+      tags: [],
     },
   ]);
 });
@@ -136,19 +166,25 @@ test("随包模板：每个模板的 id 与目录名一致、画幅合法、必�
   }
 });
 
-test("随包模板：短视频与长视频各占一半，且分组按 short → long、组内按 id 排", async () => {
+test("随包模板：不按长短视频数量配平；按场景排序、场景内按 id 排，id 不重复", async () => {
   const index = await loadSkills(SHIPPED_SKILLS_DIR);
   const templates = index.templates();
   const shorts = templates.filter((template) => template.length === "short");
   const longs = templates.filter((template) => template.length === "long");
   assert.ok(shorts.length > 0 && longs.length > 0, "两类模板都要有");
-  assert.equal(shorts.length, longs.length, "模板库一半短视频、一半长视频");
-  assert.deepEqual(
-    templates.map((template) => template.length),
-    [...shorts.map(() => "short"), ...longs.map(() => "long")],
-    "short 全部排在 long 前面",
-  );
   assert.equal(new Set(templates.map((template) => template.id)).size, templates.length, "模板 id 不重复");
+  // 场景顺序固定（教学 → 科研 → 数据 → …），同场景内按 id 排
+  const rank = (category: string): number => {
+    const order = ["教学", "科研", "数据", "商业", "营销", "创意", "生活"];
+    const at = order.indexOf(category);
+    return at === -1 ? order.length : at;
+  };
+  for (let i = 1; i < templates.length; i++) {
+    const prev = templates[i - 1] as (typeof templates)[number];
+    const next = templates[i] as (typeof templates)[number];
+    const order = rank(prev.category) - rank(next.category) || prev.category.localeCompare(next.category) || prev.id.localeCompare(next.id);
+    assert.ok(order < 0, `${prev.id} 应排在 ${next.id} 之前`);
+  }
   assert.ok(
     longs.every((template) => (template.durationMs ?? 0) >= 30_000),
     "长视频模板的建议时长至少 30 秒",

@@ -385,6 +385,7 @@ export interface TemplateInfo {
   id: string;
   title: string;
   summary: string;
+  /** 创作场景（教学 / 科研 / 数据 / 商业 / 营销 / 创意 / 生活 …） */
   category: string;
   icon: "spark" | "image" | "play" | "code";
   /** 点模板时预填进输入框的示例需求 */
@@ -395,6 +396,12 @@ export interface TemplateInfo {
   durationMs?: number;
   /** 篇幅分组：`short` 短视频（单屏）/ `long` 长视频（多幕时间线） */
   length: "short" | "long";
+  /** 领域技能 id（education / research / business …）；没写表示不绑定领域规范 */
+  domain?: string;
+  /** 表现形式（explainer / interactive / dataviz / presentation / poster / story / landing …） */
+  format: string;
+  /** 场景 / 主题标签 */
+  tags: string[];
 }
 
 /** 画幅（导出与预览共用；服务端 `render/export.ts` 的 `Canvas`）。 */

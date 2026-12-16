@@ -40,6 +40,9 @@ const templateSkills = (): SkillIndex => {
       canvas: "1:1",
       durationMs: 5000,
       length: "short",
+      domain: "life",
+      format: "poster",
+      tags: [],
     },
     {
       id: "broken-canvas",
@@ -50,6 +53,8 @@ const templateSkills = (): SkillIndex => {
       prompt: "p",
       canvas: "21:9",
       length: "short",
+      format: "explainer",
+      tags: [],
     },
   ];
   const skill = { name: "event-invite", description: "做活动邀请页时读我", body: "正文", hash: "h", meta: {} };

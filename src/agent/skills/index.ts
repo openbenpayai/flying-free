@@ -29,6 +29,7 @@ export interface TemplateInfo {
   id: string;
   title: string;
   summary: string;
+  /** 创作场景（教学 / 科研 / 数据 / 商业 / 营销 / 创意 / 生活 …）：首屏按它发现模板 */
   category: string;
   icon: "spark" | "image" | "play" | "code";
   /** 点模板时预填进输入框的示例需求 */
@@ -39,6 +40,15 @@ export interface TemplateInfo {
   durationMs?: number;
   /** 篇幅分组：`short` 短视频（单屏 5–10 秒）/ `long` 长视频（多幕 30–60 秒） */
   length: "short" | "long";
+  /**
+   * 领域技能 id（education / research / business …）：负责专业知识与创作规范。
+   * 和表现形式解耦，可自由组合；没写表示不绑定领域规范。
+   */
+  domain?: string;
+  /** 表现形式（explainer / interactive / dataviz / presentation / poster / story / landing …） */
+  format: string;
+  /** 场景 / 主题标签，给界面检索与展示用（不进模型） */
+  tags: string[];
 }
 
 export interface SkillIndex {
@@ -62,6 +72,19 @@ const positiveInt = (value: string | undefined): number | undefined => {
 const TEMPLATE_ICONS = new Set(["spark", "image", "play", "code"]);
 
 const TEMPLATE_LENGTHS = new Set(["short", "long"]);
+
+/** 场景的固定展示顺序；不在表里的场景排在后面（保持接口返回顺序稳定）。 */
+export const SCENE_ORDER = ["教学", "科研", "数据", "商业", "营销", "创意", "生活"] as const;
+
+const sceneRank = (category: string): number => {
+  const index = (SCENE_ORDER as readonly string[]).indexOf(category);
+  return index === -1 ? SCENE_ORDER.length : index;
+};
+
+const parseTags = (value: string | undefined): string[] => {
+  if (!value) return [];
+  return [...new Set(value.split(/[,，、]/).map((item) => item.trim()).filter(Boolean))];
+};
 
 /** frontmatter 没写 `length` 时的兜底阈值：建议时长达到 15 秒算长视频，其余算短视频。 */
 const LONG_VIDEO_MIN_MS = 15_000;
@@ -101,16 +124,21 @@ export const templateOf = (skill: Skill): TemplateInfo | undefined => {
   if (!title || !prompt || !canvas) return undefined;
   const icon = skill.meta.icon;
   const durationMs = positiveInt(skill.meta["duration-ms"]);
+  const domain = skill.meta.domain?.trim();
+  const format = skill.meta.format?.trim();
   return {
     id: skill.name,
     title,
     summary: summary ?? title,
-    category: skill.meta.category ?? "通用",
+    category: skill.meta.category?.trim() || "通用",
     icon: icon !== undefined && TEMPLATE_ICONS.has(icon) ? (icon as TemplateInfo["icon"]) : "spark",
     prompt,
     canvas,
     ...(durationMs === undefined ? {} : { durationMs }),
     length: lengthOf(skill.meta.length, durationMs),
+    ...(domain ? { domain } : {}),
+    format: format || "explainer",
+    tags: parseTags(skill.meta.tags),
   };
 };
 
@@ -130,11 +158,15 @@ export const loadSkills = async (dir: string): Promise<SkillIndex> => {
   }
   skills.sort((a, b) => a.name.localeCompare(b.name));
   const byName = new Map(skills.map((skill) => [skill.name, skill]));
-  // 首屏按「短视频 → 长视频」分组，组内保持 id 字母序
+  // 首屏按场景排序（教学 → 科研 → 数据 → 商业 → 营销 → 创意 → 生活 → 其他），场景内保持 id 字母序
   const templates = skills
     .map(templateOf)
     .filter((item): item is TemplateInfo => item !== undefined)
-    .sort((a, b) => (a.length === b.length ? a.id.localeCompare(b.id) : a.length === "short" ? -1 : 1));
+    .sort((a, b) => {
+      const rank = sceneRank(a.category) - sceneRank(b.category);
+      if (rank !== 0) return rank;
+      return a.category.localeCompare(b.category) || a.id.localeCompare(b.id);
+    });
   return {
     dir,
     list: () => skills,

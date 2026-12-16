@@ -179,12 +179,15 @@ export const template = (patch: Partial<TemplateInfo> = {}): TemplateInfo => ({
   id: "event-invite",
   title: "活动邀请卡",
   summary: "时间地点加报名入口，方形可直接发群",
-  category: "活动",
+  category: "生活",
   icon: "image",
   prompt: "做一张周末市集的活动邀请页：要有活动名、时间、地点和报名入口，方形，可以直接发到群里。",
   canvas: "1:1",
   durationMs: 5000,
   length: "short",
+  domain: "life",
+  format: "poster",
+  tags: ["活动", "邀请"],
   ...patch,
 });
 
