@@ -153,7 +153,7 @@ brew install ffmpeg
 所有状态都在本机，接口对密钥**只写不读**（回给前端的永远是「已设置 + 末四位」）。
 
 ```text
-~/.flying-free/settings.json          全局设置：工作目录 / 当前项目 / 默认模型 / 端点列表 / 停用工具
+~/.flying-free/settings.json          全局设置：工作目录 / 当前项目 / 默认模型 / 端点列表 / 停用工具 / 最大回合数
 ~/.flying-free/keys.json              LLM 端点密钥（0600，按端点 id 一份）
 ~/.flying-free/app-keys.json          TTS / 联网搜索的密钥与地址
 ~/.flying-free/projects/<projectId>/sessions/*.jsonl   会话记录（不放进项目目录，agent 看不到）
@@ -163,7 +163,9 @@ brew install ffmpeg
 <工作目录>/<projectId>/.project.json  项目元信息（标题、归档）
 ```
 
-设置里的其它分区：**常规**（主题、发送按键、内置工具开关）、**子代理**（`spawn_subagents` 开关）、**密钥**（TTS / 联网搜索）。
+设置里的其它分区：**常规**（主题、发送按键、单次运行最大回合数、内置工具开关）、**子代理**（`spawn_subagents` 开关）、**密钥**（TTS / 联网搜索）。
+
+单次运行最大回合数默认 60（可设 1–500）：一次运行里模型连续执行的轮数超限就停下并提示「超过 N 轮，本次运行结束」，下一条消息重新计数；在设置 › 常规 › 运行 里改，对当前会话也立刻生效。
 
 agent 能用的工具：`read_file` · `list_dir` · `write_file` · `edit_file`（路径守卫在项目目录内）· `ask_choice`（停下来等你选）· `read_skill` · `web_search` / `web_fetch`（内网地址拦截）· `synth_voice`（MiniMax）· `spawn_subagents` · `render_video`。
 

@@ -230,6 +230,11 @@ export class Session {
     this.bus.publish({ type: "model_changed", provider: model.provider, model: model.id });
   }
 
+  /** 改单次运行的回合上限：下一回合计数就按新值判；正在跑也可以改（设置改完不用重开会话）。 */
+  setMaxTurns(limit: number): void {
+    this.kernel.setMaxTurns(limit);
+  }
+
   get revision(): number {
     return this.store.revision;
   }

@@ -10,6 +10,7 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { DEFAULT_MAX_TURNS } from "../agent/kernel.ts";
 import type { LlmEndpointConfig } from "../agent/models.ts";
 
 export const defaultSettingsFile = (): string => join(homedir(), ".flying-free", "settings.json");
@@ -32,15 +33,27 @@ export interface AppSettings {
   defaultModel: ModelRef | null;
   /** 新会话停用的工具名 */
   disabledTools: string[];
+  /** 单次运行的最大回合数（超过就停；默认 60，可设 1–500） */
+  maxTurns: number;
   /** 用户自己配的 LLM 端点（设置 › 模型）；apiKey 在 keys.json 里 */
   endpoints: LlmEndpointConfig[];
 }
+
+export const MIN_MAX_TURNS = 1;
+export const MAX_MAX_TURNS = 500;
+
+/** 最大回合数：只认 1–500 的整数；不合法返回 undefined。 */
+export const parseMaxTurns = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isInteger(value) && value >= MIN_MAX_TURNS && value <= MAX_MAX_TURNS
+    ? value
+    : undefined;
 
 export const defaultSettings = (): AppSettings => ({
   workCwd: null,
   projectId: null,
   defaultModel: null,
   disabledTools: [],
+  maxTurns: DEFAULT_MAX_TURNS,
   endpoints: [],
 });
 
@@ -114,6 +127,7 @@ const parseSettings = (parsed: unknown): AppSettings => {
     disabledTools: Array.isArray(parsed.disabledTools)
       ? parsed.disabledTools.filter((item): item is string => typeof item === "string")
       : [],
+    maxTurns: parseMaxTurns(parsed.maxTurns) ?? DEFAULT_MAX_TURNS,
     endpoints,
   };
 };

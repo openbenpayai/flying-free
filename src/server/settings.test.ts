@@ -68,6 +68,17 @@ test("解析：只认合法字段，非法值被丢掉", async () => {
   assert.deepEqual(partial.endpoints, []);
 });
 
+test("maxTurns：默认 60；只认 1–500 的整数，非法值退回默认", async () => {
+  assert.equal(defaultSettings().maxTurns, 60);
+  const file = await tempFile("settings.json");
+  await writeFile(file, JSON.stringify({ maxTurns: 120 }), "utf8");
+  assert.equal((await readSettings(file)).maxTurns, 120);
+  for (const bad of [0, -1, 1.5, 501, "80", null]) {
+    await writeFile(file, JSON.stringify({ maxTurns: bad }), "utf8");
+    assert.equal((await readSettings(file)).maxTurns, 60, `非法 ${String(bad)} 退回 60`);
+  }
+});
+
 test("迁移：旧版单个 customEndpoint 变成列表里的第一项", async () => {
   const file = await tempFile("settings.json");
   await writeFile(

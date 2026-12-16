@@ -157,6 +157,7 @@ export const settings = (patch: Partial<AppSettings> = {}): AppSettings => ({
   projectId: "p1",
   defaultModel: null,
   disabledTools: [],
+  maxTurns: 60,
   endpoints: [],
   ...patch,
 });

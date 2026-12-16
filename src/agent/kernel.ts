@@ -31,7 +31,7 @@ import type {
   ThinkingLevel,
 } from "./types.ts";
 
-export const DEFAULT_MAX_TURNS = 40;
+export const DEFAULT_MAX_TURNS = 60;
 export const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 30_000;
 
 /** 阶段硬拦（workflow-design-v0 §2）：只拦昂贵或不可逆的工具，不做全量白名单。 */
@@ -74,6 +74,8 @@ export interface Kernel {
   readonly agent: Agent;
   /** 每次 run 开始前调用：重置回合计数 */
   beginRun(): void;
+  /** 改单次运行的回合上限；消息里的数字总取当前值（设置改完对已开会话立刻生效） */
+  setMaxTurns(limit: number): void;
   readonly turnsInRun: number;
 }
 
@@ -96,7 +98,7 @@ export const truncateText = (text: string, limit: number): string => {
 };
 
 export const createKernel = (deps: KernelDeps): Kernel => {
-  const maxTurns = deps.maxTurns ?? DEFAULT_MAX_TURNS;
+  let maxTurns = deps.maxTurns ?? DEFAULT_MAX_TURNS;
   const maxToolOutputChars = deps.maxToolOutputChars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
   let turns = 0;
 
@@ -218,6 +220,9 @@ export const createKernel = (deps: KernelDeps): Kernel => {
     agent,
     beginRun: () => {
       turns = 0;
+    },
+    setMaxTurns: (limit: number) => {
+      if (Number.isFinite(limit) && limit >= 1) maxTurns = Math.trunc(limit);
     },
     get turnsInRun() {
       return turns;

@@ -7,10 +7,10 @@ import type { RouteContext } from "../context.ts";
 import { createDirectory, listDirectories } from "../dirs.ts";
 import { errorResponse, json } from "../http.ts";
 import { isProjectId } from "../project.ts";
-import { maskAppKeys, readAppKeys, updateAppKeys, type AppSettings } from "../settings.ts";
+import { maskAppKeys, MAX_MAX_TURNS, MIN_MAX_TURNS, parseMaxTurns, readAppKeys, updateAppKeys, type AppSettings } from "../settings.ts";
 
 export const registerSettings = (app: Hono, ctx: RouteContext): void => {
-  const { settingsStore, syncEndpoints, availableModels } = ctx;
+  const { settingsStore, syncEndpoints, availableModels, registry } = ctx;
 
   app.get("/api/settings", async (c) => {
     try {
@@ -48,8 +48,17 @@ export const registerSettings = (app: Hono, ctx: RouteContext): void => {
       if ("disabledTools" in body && Array.isArray(body.disabledTools)) {
         patch.disabledTools = body.disabledTools.filter((item): item is string => typeof item === "string");
       }
+      if ("maxTurns" in body) {
+        const value = parseMaxTurns(body.maxTurns);
+        if (value === undefined) {
+          return json({ error: `最大回合数需为 ${MIN_MAX_TURNS}–${MAX_MAX_TURNS} 的整数` }, 400);
+        }
+        patch.maxTurns = value;
+      }
       const next = await settingsStore.update(patch);
       syncEndpoints(next);
+      // 已经开着的会话也立刻换上限：触到上限后改设置不用重开会话
+      for (const id of registry.ids()) registry.get(id)?.setMaxTurns(next.maxTurns);
       return json(next);
     } catch (error) {
       return errorResponse(error);

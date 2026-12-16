@@ -32,6 +32,11 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
 /** 选择器里不能用 `?? []`：每次都是新引用，zustand 会判定状态一直在变 → 无限重渲染。 */
 const NO_DISABLED: string[] = [];
 
+/** 单次运行最大回合数：和服务端 `settings.ts` 的默认值 / 范围保持一致。 */
+const TURNS_DEFAULT = 60;
+const TURNS_MIN = 1;
+const TURNS_MAX = 500;
+
 const Switch = ({ on, onToggle, label }: { on: boolean; onToggle: () => void; label: string }): JSX.Element => (
   <button className={`switch${on ? " is-on" : ""}`} role="switch" aria-checked={on} aria-label={label} onClick={onToggle}>
     <i />
@@ -57,6 +62,25 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
   const disabledTools = useStudioStore((state) => state.settings?.disabledTools ?? NO_DISABLED);
   const toggleTool = useStudioStore((state) => state.toggleTool);
   const studioToast = useStudioStore((state) => state.showToast);
+
+  const settingsMaxTurns = useStudioStore((state) => state.settings?.maxTurns ?? TURNS_DEFAULT);
+  const setMaxTurns = useStudioStore((state) => state.setMaxTurns);
+  const [turnsDraft, setTurnsDraft] = useState(String(settingsMaxTurns));
+  // 设置从服务端回来 / 别处改过：输入框跟上真实值
+  useEffect(() => {
+    setTurnsDraft(String(settingsMaxTurns));
+  }, [settingsMaxTurns]);
+
+  const saveMaxTurns = (): void => {
+    const value = Number(turnsDraft.trim());
+    if (!Number.isInteger(value) || value < TURNS_MIN || value > TURNS_MAX) {
+      studioToast(`最大回合数需为 ${TURNS_MIN}–${TURNS_MAX} 的整数`);
+      return;
+    }
+    void setMaxTurns(value)
+      .then(() => studioToast(`最大回合数：${value} 轮`))
+      .catch((error: unknown) => studioToast(error instanceof Error ? error.message : "保存失败"));
+  };
 
   return (
     <div className="settings-page" data-settings-page="general">
@@ -137,6 +161,43 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
               <span>会话因缓存失效变慢时给出提示</span>
             </div>
             <Switch on={cacheMissHint} onToggle={() => toggleSwitch("cacheMissHint")} label="缓存未命中提示" />
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-group">
+        <h3>运行</h3>
+        <p className="settings-note">
+          单次运行里模型最多连续执行多少轮（一轮 = 一次回复 + 它的工具调用）。到上限会停下并提示
+          「超过 N 轮，本次运行结束」；下一条消息重新计数。改完对当前会话也立刻生效。
+        </p>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <div>
+              <b>单次运行最大回合数</b>
+              <span>
+                默认 {TURNS_DEFAULT}，可设 {TURNS_MIN}–{TURNS_MAX}
+              </span>
+            </div>
+            <div className="turns-editor">
+              <input
+                id="maxTurnsInput"
+                data-max-turns-input
+                type="number"
+                min={TURNS_MIN}
+                max={TURNS_MAX}
+                step={1}
+                aria-label="单次运行最大回合数"
+                value={turnsDraft}
+                onChange={(event) => setTurnsDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") saveMaxTurns();
+                }}
+              />
+              <button className="btn btn-sm" id="maxTurnsSave" onClick={saveMaxTurns}>
+                保存
+              </button>
+            </div>
           </div>
         </div>
       </section>

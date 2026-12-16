@@ -320,6 +320,8 @@ export interface AppSettings {
   projectId: string | null;
   defaultModel: { provider: string; model: string } | null;
   disabledTools: string[];
+  /** 单次运行的最大回合数（超过就停；默认 60，设置 › 常规可改） */
+  maxTurns: number;
   /** 用户自己配的 LLM 端点（设置 › 模型）；密钥在 keys.json 里 */
   endpoints: LlmEndpoint[];
 }

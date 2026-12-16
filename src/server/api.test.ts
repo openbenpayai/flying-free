@@ -532,6 +532,58 @@ test("会话绑项目：建会话写进项目目录；write_file 发 project_cha
   }
 });
 
+test("设置 › 最大回合数：默认 60；PATCH 校验范围，改完立即作用到已开会话", async () => {
+  const h = await startHarness([
+    fauxAssistantMessage([fauxToolCall("list_dir", { path: "." })]),
+    fauxAssistantMessage([fauxToolCall("list_dir", { path: "." })]),
+  ]);
+  try {
+    await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
+    assert.equal((await call(h.base, "/api/settings")).body.maxTurns, 60);
+
+    for (const bad of [0, 501, 1.5, "80"]) {
+      const rejected = await call(h.base, "/api/settings", { method: "PATCH", body: { maxTurns: bad } });
+      assert.equal(rejected.status, 400, `非法值 ${String(bad)} 应被拒`);
+    }
+    assert.equal((await call(h.base, "/api/settings")).body.maxTurns, 60, "非法值不落盘");
+
+    // 先用默认上限开会话，再改设置：新上限要立刻作用到这条已开的会话
+    const created = await call(h.base, "/api/sessions", { method: "POST", body: {} });
+    const id = created.body.id as string;
+    const saved = await call(h.base, "/api/settings", { method: "PATCH", body: { maxTurns: 2 } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.maxTurns, 2);
+    assert.equal((await call(h.base, "/api/settings")).body.maxTurns, 2);
+
+    const controller = new AbortController();
+    const stream = await fetch(`${h.base}/api/sessions/${id}/events`, { signal: controller.signal });
+    const reader = stream.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const readUntil = async (needle: string, timeoutMs = 4000): Promise<boolean> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (buffer.includes(needle)) return true;
+        const { done, value } = await Promise.race([
+          reader.read(),
+          new Promise<{ done: true; value: undefined }>((resolve) => setTimeout(() => resolve({ done: true, value: undefined }), 200)),
+        ]);
+        if (value) buffer += decoder.decode(value, { stream: true });
+        if (done && !buffer.includes(needle)) await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return buffer.includes(needle);
+    };
+
+    assert.ok(await readUntil("event: open"));
+    await call(h.base, `/api/sessions/${id}/messages`, { method: "POST", body: { text: "列目录" } });
+    assert.ok(await readUntil("超过 2 轮，本次运行结束"), `提示要带当前配置的轮数，实际缓冲：${buffer.slice(-400)}`);
+    assert.ok(await readUntil('"run_end"'));
+    controller.abort();
+  } finally {
+    await h.close();
+  }
+});
+
 /* ───────── 接回历史（resume）───────── */
 
 test("接回历史：刷新页面 / 服务重启后 resume 接回磁盘上最近一次有对话的会话，空壳会话跳过", async () => {

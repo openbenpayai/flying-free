@@ -83,6 +83,8 @@ export interface StudioState {
   workflowAction: (sessionId: string, action: WorkflowActionBody) => Promise<void>;
   setDefaultModel: (provider: string, model: string) => Promise<void>;
   toggleTool: (name: string, on: boolean) => Promise<void>;
+  /** 单次运行最大回合数（超过就停）；写服务端设置，对当前会话也立刻生效 */
+  setMaxTurns: (limit: number) => Promise<void>;
   /** 设置 › 模型 改了端点之后重拉模型目录 */
   reloadModels: () => Promise<void>;
   createEndpoint: (input: EndpointInput) => Promise<EndpointInfo>;
@@ -275,6 +277,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const current = get().settings?.disabledTools ?? [];
     const disabledTools = on ? current.filter((item) => item !== name) : [...new Set([...current, name])];
     const settings = await api.patchSettings({ disabledTools });
+    set({ settings });
+  },
+
+  setMaxTurns: async (limit) => {
+    const settings = await api.patchSettings({ maxTurns: limit });
     set({ settings });
   },
 

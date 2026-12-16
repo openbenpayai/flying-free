@@ -215,6 +215,7 @@ export const registerSessions = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
           models: models as Models,
           skills,
           disabledTools: settings.disabledTools,
+          maxTurns: settings.maxTurns,
           appKeys: () => readAppKeys(appKeysFile),
           projectState: () => projectStateOf(dir),
           guard: { canCall: (tool) => lazy.workflow?.canCall(tool) },

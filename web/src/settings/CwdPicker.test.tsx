@@ -61,7 +61,7 @@ describe("CwdPicker", () => {
 
   test("打开时读当前目录，列出子目录并标出项目", async () => {
     ui(() => {
-      useStudioStore.setState({ settings: { workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], endpoints: [] } });
+      useStudioStore.setState({ settings: { workCwd: "/work", projectId: null, defaultModel: null, disabledTools: [], maxTurns: 60, endpoints: [] } });
       useUiStore.getState().openPicker("/work");
     });
     render(<CwdPicker />);

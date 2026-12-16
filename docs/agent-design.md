@@ -41,7 +41,7 @@ REST 消息 → Session.send(text, policy)
         ├─ 工具批次            pi：校验 → beforeToolCall（我们：硬拦 + 技能兜底）
         │                          → execute（我们：闸门 + 路径守卫）
         │                          → afterToolCall（我们：截断 + 脱敏）
-        ├─ finishTurn         我们：回合上限（默认 40）
+        ├─ finishTurn         我们：回合上限（默认 60，设置 › 常规可改）
         ├─ prepareNextTurnWithContext   我们：超阈值则摘要，返回 { messages: [summary] }
         └─ agent_end          我们：汇总 usage / cost，发 run_end
               └─ run 落定后：回合级重试 / 溢出恢复 / 补一次压缩检查
@@ -100,7 +100,7 @@ v1 §5.2 的 `SummaryMessage` 只有 `covers`。但摘要**永远追加在 trans
 
 ### 我们补的三件事（pi 没有的）
 
-1. **回合上限**：`finishTurn` 里计数，默认 `DEFAULT_MAX_TURNS = 40`。
+1. **回合上限**：`finishTurn` 里计数，默认 `DEFAULT_MAX_TURNS = 60`；上限存在设置里（`settings.json` 的 `maxTurns`，1–500），设置改完通过 `Session.setMaxTurns` 立刻推到已开会话，提示文案里的轮数取当前值。
 2. **工具并发闸门**：pi 的 parallel 模式对整批 `Promise.all`，**没有上限**。在工具工厂里统一套一层信号量（默认 4），abort 时 `acquire` 直接 reject。
 3. **回合级重试与溢出恢复**：见 §7。
 

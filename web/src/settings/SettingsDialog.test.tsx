@@ -140,6 +140,44 @@ describe("SettingsDialog", () => {
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ disabledTools: ["write_file"] });
   });
 
+  test("最大回合数：读设置里的值，改数字点保存写 PATCH 并提示", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+
+    const input = document.querySelector("[data-max-turns-input]") as HTMLInputElement;
+    expect(input).toHaveValue(60);
+
+    const fetchMock = stubFetch((url) =>
+      String(url) === "/api/settings" ? json({ ...bootstrapBody().settings, maxTurns: 30 }) : json({}),
+    );
+    await user.clear(input);
+    await user.type(input, "30");
+    await user.click(document.getElementById("maxTurnsSave") as HTMLElement);
+
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/settings" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ maxTurns: 30 });
+    await waitFor(() => expect(useStudioStore.getState().toast).toBe("最大回合数：30 轮"));
+    expect(useStudioStore.getState().settings?.maxTurns).toBe(30);
+  });
+
+  test("最大回合数：超出 1–500 不保存并提示范围", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+
+    const fetchMock = stubFetch(() => json({}));
+    const input = document.querySelector("[data-max-turns-input]") as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.click(document.getElementById("maxTurnsSave") as HTMLElement);
+
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/settings")).toBe(false);
+    expect(useStudioStore.getState().toast).toBe("最大回合数需为 1–500 的整数");
+  });
+
   test("模型页：列出用户自配的端点，没有内置厂商，也**没有**能力 / 费用字段", async () => {
     const user = userEvent.setup();
     seedStudio();
