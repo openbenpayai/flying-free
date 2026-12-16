@@ -65,3 +65,6 @@ Thumbs.db
 
 # vite build output
 /web/dist/
+
+# local video assets / storyboard (README embeds the tutorial via a GitHub attachment)
+/docs/video/
