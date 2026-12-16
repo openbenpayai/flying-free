@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Session } from "../agent/session.ts";
+import { PAGE_FILE } from "../artifacts.ts";
 import type { WorkflowBinding } from "../studio/binding.ts";
 import { ExportError, exportVideo, isCanvas, type Canvas } from "../render/export.ts";
 import { HttpError } from "./registry.ts";
@@ -42,7 +43,7 @@ export class ExportManager {
     const projectDir = session.projectDir;
     if (this.jobs.has(projectDir)) throw new HttpError(409, "export_busy：这个项目正在导出，先等它完成或取消");
     binding.workflow.validate({ type: "start_export" });
-    if (!existsSync(join(projectDir, "index.html"))) throw new HttpError(404, "项目里还没有 index.html，先让 agent 生成页面");
+    if (!existsSync(join(projectDir, PAGE_FILE))) throw new HttpError(404, `项目里还没有 ${PAGE_FILE}，先让 agent 生成页面`);
     const canvas = options.canvas;
     if (canvas !== undefined && !isCanvas(canvas)) throw new HttpError(400, `不支持的画幅：${canvas}（可选 16:9 / 9:16 / 1:1 / 4:5）`);
 

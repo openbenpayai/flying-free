@@ -9,14 +9,14 @@ import type { StudioTool, ToolDeps } from "./deps.ts";
 
 const params = obj({
   canvas: opt(str({ description: "画幅：16:9（默认）/ 9:16 / 1:1 / 4:5" })),
-  output: opt(str({ description: "输出文件，项目内相对路径，默认 index.mp4" })),
+  output: opt(str({ description: "输出文件，项目内相对路径，默认 video.mp4" })),
 });
 
 export const renderVideoTool = (deps: ToolDeps): StudioTool<typeof params> => ({
   name: "render_video",
   label: "导出成片",
   description:
-    "把项目里的 index.html 逐帧渲染并编码成 mp4（headless Chrome + ffmpeg）。耗时较长、消耗机器资源；一般由用户在界面上点「导出成片」，只有用户明确要求时才调它。",
+    "把项目里的 page.html 逐帧渲染并编码成 mp4（headless Chrome + ffmpeg）。耗时较长、消耗机器资源；一般由用户在界面上点「导出成片」，只有用户明确要求时才调它。",
   parameters: params,
   async execute(_toolCallId, input, signal, onUpdate) {
     if (signal?.aborted) throw abortError();

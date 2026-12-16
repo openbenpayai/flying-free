@@ -18,7 +18,7 @@ import {
 } from "./export.ts";
 import type { Encoder, ProbeResult } from "./ffmpeg.ts";
 
-const project = async (files: Record<string, string> = { "index.html": "<!doctype html>" }): Promise<string> => {
+const project = async (files: Record<string, string> = { "page.html": "<!doctype html>" }): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "ff-export-"));
   for (const [name, content] of Object.entries(files)) {
     await mkdir(dirname(join(dir, name)), { recursive: true });
@@ -156,8 +156,8 @@ test("逐帧：先截当前帧再推进时钟；帧数与时长一致；成片�
   assert.equal(fake.frames[0]?.toString(), "frame-0@0", "第 0 帧是 t=0");
   assert.ok(Math.abs(Number(fake.frames[29]?.toString().split("@")[1]) - (29 * 1000) / 30) < 1e-6, "第 29 帧是 t = 29/30 秒");
   assert.equal(fake.log.filter((line) => line.startsWith("advance:")).length, 29, "最后一帧之后不再推进");
-  assert.equal(await readFile(join(dir, "index.mp4"), "utf8"), "mp4:30");
-  assert.deepEqual(await readdir(dir), ["index.html", "index.mp4"], "不留临时文件");
+  assert.equal(await readFile(join(dir, "video.mp4"), "utf8"), "mp4:30");
+  assert.deepEqual(await readdir(dir), ["page.html", "video.mp4"], "不留临时文件");
 
   assert.deepEqual(progress.map((item) => item.phase), ["preflight", ...Array.from({ length: 30 }, () => "render"), "encode", "probe"]);
   assert.equal(progress.at(-3)?.done, 30);
@@ -219,7 +219,7 @@ test("渲染中途失败：结构化错误、关页面、杀 ffmpeg、删临时�
   );
   assert.equal(fake.counts().closed, 1);
   assert.equal(fake.counts().killed, 1);
-  assert.deepEqual(await readdir(dir), ["index.html"]);
+  assert.deepEqual(await readdir(dir), ["page.html"]);
 });
 
 test("编码失败：encode_failed，带 ffmpeg 的 stderr", async () => {
@@ -229,7 +229,7 @@ test("编码失败：encode_failed，带 ffmpeg 的 stderr", async () => {
     run({ projectDir: dir, backend: fake.backend }),
     (error: unknown) => error instanceof ExportError && error.code === "encode_failed" && /codec not found/.test(error.message),
   );
-  assert.deepEqual(await readdir(dir), ["index.html"]);
+  assert.deepEqual(await readdir(dir), ["page.html"]);
 });
 
 test("取消：signal 触发后立刻停，清理干净", async () => {
@@ -248,11 +248,11 @@ test("取消：signal 触发后立刻停，清理干净", async () => {
   assert.equal(fake.frames.length, 4);
   assert.equal(fake.counts().killed, 1);
   assert.equal(fake.counts().closed, 1);
-  assert.deepEqual(await readdir(dir), ["index.html"]);
+  assert.deepEqual(await readdir(dir), ["page.html"]);
 });
 
 test("音频：__ff.meta.audio 的配音 / 配乐进 ffmpeg；文件缺失报 missing_audio", async () => {
-  const dir = await project({ "index.html": "x", "assets/v1.mp3": "a", "assets/music.mp3": "b" });
+  const dir = await project({ "page.html": "x", "assets/v1.mp3": "a", "assets/music.mp3": "b" });
   const fake = fakeBackend({
     info: {
       ffMeta: {

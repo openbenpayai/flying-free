@@ -21,8 +21,8 @@ const setFiles = (files: ReturnType<typeof projectFile>[], patch: Record<string,
 };
 
 const DEMO_FILES = [
-  projectFile("index.html", "file", 14_000),
-  projectFile("index.mp4", "file", 8_400_000),
+  projectFile("page.html", "file", 14_000),
+  projectFile("video.mp4", "file", 8_400_000),
   projectFile("brief.json", "file", 1_100),
   projectFile("assets", "dir"),
   projectFile("assets/hero-cup.png", "file", 1_800_000),
@@ -33,8 +33,8 @@ const DEMO_FILES = [
 
 describe("kindOf / formatBytes", () => {
   test("按后缀分类", () => {
-    expect(kindOf(projectFile("index.html"))).toBe("page");
-    expect(kindOf(projectFile("index.mp4"))).toBe("video");
+    expect(kindOf(projectFile("page.html"))).toBe("page");
+    expect(kindOf(projectFile("video.mp4"))).toBe("video");
     expect(kindOf(projectFile("a.png"))).toBe("image");
     expect(kindOf(projectFile("a.svg"))).toBe("image");
     expect(kindOf(projectFile("render.mjs"))).toBe("script");
@@ -62,8 +62,8 @@ describe("FilesPane", () => {
     const { container } = render(<FilesPane />);
 
     expect(names(container)).toEqual([
-      "index.html",
-      "index.mp4",
+      "page.html",
+      "video.mp4",
       "brief.json",
       "assets",
       "assets/hero-cup.png",
@@ -73,8 +73,8 @@ describe("FilesPane", () => {
     ]);
     expect(row("assets")).toHaveClass("is-dir");
     expect(row("assets/hero-cup.png")).toHaveClass("is-indent");
-    expect(row("index.html")).not.toHaveClass("is-indent");
-    expect(row("index.mp4").querySelector(".size")).toHaveTextContent("8.0 MB");
+    expect(row("page.html")).not.toHaveClass("is-indent");
+    expect(row("video.mp4").querySelector(".size")).toHaveTextContent("8.0 MB");
   });
 
   test("筛选计数来自真实文件", () => {
@@ -120,41 +120,41 @@ describe("FilesPane", () => {
     const { container } = render(<FilesPane />);
 
     await user.click(filter("video"));
-    expect(names(container)).toEqual(["index.mp4"]);
+    expect(names(container)).toEqual(["video.mp4"]);
 
     await user.click(filter("page"));
-    expect(names(container)).toEqual(["index.html"]);
+    expect(names(container)).toEqual(["page.html"]);
   });
 
   test("没有任何匹配时显示空态", async () => {
     const user = userEvent.setup();
-    setFiles([projectFile("index.html")]);
+    setFiles([projectFile("page.html")]);
     render(<FilesPane />);
     await user.click(filter("video"));
     expect(screen.getByText("这一类还没有文件")).toBeInTheDocument();
   });
 
-  test("点 index.html：切到画布的页面模式", async () => {
+  test("点 page.html：切到画布的页面模式", async () => {
     const user = userEvent.setup();
     setFiles(DEMO_FILES);
     useUiStore.setState({ tab: "files", canvasMode: "video" });
     render(<FilesPane />);
 
-    await user.click(row("index.html"));
+    await user.click(row("page.html"));
     expect(useUiStore.getState().tab).toBe("stage");
     expect(useUiStore.getState().canvasMode).toBe("page");
-    expect(useUiStore.getState().canvas).toEqual({ kind: "page", path: "index.html" });
+    expect(useUiStore.getState().canvas).toEqual({ kind: "page", path: "page.html" });
   });
 
-  test("点 index.mp4：切到画布的成片模式", async () => {
+  test("点 video.mp4：切到画布的成片模式", async () => {
     const user = userEvent.setup();
     setFiles(DEMO_FILES);
     useUiStore.setState({ tab: "files", canvasMode: "page" });
     render(<FilesPane />);
 
-    await user.click(row("index.mp4"));
+    await user.click(row("video.mp4"));
     expect(useUiStore.getState().canvasMode).toBe("video");
-    expect(useUiStore.getState().canvas).toEqual({ kind: "video", path: "index.mp4" });
+    expect(useUiStore.getState().canvas).toEqual({ kind: "video", path: "video.mp4" });
   });
 
   test("点其他文件不切页签", async () => {
@@ -173,8 +173,8 @@ describe("FilesPane", () => {
     useUiStore.setState({ tab: "files" });
     render(<FilesPane />);
 
-    const download = screen.getByRole("link", { name: "下载 index.html" });
-    expect(download).toHaveAttribute("href", "/api/projects/p1/raw/index.html?download=1");
+    const download = screen.getByRole("link", { name: "下载 page.html" });
+    expect(download).toHaveAttribute("href", "/api/projects/p1/raw/page.html?download=1");
 
     await user.click(download);
     expect(useUiStore.getState().tab).toBe("files");
@@ -187,7 +187,7 @@ describe("FilesPane", () => {
   });
 
   test("文件太多被截断时给出提示", () => {
-    setFiles([projectFile("index.html")], { truncated: true });
+    setFiles([projectFile("page.html")], { truncated: true });
     render(<FilesPane />);
     expect(screen.getByText(/只列出前 2000 项/)).toBeInTheDocument();
   });

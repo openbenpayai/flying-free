@@ -25,10 +25,10 @@ test("稳定前缀：没有技能时说「暂无」，有技能时列索引（�
 });
 
 test("renderProjectState：只渲染给了的字段", () => {
-  const text = renderProjectState({ stage: "generate", currentVersion: "v1", files: ["index.html"] });
+  const text = renderProjectState({ stage: "generate", currentVersion: "v1", files: ["page.html"] });
   assert.match(text, /^<project_state>\nstage: generate/);
   assert.match(text, /currentVersion: v1/);
-  assert.match(text, / {2}- index\.html/);
+  assert.match(text, / {2}- page\.html/);
   assert.ok(!text.includes("artifacts:"));
 });
 

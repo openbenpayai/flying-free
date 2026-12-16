@@ -1,7 +1,7 @@
 /**
  * 预览通道（`preview.ts`）：页面里的相对资源必须能加载。
  *
- * 这一组测试防的是"改完预览里 CSS 不生效、图片空白"：iframe 指向 index.html 时，
+ * 这一组测试防的是"改完预览里 CSS 不生效、图片空白"：iframe 指向 page.html 时，
  * 页面里的 `assets/style.css` 是相对路径，解析出来的新请求不带主页面上的 `?token=`，
  * 于是被令牌校验挡成 401。预览通道把凭据放进路径，相对路径自然继承。
  */
@@ -33,7 +33,7 @@ const setup = async (): Promise<Harness> => {
   await mkdir(join(projectDir, "assets"), { recursive: true });
   await mkdir(configDir, { recursive: true });
   await writeFile(
-    join(projectDir, "index.html"),
+    join(projectDir, "page.html"),
     '<!doctype html><link rel="stylesheet" href="assets/style.css"><img src="assets/pic.svg">',
   );
   await writeFile(join(projectDir, "assets", "style.css"), "body{color:red}");
@@ -104,7 +104,7 @@ test("预览通道：页面与它引用的相对资源都能打开（地址里�
     const previewBase = await previewBaseOf(server);
 
     // 主页面
-    const page = await fetch(`${server.base}${previewBase}/index.html`);
+    const page = await fetch(`${server.base}${previewBase}/page.html`);
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-type") ?? "", /text\/html/);
 
@@ -119,7 +119,7 @@ test("预览通道：页面与它引用的相对资源都能打开（地址里�
     }
 
     // 同一个文件走 /api 仍然要令牌：预览通道没有把鉴权关掉
-    const api = await fetch(`${server.base}/api/projects/p1/raw/index.html`);
+    const api = await fetch(`${server.base}/api/projects/p1/raw/page.html`);
     assert.equal(api.status, 401);
   } finally {
     await server.close();
@@ -131,7 +131,7 @@ test("预览通道：key 只对所属项目有效，key 不对一律当不存在
   try {
     const previewBase = await previewBaseOf(server);
     const wrongKey = previewBase.replace(/\/preview\/[0-9a-f]+/, "/preview/00000000000000000000000000000000");
-    const response = await fetch(`${server.base}${wrongKey}/index.html`);
+    const response = await fetch(`${server.base}${wrongKey}/page.html`);
     assert.equal(response.status, 404, "key 不对就当不存在，不给探测者信息");
   } finally {
     await server.close();
@@ -142,7 +142,7 @@ test("预览通道：只读——非 GET/HEAD 一律 405，越界路径一律 40
   const server = await setup();
   try {
     const previewBase = await previewBaseOf(server);
-    const write = await fetch(`${server.base}${previewBase}/index.html`, { method: "POST", body: "x" });
+    const write = await fetch(`${server.base}${previewBase}/page.html`, { method: "POST", body: "x" });
     assert.equal(write.status, 405);
 
     const escape = await fetch(`${server.base}${previewBase}/..%2f..%2fetc%2fpasswd`);

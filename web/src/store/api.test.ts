@@ -157,15 +157,15 @@ describe("api", () => {
   });
 
   test("projectFileUrl：逐段编码路径，可带下载参数与版本戳", () => {
-    expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html");
+    expect(projectFileUrl("p1", "page.html")).toBe("/api/projects/p1/raw/page.html");
     expect(projectFileUrl("p 1", "drafts/a b.html", true)).toBe("/api/projects/p%201/raw/drafts/a%20b.html?download=1");
-    expect(projectFileUrl("p1", "index.html", false, "1000-120")).toBe(
-      "/api/projects/p1/raw/index.html?v=1000-120",
+    expect(projectFileUrl("p1", "page.html", false, "1000-120")).toBe(
+      "/api/projects/p1/raw/page.html?v=1000-120",
     );
   });
 
   test("previewFileUrl：拼在预览前缀后面，相对资源才能继承凭据", () => {
-    expect(previewFileUrl("/preview/k1/p1", "index.html")).toBe("/preview/k1/p1/index.html");
+    expect(previewFileUrl("/preview/k1/p1", "page.html")).toBe("/preview/k1/p1/page.html");
     expect(previewFileUrl("/preview/k1/p1", "drafts/a b.html", "1000-120")).toBe(
       "/preview/k1/p1/drafts/a%20b.html?v=1000-120",
     );
@@ -179,7 +179,7 @@ describe("api", () => {
     expect((init.headers as Record<string, string>)["x-flying-free-token"]).toBe("tok en");
 
     // 这些标签不能设请求头，只能走查询参数
-    expect(projectFileUrl("p1", "index.html")).toBe("/api/projects/p1/raw/index.html?token=tok%20en");
-    expect(projectFileUrl("p1", "index.html", true)).toBe("/api/projects/p1/raw/index.html?download=1&token=tok%20en");
+    expect(projectFileUrl("p1", "page.html")).toBe("/api/projects/p1/raw/page.html?token=tok%20en");
+    expect(projectFileUrl("p1", "page.html", true)).toBe("/api/projects/p1/raw/page.html?download=1&token=tok%20en");
   });
 });

@@ -1,5 +1,5 @@
 /**
- * 导出卡：headless Chrome 逐帧渲染 index.html + ffmpeg 编码（`render/export.ts`）。
+ * 导出卡：headless Chrome 逐帧渲染 page.html + ffmpeg 编码（`render/export.ts`）。
  * 进度来自 `export_progress` 事件；完成后项目快照会刷新（`project_changed`），给出下载入口。
  * 画幅默认跟着项目走（建项目时随模板定下的那个），用户手动选过就按手动选的。
  */
@@ -48,7 +48,7 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const stageOk = stage === "generate" || stage === "revise";
   const canExport = Boolean(sessionId && page && stageOk && !exporting && depsOk);
   const hint = !page
-    ? "先生成 index.html"
+    ? "先生成 page.html"
     : !stageOk
       ? "先确认需求、选定方向，进入「生成」或「预览」阶段后再导出"
       : !depsOk
@@ -58,7 +58,7 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
   const meta = exporting
     ? job.text
     : video
-      ? "index.mp4 已生成"
+      ? `${video} 已生成`
       : page
         ? "可以导出"
         : "还没有页面";
@@ -79,10 +79,10 @@ export const ExportBar = ({ hidden = false }: { hidden?: boolean }): JSX.Element
           id="exportDownload"
           style={{ width: "100%" }}
           href={projectFileUrl(projectId, video, true)}
-          download="index.mp4"
+          download={video}
         >
           <IconDownload size={14} />
-          下载 index.mp4
+          下载 {video}
         </a>
       ) : null}
 

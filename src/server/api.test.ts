@@ -180,7 +180,7 @@ test("选工作目录 → 建项目 → bootstrap 给出当前项目快照", asy
 
     // agent 侧产物：直接写在项目目录里
     const dir = join(h.workCwd, projectId);
-    await writeFile(join(dir, "index.html"), "<!doctype html><title>首页</title>", "utf8");
+    await writeFile(join(dir, "page.html"), "<!doctype html><title>首页</title>", "utf8");
     await writeFile(
       join(dir, "research.json"),
       JSON.stringify({ lanes: [{ id: "l1", title: "竞品", facts: [{ claim: "首屏放价格" }] }] }),
@@ -192,11 +192,11 @@ test("选工作目录 → 建项目 → bootstrap 给出当前项目快照", asy
     assert.equal(boot.body.settings.projectId, projectId);
     assert.equal(boot.body.projects.length, 1);
     assert.equal(boot.body.project.project.id, projectId);
-    assert.equal(boot.body.project.page, "index.html");
+    assert.equal(boot.body.project.page, "page.html");
     assert.equal(boot.body.project.workflow.stage, "revise");
     assert.equal(boot.body.project.research.lanes.length, 1);
     assert.equal(boot.body.project.drafts.versions.length, 1);
-    assert.ok(boot.body.project.files.some((file: { path: string }) => file.path === "index.html"));
+    assert.ok(boot.body.project.files.some((file: { path: string }) => file.path === "page.html"));
 
     // 选稿写回
     const selected = await call(h.base, `/api/projects/${projectId}/drafts/select`, {
@@ -218,7 +218,7 @@ test("项目内文件：文本内容可读，raw 能给 iframe 用，越界被�
     await call(h.base, "/api/settings", { method: "PATCH", body: { workCwd: h.workCwd } });
     const projectId = (await call(h.base, "/api/projects", { method: "POST", body: {} })).body.id as string;
     const dir = join(h.workCwd, projectId);
-    await writeFile(join(dir, "index.html"), "<!doctype html><h1>hi</h1>", "utf8");
+    await writeFile(join(dir, "page.html"), "<!doctype html><h1>hi</h1>", "utf8");
     await writeFile(join(dir, "notes.txt"), "第一行", "utf8");
     await mkdir(join(h.workCwd, "outside"), { recursive: true });
     await writeFile(join(h.workCwd, "outside", "secret.txt"), "别读我", "utf8");
@@ -227,12 +227,12 @@ test("项目内文件：文本内容可读，raw 能给 iframe 用，越界被�
     assert.equal(text.status, 200);
     assert.equal(text.body.content, "第一行");
 
-    const raw = await fetch(`${h.base}/api/projects/${projectId}/raw/index.html`);
+    const raw = await fetch(`${h.base}/api/projects/${projectId}/raw/page.html`);
     assert.equal(raw.status, 200);
     assert.match(raw.headers.get("content-type") ?? "", /text\/html/);
     assert.match(await raw.text(), /<h1>hi<\/h1>/);
 
-    const download = await fetch(`${h.base}/api/projects/${projectId}/raw/index.html?download=1`);
+    const download = await fetch(`${h.base}/api/projects/${projectId}/raw/page.html?download=1`);
     assert.match(download.headers.get("content-disposition") ?? "", /attachment/);
 
     const escaped = await call(h.base, `/api/projects/${projectId}/files/content?path=${encodeURIComponent("../outside/secret.txt")}`);
@@ -467,7 +467,7 @@ test("旧版 customEndpoint：启动时迁移成端点，密钥沿用 keys.json 
 
 test("会话绑项目：建会话写进项目目录；write_file 发 project_changed；停用的工具不出现在声明里", async () => {
   const h = await startHarness([
-    fauxAssistantMessage([fauxToolCall("write_file", { path: "index.html", content: "<!doctype html><title>x</title>" })]),
+    fauxAssistantMessage([fauxToolCall("write_file", { path: "page.html", content: "<!doctype html><title>x</title>" })]),
     fauxAssistantMessage("写好了"),
   ]);
   try {
@@ -508,12 +508,12 @@ test("会话绑项目：建会话写进项目目录；write_file 发 project_cha
     assert.ok(await readUntil('"run_end"'));
     controller.abort();
 
-    const page = await readFile(join(h.workCwd, projectId, "index.html"), "utf8");
+    const page = await readFile(join(h.workCwd, projectId, "page.html"), "utf8");
     assert.match(page, /<title>x<\/title>/);
 
     // 项目快照能立刻看到产物
     const project = await call(h.base, `/api/projects/${projectId}`);
-    assert.equal(project.body.page, "index.html");
+    assert.equal(project.body.page, "page.html");
   } finally {
     await h.close();
   }
@@ -995,9 +995,9 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
     ],
     {
       exportVideo: async (options) => {
-        await writeFile(join(options.projectDir, "index.mp4"), "fake-mp4");
+        await writeFile(join(options.projectDir, "video.mp4"), "fake-mp4");
         return {
-          mp4: "index.mp4",
+          mp4: "video.mp4",
           width: 1080,
           height: 1920,
           fps: 30,
@@ -1026,7 +1026,7 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
     await waitIdle(h.base, sessionId);
 
     await toGenerate(h, projectDir, sessionId);
-    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "page.html"), "<!doctype html>");
     await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "可以导出了吗" } });
     const toolCallId = await pendingChoiceId(h, sessionId);
 
@@ -1034,7 +1034,7 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
     assert.equal(started.status, 200);
     assert.equal(await stageOf(h, projectId), "deliver", "起导出后进入交付");
     await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
-    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "index.mp4");
+    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "video.mp4");
     // 导出 job 不经过 /actions
     assert.ok(!(await act({ type: "cancel_export" })).body?.ok);
   } finally {
@@ -1062,16 +1062,16 @@ const toGenerate = async (h: Harness, projectDir: string, sessionId: string): Pr
   await waitIdle(h.base, sessionId);
 };
 
-test("导出：阶段不对 409；没有 index.html 404；成功 → 进度 / 完成事件、回到修改、项目快照有 index.mp4", async () => {
+test("导出：阶段不对 409；没有 page.html 404；成功 → 进度 / 完成事件、回到修改、项目快照有 video.mp4", async () => {
   const progress: string[] = [];
   const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("生成")], {
     exportVideo: async (options) => {
       options.onProgress?.({ phase: "preflight", done: 0, total: 0, text: "打开页面…" });
       options.onProgress?.({ phase: "render", done: 30, total: 30, text: "渲染 30 / 30 帧" });
       progress.push(String(options.canvas ?? "默认"));
-      await writeFile(join(options.projectDir, "index.mp4"), "fake-mp4");
+      await writeFile(join(options.projectDir, "video.mp4"), "fake-mp4");
       return {
-        mp4: "index.mp4",
+        mp4: "video.mp4",
         width: 1080,
         height: 1920,
         fps: 30,
@@ -1095,10 +1095,10 @@ test("导出：阶段不对 409；没有 index.html 404；成功 → 进度 / �
     await toGenerate(h, projectDir, sessionId);
     const noPage = await act({ type: "start_export" });
     assert.equal(noPage.status, 404);
-    assert.match(noPage.body.error, /index\.html/);
+    assert.match(noPage.body.error, /page\.html/);
     assert.equal(await stageOf(h, projectId), "generate", "失败的请求不改阶段");
 
-    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "page.html"), "<!doctype html>");
     const started = await act({ type: "start_export", canvas: "9:16" });
     assert.equal(started.status, 200);
     assert.equal(started.body.stage, "deliver");
@@ -1107,7 +1107,7 @@ test("导出：阶段不对 409；没有 index.html 404；成功 → 进度 / �
 
     await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
     const project = await call(h.base, `/api/projects/${projectId}`);
-    assert.equal(project.body.video, "index.mp4");
+    assert.equal(project.body.video, "video.mp4");
 
     const notes = (await call(h.base, `/api/sessions/${sessionId}`)).body.messages.filter((message: { role: string }) => message.role === "note");
     const stages = notes.map((note: { meta: { type: string; to?: string } }) => note.meta).filter((meta: { type: string }) => meta.type === "stage_changed").map((meta: { to?: string }) => meta.to);
@@ -1138,7 +1138,7 @@ test("导出：项目级互斥（第二个 409 export_busy）；取消 → 失�
     const { projectId, sessionId, projectDir } = await startProjectSession(h);
     const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
     await toGenerate(h, projectDir, sessionId);
-    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "page.html"), "<!doctype html>");
 
     const first = await act({ type: "start_export" });
     assert.equal(first.status, 200);
@@ -1165,7 +1165,7 @@ test("导出：导出失败（缺 ffmpeg）→ 错误事件带安装建议，阶
     const { projectId, sessionId, projectDir } = await startProjectSession(h);
     const act = (body: unknown) => call(h.base, `/api/sessions/${sessionId}/actions`, { method: "POST", body });
     await toGenerate(h, projectDir, sessionId);
-    await writeFile(join(projectDir, "index.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "page.html"), "<!doctype html>");
 
     const controller = new AbortController();
     const stream = await fetch(`${h.base}/api/sessions/${sessionId}/events`, { signal: controller.signal });

@@ -12,7 +12,7 @@ import { abortError } from "./path-guard.ts";
 import type { StudioTool, ToolDeps } from "./deps.ts";
 
 const params = obj({
-  path: opt(str({ description: "要看的页面，项目内相对路径，默认 index.html" })),
+  path: opt(str({ description: "要看的页面，项目内相对路径，默认 page.html" })),
   frames: opt(int({ description: `截几帧（1–${SHEET_MAX_FRAMES}，默认 ${SHEET_DEFAULT_FRAMES}），按成片时长等间隔取样，含首帧与末帧` })),
   canvas: opt(str({ description: "画幅：16:9（默认）/ 9:16 / 1:1 / 4:5；不填就按页面声明的来" })),
 });

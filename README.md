@@ -24,9 +24,9 @@
 | --- | --- | --- |
 | 1 需求 `brief` | 问清需求缺口，联网查资料 | `research.json` |
 | 2 选稿 `directions` | 给 2–3 个方向草稿，你选一个（或再来一批） | `drafts.json` + `drafts/*.html` |
-| 3 生成 `generate` | 把选中的方向做成第一版页面 | `index.html` |
-| 4 预览 `revise` | 按你的反馈逐轮修改 | `index.html` |
-| 5 导出 `deliver` | 导出成片（16:9 / 9:16 / 1:1 / 4:5） | `index.mp4` |
+| 3 生成 `generate` | 把选中的方向做成第一版页面 | `page.html` |
+| 4 预览 `revise` | 按你的反馈逐轮修改 | `page.html` |
+| 5 导出 `deliver` | 导出成片（16:9 / 9:16 / 1:1 / 4:5） | `video.mp4` |
 
 阶段不是靠「读模型说了什么」推进的，而是由一个**确定性的状态机**驱动：只有工具真的跑完、你真的选了方向、导出真的成功，阶段才会往前走；当前阶段用不上的工具（比如还在聊需求就想出页）会被直接拦下并告诉模型「现在该做什么」。所以你随时能停、随时能回头改，不会出现「模型自己宣布完成了」的假进度。
 
@@ -149,7 +149,7 @@ brew install ffmpeg
 ~/.flying-free/app-keys.json          TTS / 联网搜索的密钥与地址
 ~/.flying-free/projects/<projectId>/sessions/*.jsonl   会话记录（不放进项目目录，agent 看不到）
 
-<工作目录>/<projectId>/               产物：index.html · research.json · drafts.json · assets/ …
+<工作目录>/<projectId>/               产物：page.html · research.json · drafts.json · assets/ …
 <工作目录>/<projectId>/.ff/state/     阶段状态机状态（权威；模型不读不写）
 <工作目录>/<projectId>/.project.json  项目元信息（标题、归档）
 ```

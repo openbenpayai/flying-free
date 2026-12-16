@@ -107,7 +107,7 @@ export interface EndpointInput {
 /**
  * 项目内文件的 URL（iframe 预览 / 播放器 / 下载）。这些标签不能设请求头，令牌走查询参数。
  *
- * `version` 给预览用：同一个 `index.html` 改完之后路径不变，浏览器不会自己重新加载，
+ * `version` 给预览用：同一个 `page.html` 改完之后路径不变，浏览器不会自己重新加载，
  * 所以把文件版本戳带进查询串——URL 变了，iframe / `<video>` 才会真的换内容。
  */
 export const projectFileUrl = (projectId: string, path: string, download = false, version?: string | null): string => {
@@ -172,7 +172,7 @@ export const api = {
       body: JSON.stringify({ type: "set_stage", stage, instruction }),
     }),
 
-  /** 导出成片（headless Chrome + ffmpeg）。阶段不对 409、正在导出 409、没有 index.html 404；进度走 SSE。 */
+  /** 导出成片（headless Chrome + ffmpeg）。阶段不对 409、正在导出 409、没有 page.html 404；进度走 SSE。 */
   startExport: (id: string, canvas?: string): Promise<{ ok: boolean; jobId: string; stage: string }> =>
     request(`/api/sessions/${id}/actions`, { method: "POST", body: JSON.stringify({ type: "start_export", ...(canvas ? { canvas } : {}) }) }),
 

@@ -75,7 +75,7 @@ describe("Workbench", () => {
     setProject({
       research: { lanes: [{ id: "l1", title: "竞品" }, { id: "l2", title: "用户" }] },
       drafts: { versions: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }] },
-      files: [projectFile("index.html"), projectFile("assets", "dir")],
+      files: [projectFile("page.html"), projectFile("assets", "dir")],
     });
     expect(tab("research").querySelector(".count")).toHaveTextContent("2");
     expect(tab("drafts").querySelector(".count")).toHaveTextContent("3");
@@ -85,7 +85,7 @@ describe("Workbench", () => {
   test("原始数据抽屉：只列项目里实际存在的文件，点开按需读取内容", async () => {
     const user = userEvent.setup();
     setProject({
-      files: [projectFile("workflow-state.json"), projectFile("research.json"), projectFile("index.html")],
+      files: [projectFile("workflow-state.json"), projectFile("research.json"), projectFile("page.html")],
     });
     render(<Workbench />);
 
@@ -106,7 +106,7 @@ describe("Workbench", () => {
 
   test("项目里没有任何阶段数据文件：抽屉显示空态", async () => {
     const user = userEvent.setup();
-    setProject({ files: [projectFile("index.html")] });
+    setProject({ files: [projectFile("page.html")] });
     render(<Workbench />);
 
     await user.click(document.getElementById("rawToggle") as HTMLElement);

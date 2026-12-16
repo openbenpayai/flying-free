@@ -11,8 +11,8 @@ describe("uiStore", () => {
     test("setCanvas 换目标会停掉播放并回到第 0 帧", () => {
       store().setFrame(3);
       store().togglePlay();
-      store().setCanvas({ kind: "page", path: "index.html" });
-      expect(store().canvas).toEqual({ kind: "page", path: "index.html" });
+      store().setCanvas({ kind: "page", path: "page.html" });
+      expect(store().canvas).toEqual({ kind: "page", path: "page.html" });
       expect(store().playing).toBe(false);
       expect(store().frameIndex).toBe(0);
     });

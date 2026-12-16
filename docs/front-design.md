@@ -242,7 +242,7 @@ GET  /api/sessions/:id               全量 transcript + revision + pendingChoic
 
 ### 5.4 工作台
 
-- **画布**：iframe 指向项目里真实的 `index.html`，按项目画幅的设计稿尺寸（没定画幅就是 1280×720）等比缩放（`ResizeObserver`）；页面 / 成片切换；「改这帧」把"关于这一帧："填进输入框。
+- **画布**：iframe 指向项目里真实的 `page.html`，按项目画幅的设计稿尺寸（没定画幅就是 1280×720）等比缩放（`ResizeObserver`）；页面 / 成片切换；「改这帧」把"关于这一帧："填进输入框。
 - **自动切页签**：选稿阶段的草稿写好 / 换了一批（`drafts.json` 变了），或 agent 让用户选方向（选择卡带 `select_draft`）时，右侧自动切到「选稿」；每个时机只切一次，用户自己切走就不再拉回来。
 - **资料 / 选稿 / 文件 / 原始数据 / 导出**：全部演示数据（见 §9）。
 - **导出卡**：`idle` → `busy`（每次 +4%，阶段文案随进度）→ `done`（自动切到成片）；完成后点一下切回页面。
@@ -366,7 +366,7 @@ json(body, status);
 
 - `research_updated` / `drafts_saved` / `file_changed` / `export_*` 事件进 reducer 的用例（事件类型已在 `protocol.ts` 里留好）。
 - 阶段状态机接上后：阶段迁移、硬拦提示。
-- 预览 iframe 换真实 URL（`/projects/:id/files/index.html?v=`）后的 postMessage 控制与 `?v=` 去重。
+- 预览 iframe 换真实 URL（`/projects/:id/files/page.html?v=`）后的 postMessage 控制与 `?v=` 去重。
 
 **B. 视觉回归**
 

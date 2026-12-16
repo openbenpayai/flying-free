@@ -12,6 +12,7 @@ import { mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveInside } from "../agent/tools/path-guard.ts";
+import { PAGE_FILE, VIDEO_FILE } from "../artifacts.ts";
 import { ChromePage, type PageInfo } from "./chrome.ts";
 import { preflight, type RenderDeps } from "./deps.ts";
 import { probe, startEncoder, type AudioSpec, type Encoder, type ProbeResult } from "./ffmpeg.ts";
@@ -134,9 +135,9 @@ export const planDuration = (info: PageInfo, fps = EXPORT_FPS): { durationMs: nu
 
 export interface ExportOptions {
   projectDir: string;
-  /** 入口页面，默认 index.html */
+  /** 入口页面，默认 `page.html` */
   entry?: string;
-  /** 输出，项目内相对路径，默认 index.mp4 */
+  /** 输出，项目内相对路径，默认 `video.mp4` */
   output?: string;
   canvas?: Canvas | { width: number; height: number };
   fps?: number;
@@ -177,12 +178,12 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
     backend = systemBackend(result.deps, { noSandbox: process.env.FF_CHROME_NO_SANDBOX === "1" });
   }
 
-  const entry = options.entry ?? "index.html";
+  const entry = options.entry ?? PAGE_FILE;
   const entryPath = join(options.projectDir, entry);
   if (!existsSync(entryPath)) {
     throw new ExportError("no_page", `项目里还没有 ${entry}，先让 agent 生成页面再导出。`);
   }
-  const output = options.output ?? "index.mp4";
+  const output = options.output ?? VIDEO_FILE;
   const outputPath = await resolveInside(options.projectDir, output);
   const url = pathToFileURL(entryPath).href;
 

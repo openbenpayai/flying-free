@@ -62,7 +62,7 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
   if (!deps.ok || !deps.deps) return t.skip(`缺少依赖：${deps.missing.map((item) => item.name).join("、")}`);
 
   const dir = await mkdtemp(join(tmpdir(), "ff-export-real-"));
-  await writeFile(join(dir, "index.html"), PAGE);
+  await writeFile(join(dir, "page.html"), PAGE);
 
   let result;
   try {
@@ -74,7 +74,7 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
     throw error;
   }
 
-  assert.equal(result.mp4, "index.mp4");
+  assert.equal(result.mp4, "video.mp4");
   assert.equal(result.width, 640);
   assert.equal(result.height, 360);
   assert.equal(result.fps, 30);
@@ -82,8 +82,8 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
   assert.equal(result.durationSource, "data-duration");
   assert.ok(Math.abs(result.durationMs - 1000) <= 40, `时长 ${result.durationMs}ms`);
   assert.ok(result.bytes > 1000);
-  assert.deepEqual((await readdir(dir)).sort(), ["index.html", "index.mp4"]);
-  assert.equal(await countFrames(deps.deps.ffprobe, join(dir, "index.mp4")), 30);
+  assert.deepEqual((await readdir(dir)).sort(), ["page.html", "video.mp4"]);
+  assert.equal(await countFrames(deps.deps.ffprobe, join(dir, "video.mp4")), 30);
 });
 
 test("真实导出：关键帧位置正确，且同一段动画重复导出一致", { timeout: 240_000 }, async (t) => {
@@ -99,7 +99,7 @@ html,body{margin:0;background:#101014;overflow:hidden}
 
   const once = async (): Promise<{ first: number; half: number }> => {
     const dir = await mkdtemp(join(tmpdir(), "ff-export-frames-"));
-    await writeFile(join(dir, "index.html"), page);
+    await writeFile(join(dir, "page.html"), page);
     const result = await exportVideo({ projectDir: dir, canvas: { width: 640, height: 360 } });
     const file = join(dir, result.mp4);
     return {
@@ -127,7 +127,7 @@ test("真实导出：没有动画也没有声明时长 → 默认 5 秒并给出
   const deps = preflight({ fresh: true });
   if (!deps.ok || !deps.deps) return t.skip("缺少依赖");
   const dir = await mkdtemp(join(tmpdir(), "ff-export-real-"));
-  await writeFile(join(dir, "index.html"), "<!doctype html><p style='font:40px sans-serif'>静态页</p>");
+  await writeFile(join(dir, "page.html"), "<!doctype html><p style='font:40px sans-serif'>静态页</p>");
   let result;
   try {
     result = await exportVideo({ projectDir: dir, canvas: { width: 320, height: 320 }, fps: 10 });

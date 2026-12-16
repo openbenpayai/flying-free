@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveInside } from "../agent/tools/path-guard.ts";
+import { PAGE_FILE } from "../artifacts.ts";
 import { ChromePage, type PageInfo } from "./chrome.ts";
 import { findChrome } from "./deps.ts";
 import { planDuration, resolveCanvas, type Canvas, type DurationSource } from "./export.ts";
@@ -43,7 +44,7 @@ export type SheetOpen = (url: string, viewport: { width: number; height: number 
 
 export interface SheetOptions {
   projectDir: string;
-  /** 入口页面，默认 `index.html` */
+  /** 入口页面，默认 `page.html` */
   entry?: string;
   /** 截几帧（1–12，默认 6），含首帧与末帧 */
   frames?: number;
@@ -147,7 +148,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
   if (!Number.isInteger(count) || count < 1 || count > SHEET_MAX_FRAMES) {
     throw new Error(`帧数要在 1–${SHEET_MAX_FRAMES} 之间（收到 ${count}）`);
   }
-  const entry = options.entry ?? "index.html";
+  const entry = options.entry ?? PAGE_FILE;
   const entryPath = await resolveInside(options.projectDir, entry);
   if (!existsSync(entryPath)) throw new Error(`项目里还没有 ${entry}，先写出页面再自检。`);
   if (options.signal?.aborted) throw new Error("已取消");

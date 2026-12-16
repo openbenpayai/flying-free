@@ -1,6 +1,6 @@
 /**
  * 预览舞台：浏览器外框 + iframe（页面 / 草稿）或 <video>（成片）。
- * 数据源是项目里真实存在的文件：`index.html` / `index.mp4` / `drafts/<id>.html`。
+ * 数据源是项目里真实存在的文件：`page.html` / `video.mp4` / `drafts/<id>.html`。
  * 页面按**项目画幅**的设计稿尺寸渲染（没定画幅就是 1280×720），再按容器实际尺寸等比缩放（原型 `fitFrames`）。
  * 放大预览（`ZoomModal`）有两个入口：外框条上的按钮、双击页面。
  */
@@ -112,7 +112,7 @@ export const PreviewStage = (): JSX.Element => {
   const isVideo = target?.kind === "video";
   const isEmpty = target === null || projectId === null;
   /**
-   * 预览地址带文件版本戳：改完 `index.html` 路径不变，但戳会变，URL 一变浏览器就重新加载。
+   * 预览地址带文件版本戳：改完 `page.html` 路径不变，但戳会变，URL 一变浏览器就重新加载。
    * `reloadTick` 是手动刷新（同一个戳也要能强制重载）。
    */
   const [reloadTick, setReloadTick] = useState(0);

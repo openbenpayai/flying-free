@@ -4,7 +4,7 @@
  * 一个项目 = 工作目录下的一个文件夹：
  *
  * ```text
- * <workCwd>/<projectId>/              产物：index.html · research.json · drafts.json · workflow-state.json · assets/ …
+ * <workCwd>/<projectId>/              产物：page.html · research.json · drafts.json · workflow-state.json · assets/ …
  * <workCwd>/<projectId>/.project.json 项目元信息（标题、归档）；点开头，文件面板不显示
  * <sessionsRoot>/<projectId>/sessions/*.jsonl   会话记录（SessionStore 写）
  * ```
@@ -17,10 +17,16 @@
  * - 读取一律容错：文件不存在 / JSON 坏了都返回 null 或默认值，绝不抛（面板要能显示"还没有"）；
  * - 路径一律经 `resolveInside` 守卫，越出项目目录（含符号链接）直接抛错。
  */
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { resolveInside } from "../agent/tools/path-guard.ts";
 import type { ProjectState } from "../agent/prompt.ts";
+import {
+  LEGACY_PAGE_FILE,
+  LEGACY_VIDEO_FILE,
+  PAGE_FILE,
+  VIDEO_FILE,
+} from "../artifacts.ts";
 import { isCanvas } from "../render/export.ts";
 import { STAGES, readStateFile, type Stage } from "../studio/workflow.ts";
 
@@ -341,9 +347,29 @@ const exists = async (path: string): Promise<boolean> => {
 };
 
 /**
+ * 旧项目里的 `index.html` / `index.mp4` 改成新约定 `page.html` / `video.mp4`。
+ *
+ * 只挪不改内容；目标文件已存在就不动（避免覆盖 agent 已经写出的新页面），
+ * 改名失败（只读目录等）也不让读取失败——大不了当这个旧项目还没有页面。
+ */
+const migrateLegacyArtifacts = async (projectDir: string): Promise<void> => {
+  const pairs = [
+    [LEGACY_PAGE_FILE, PAGE_FILE],
+    [LEGACY_VIDEO_FILE, VIDEO_FILE],
+  ] as const;
+  for (const [from, to] of pairs) {
+    const source = join(projectDir, from);
+    const target = join(projectDir, to);
+    if ((await exists(source)) && !(await exists(target))) {
+      await rename(source, target).catch(() => undefined);
+    }
+  }
+};
+
+/**
  * 文件的"版本戳"：修改时间 + 字节数。没有文件返回 null。
  *
- * 预览靠它决定要不要重新加载：`index.html` 每次修改路径都一样，只有这个戳会变。
+ * 预览靠它决定要不要重新加载：`page.html` 每次修改路径都一样，只有这个戳会变。
  * 时间取整到毫秒、再拼上体积，同一毫秒内的两次写入只要长度不同也能区分开。
  */
 const fileStamp = async (path: string): Promise<string | null> => {
@@ -360,8 +386,8 @@ export const inferReachedStage = async (projectDir: string): Promise<ProjectStag
   const reached: ProjectStage[] = [];
   if ((await exists(join(projectDir, "brief.json"))) || (await readResearch(projectDir))) reached.push("brief");
   if (await readDrafts(projectDir)) reached.push("directions");
-  if (await exists(join(projectDir, "index.html"))) reached.push("revise");
-  if (await exists(join(projectDir, "index.mp4"))) reached.push("deliver");
+  if (await exists(join(projectDir, PAGE_FILE))) reached.push("revise");
+  if (await exists(join(projectDir, VIDEO_FILE))) reached.push("deliver");
   if (reached.length === 0) return null;
   return reached.reduce((far, stage) =>
     PROJECT_STAGES.indexOf(stage) > PROJECT_STAGES.indexOf(far) ? stage : far,
@@ -655,10 +681,11 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
     if (!hasMarker && !hasSessions) continue;
     const meta = await readProjectMeta(dir, entry.name);
     if (meta.archived && options.includeArchived !== true) continue;
+    await migrateLegacyArtifacts(dir);
     const [workflow, page, video, dirMtime, newestSession] = await Promise.all([
       readWorkflowEffective(dir),
-      exists(join(dir, "index.html")),
-      exists(join(dir, "index.mp4")),
+      exists(join(dir, PAGE_FILE)),
+      exists(join(dir, VIDEO_FILE)),
       mtimeOf(dir),
       mtimeOf(sessionsDir),
     ]);
@@ -684,6 +711,7 @@ export const listProjects = async (workCwd: string, options: ListProjectsOptions
 /* ───────── 注入给模型的 <project_state> ───────── */
 
 export const projectStateOf = async (projectDir: string): Promise<ProjectState> => {
+  await migrateLegacyArtifacts(projectDir);
   const [workflow, listing, machine, meta] = await Promise.all([
     readWorkflowEffective(projectDir),
     listProjectFiles(projectDir),
@@ -738,6 +766,7 @@ export const readProjectSnapshot = async (
 ): Promise<ProjectSnapshot | null> => {
   const dir = projectDirOf(workCwd, projectId);
   if (!(await exists(dir))) return null;
+  await migrateLegacyArtifacts(dir);
   const sessionsDir = projectSessionsDir(options.sessionsRoot, projectId);
   const [meta, workflow, research, drafts, listing, pageStamp, videoStamp] = await Promise.all([
     readProjectMeta(dir, projectId),
@@ -745,8 +774,8 @@ export const readProjectSnapshot = async (
     readResearch(dir),
     readDrafts(dir),
     listProjectFiles(dir),
-    fileStamp(join(dir, "index.html")),
-    fileStamp(join(dir, "index.mp4")),
+    fileStamp(join(dir, PAGE_FILE)),
+    fileStamp(join(dir, VIDEO_FILE)),
   ]);
   const page = pageStamp !== null;
   const video = videoStamp !== null;
@@ -770,8 +799,8 @@ export const readProjectSnapshot = async (
     drafts,
     files: listing.files,
     truncated: listing.truncated,
-    page: page ? "index.html" : null,
-    video: video ? "index.mp4" : null,
+    page: page ? PAGE_FILE : null,
+    video: video ? VIDEO_FILE : null,
     pageVersion: pageStamp,
     videoVersion: videoStamp,
     previewBase: options.previewBase?.(projectId) ?? null,

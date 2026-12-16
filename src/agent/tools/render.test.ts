@@ -7,7 +7,7 @@ import { createTools } from "./index.ts";
 import { renderVideoTool } from "./render.ts";
 
 const result = {
-  mp4: "index.mp4",
+  mp4: "video.mp4",
   width: 1920,
   height: 1080,
   fps: 30,
@@ -45,19 +45,19 @@ test("render_video：参数透传、进度走 onUpdate、details 带状态机要
     return result;
   });
   const updates: any[] = [];
-  const out = await tool.execute("c1", { canvas: "9:16", output: "out/index.mp4" }, undefined, (update) => updates.push(update));
+  const out = await tool.execute("c1", { canvas: "9:16", output: "out/video.mp4" }, undefined, (update) => updates.push(update));
 
   assert.equal(calls[0].projectDir, "/tmp/project");
   assert.equal(calls[0].canvas, "9:16");
-  assert.equal(calls[0].output, "out/index.mp4");
+  assert.equal(calls[0].output, "out/video.mp4");
   assert.equal(calls[0].signal, undefined);
   assert.deepEqual(updates.map((update) => update.details), [
     { phase: "render", done: 1, total: 2 },
     { phase: "encode", done: 2, total: 2 },
   ]);
-  assert.deepEqual(out.details, { mp4: "index.mp4", width: 1920, height: 1080, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 1_234_567 });
+  assert.deepEqual(out.details, { mp4: "video.mp4", width: 1920, height: 1080, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 1_234_567 });
   const text = (out.content[0] as { text: string }).text;
-  assert.match(text, /已导出 index\.mp4：1920×1080，30fps，12\.0 秒，360 帧/);
+  assert.match(text, /已导出 video\.mp4：1920×1080，30fps，12\.0 秒，360 帧/);
   assert.match(text, /注意：页面引用了 1 个外部地址/);
   assert.ok(events.includes("project_changed"));
 });

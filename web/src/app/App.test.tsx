@@ -322,7 +322,7 @@ describe("App", () => {
         id: 2,
         sessionId: "s1",
         ts: Date.now(),
-        event: { type: "tool_start", toolCallId: "t1", toolName: "write_file", args: { path: "index.html" } },
+        event: { type: "tool_start", toolCallId: "t1", toolName: "write_file", args: { path: "page.html" } },
       });
     });
 
@@ -338,7 +338,7 @@ describe("App", () => {
     await waitFor(() => expect(useSessionStore.getState().sessionId).toBe("s1"));
 
     const fetchMock = stubFetch((url) => {
-      if (String(url) === "/api/projects/p1") return json({ ...bootstrapBody().project, page: "index.html" });
+      if (String(url) === "/api/projects/p1") return json({ ...bootstrapBody().project, page: "page.html" });
       return json({});
     });
     const source = FakeEventSource.last();
@@ -348,7 +348,7 @@ describe("App", () => {
       source.push({ id: 2, sessionId: "s1", ts: Date.now(), event: { type: "project_changed" } });
     });
 
-    await waitFor(() => expect(useStudioStore.getState().project?.page).toBe("index.html"));
+    await waitFor(() => expect(useStudioStore.getState().project?.page).toBe("page.html"));
     // 两条事件只触发一次拉取（120ms 合并窗口）
     const refreshCalls = fetchMock.mock.calls.filter(([url]) => String(url) === "/api/projects/p1");
     expect(refreshCalls.length).toBe(1);
@@ -357,7 +357,7 @@ describe("App", () => {
   test("放大预览浮层：打开后渲染 iframe，Esc 关闭", async () => {
     const user = userEvent.setup();
     stubEventSource();
-    bootOk({ project: { ...bootstrapBody().project, page: "index.html" } });
+    bootOk({ project: { ...bootstrapBody().project, page: "page.html" } });
     render(<App />);
     await waitFor(() => expect(useSessionStore.getState().sessionId).toBe("s1"));
 
@@ -365,7 +365,7 @@ describe("App", () => {
       useUiStore.getState().openModal();
     });
     expect(document.getElementById("modal")).toHaveClass("is-open");
-    expect(document.getElementById("modalFrame")).toHaveAttribute("src", "/api/projects/p1/raw/index.html");
+    expect(document.getElementById("modalFrame")).toHaveAttribute("src", "/api/projects/p1/raw/page.html");
 
     await user.keyboard("{Escape}");
     expect(document.getElementById("modal")).not.toHaveClass("is-open");

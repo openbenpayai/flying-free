@@ -26,7 +26,7 @@ export interface WorkflowHub {
    * 不再补一条 user 消息；导出直接起 job。校验不过抛错，选择保持挂起，用户可以改选别的。
    */
   runChoiceAction: (session: Session, action: WorkflowAction, key: string) => Promise<void>;
-  /** 起导出 job：阶段不对 409、正在导出 409、没有 index.html 404；进度走 SSE。 */
+  /** 起导出 job：阶段不对 409、正在导出 409、没有 page.html 404；进度走 SSE。 */
   startExport: (session: Session, options?: { canvas?: string }) => Promise<{ jobId: string; stage: string }>;
   /** 取消某个会话发起的导出；没有在跑就返回 false。 */
   cancelExport: (sessionId: string) => boolean;

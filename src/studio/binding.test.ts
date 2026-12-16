@@ -51,7 +51,7 @@ const harness = async (
     writeFile,
     stubTool("build_page", buildDetails, calls),
     stubTool("save_drafts", {}, calls),
-    stubTool("render_video", { mp4: "index.mp4", durationMs: 1000 }, calls),
+    stubTool("render_video", { mp4: "video.mp4", durationMs: 1000 }, calls),
   ];
 
   const lazy: { workflow?: Workflow } = {};
@@ -449,14 +449,14 @@ test("start_export：只落 note、换阶段指令，不产生 user 消息、不
 test("binding.observe：导出完成回到修改，落迁移 note 并换指令；重复投递不重复迁移", async () => {
   const h = await harness("revise");
   await h.binding.runAction({ type: "start_export" }, { key: "export:2:start" });
-  const first = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "index.mp4", durationMs: 3000 });
+  const first = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "video.mp4", durationMs: 3000 });
   assert.equal(first?.to, "revise");
-  const again = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "index.mp4", durationMs: 3000 });
+  const again = await h.binding.observe({ kind: "export_done", key: "export:2:done", mp4: "video.mp4", durationMs: 3000 });
   assert.equal(again, null);
   await h.binding.settled();
 
   assert.equal(h.binding.workflow.state.stage, "revise");
-  assert.equal(h.binding.workflow.state.lastExport?.mp4, "index.mp4");
+  assert.equal(h.binding.workflow.state.lastExport?.mp4, "video.mp4");
   const stages = notesOf(h.session.messages)
     .map((note) => note.meta as { type: string; to?: string })
     .filter((meta) => meta.type === "stage_changed")
@@ -473,9 +473,9 @@ test("binding.observe：导出失败也回到修改", async () => {
   assert.equal(h.binding.workflow.state.lastExport, undefined);
 });
 
-test("手写 index.html：生成阶段 write_file 成功后自动进入修改", async () => {
+test("手写 page.html：生成阶段 write_file 成功后自动进入修改", async () => {
   const h = await harness("generate");
-  h.faux.setResponses([fauxAssistantMessage([fauxToolCall("write_file", { path: "index.html", content: "<!doctype html>" })]), fauxAssistantMessage("写好了")]);
+  h.faux.setResponses([fauxAssistantMessage([fauxToolCall("write_file", { path: "page.html", content: "<!doctype html>" })]), fauxAssistantMessage("写好了")]);
   await h.session.send("出第一版");
   await idle(h.session);
   await h.binding.settled();

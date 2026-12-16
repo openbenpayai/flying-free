@@ -19,7 +19,7 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     proxy: {
-      // 预览通道：iframe 里的 index.html 与它引用的 assets/* 都走这里
+      // 预览通道：iframe 里的 page.html 与它引用的 assets/* 都走这里
       "/preview": { target: apiTarget, changeOrigin: true },
       "/api": {
         target: apiTarget,

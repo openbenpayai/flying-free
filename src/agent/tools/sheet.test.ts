@@ -7,7 +7,7 @@ import { createTools } from "./index.ts";
 import { previewSheetTool } from "./sheet.ts";
 
 const result = {
-  entry: "index.html",
+  entry: "page.html",
   width: 1920,
   height: 1080,
   frames: 6,
@@ -32,7 +32,7 @@ const make = (run: ToolDeps["previewSheet"]) => {
     skills: { dir: "", list: () => [], get: () => undefined, renderIndex: () => "", templates: () => [] },
     previewSheet: async (options) => {
       calls.push(options);
-      // 真实现会把入口回填到结果里（默认 index.html）
+      // 真实现会把入口回填到结果里（默认 page.html）
       return run ? await run(options) : { ...result, entry: options.entry ?? result.entry };
     },
   };

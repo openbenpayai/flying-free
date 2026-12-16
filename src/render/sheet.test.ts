@@ -32,7 +32,7 @@ const makeOpen = (configs: { info?: PageInfo; blocked?: string[]; errors?: strin
   return { open, calls, advances, seeks, opened };
 };
 
-const project = async (files: Record<string, string> = { "index.html": "<!doctype html>" }): Promise<string> => {
+const project = async (files: Record<string, string> = { "page.html": "<!doctype html>" }): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "ff-sheet-"));
   for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
   return dir;
@@ -95,16 +95,16 @@ test("previewSheet：按成片时长等间隔截帧 → 拼图页截一张；只
   assert.equal(result.width, 1920);
   assert.equal(result.height, 1080);
   assert.equal(result.frames, 3);
-  assert.equal(result.entry, "index.html");
+  assert.equal(result.entry, "page.html");
   assert.deepEqual(result.image, Buffer.from("shot-1"), "返回的是拼图页的截图");
 
   assert.equal(calls.length, 2);
-  assert.ok(calls[0]?.url.endsWith("/index.html"));
+  assert.ok(calls[0]?.url.endsWith("/page.html"));
   assert.ok(calls[1]?.url.endsWith("/sheet.html"));
   const layout = sheetLayout(3, { width: 1920, height: 1080 });
   assert.deepEqual(calls[1]?.viewport, { width: layout.width, height: layout.height });
 
-  assert.deepEqual((await readdir(dir)).sort(), ["index.html"], "项目目录里没有多出任何文件");
+  assert.deepEqual((await readdir(dir)).sort(), ["page.html"], "项目目录里没有多出任何文件");
 });
 
 test("previewSheet：默认 6 帧；外网拦截与页面报错原样带出", async () => {

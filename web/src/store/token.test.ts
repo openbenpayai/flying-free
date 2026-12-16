@@ -33,7 +33,7 @@ describe("token", () => {
     expect(getToken()).toBe("");
     expect(authHeaders()).toEqual({});
     expect(withToken("/api/bootstrap")).toBe("/api/bootstrap");
-    expect(withToken("/api/projects/p1/raw/index.html?download=1")).toBe("/api/projects/p1/raw/index.html?download=1");
+    expect(withToken("/api/projects/p1/raw/page.html?download=1")).toBe("/api/projects/p1/raw/page.html?download=1");
   });
 
   test("setToken：写进 localStorage 并被读到；空串清除", () => {

@@ -52,9 +52,9 @@ describe("studioStore", () => {
       stubFetch(() => json(bootstrapBody()));
       await store().bootstrap();
 
-      stubFetch(() => json(projectSnapshot({ page: "index.html", files: [] })));
+      stubFetch(() => json(projectSnapshot({ page: "page.html", files: [] })));
       await store().refreshProject();
-      expect(store().project?.page).toBe("index.html");
+      expect(store().project?.page).toBe("page.html");
       expect(store().refreshing).toBe(false);
     });
 
@@ -80,12 +80,12 @@ describe("studioStore", () => {
     });
 
     test("拉取失败时保留上一次的数据（界面不闪空）", async () => {
-      stubFetch(() => json(bootstrapBody({ project: projectSnapshot({ page: "index.html" }) })));
+      stubFetch(() => json(bootstrapBody({ project: projectSnapshot({ page: "page.html" }) })));
       await store().bootstrap();
 
       stubFetch(() => json({ error: "项目不存在" }, 404));
       await store().refreshProject();
-      expect(store().project?.page).toBe("index.html");
+      expect(store().project?.page).toBe("page.html");
     });
 
     test("没有项目时直接返回，不发请求", async () => {

@@ -159,8 +159,8 @@ test("阶段对账：有产物就算完成，阶段不会早于产物", async ()
   assert.equal(empty.stage, "brief");
   assert.deepEqual(empty.completed, []);
 
-  // agent 写了 index.html 却没更新 workflow-state.json
-  await write(dir, "index.html", "<!doctype html><title>x</title>");
+  // agent 写了 page.html 却没更新 workflow-state.json
+  await write(dir, "page.html", "<!doctype html><title>x</title>");
   const inferred = await readWorkflowEffective(dir);
   assert.equal(inferred.stage, "revise");
   assert.deepEqual(inferred.completed, ["brief", "directions", "generate"]);
@@ -180,7 +180,7 @@ test("阶段对账：有产物就算完成，阶段不会早于产物", async ()
 
 test("阶段：状态机的 .ff/state 文件是权威，压过产物推断与旧版根目录文件", async () => {
   const { dir } = await makeProject();
-  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, "page.html", "<!doctype html>");
   await write(dir, "workflow-state.json", JSON.stringify({ stage: "deliver" }));
   await write(
     dir,
@@ -188,7 +188,7 @@ test("阶段：状态机的 .ff/state 文件是权威，压过产物推断与旧
     JSON.stringify({ version: 1, stage: "directions", enteredAt: 1000, runsInStage: 0, draftsReady: false, selectedDraftId: "B", recent: [], revision: 3 }),
   );
   const effective = await readWorkflowEffective(dir);
-  assert.equal(effective.stage, "directions", "有 index.html 也不能把阶段推到预览");
+  assert.equal(effective.stage, "directions", "有 page.html 也不能把阶段推到预览");
   assert.deepEqual(effective.completed, ["brief"]);
 
   const state = await projectStateOf(dir);
@@ -209,7 +209,7 @@ test("阶段：旧版 research 阶段并入 brief；.ff 不出现在文件树", 
 
 test("文件树：隐藏项 / node_modules / 符号链接不进列表，超过上限截断", async () => {
   const { dir, root } = await makeProject();
-  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, "page.html", "<!doctype html>");
   await write(dir, ".project.json", "{}");
   await mkdir(join(dir, "assets"));
   await write(dir, "assets/hero.png", "x");
@@ -220,8 +220,8 @@ test("文件树：隐藏项 / node_modules / 符号链接不进列表，超过�
   const { files, truncated } = await listProjectFiles(dir);
   assert.equal(truncated, false);
   const paths = files.map((file) => file.path).sort();
-  assert.deepEqual(paths, ["assets", "assets/hero.png", "index.html"]);
-  assert.equal(files.find((file) => file.path === "index.html")?.type, "file");
+  assert.deepEqual(paths, ["assets", "assets/hero.png", "page.html"]);
+  assert.equal(files.find((file) => file.path === "page.html")?.type, "file");
   assert.equal(files.find((file) => file.path === "assets")?.type, "dir");
 });
 
@@ -232,8 +232,8 @@ test("readTextFile：只读文本，越界与二进制都拒绝", async () => {
   assert.equal(text.content, '{"goal":"x"}');
   assert.equal(text.truncated, false);
 
-  await write(dir, "index.mp4", "binary");
-  await assert.rejects(() => readTextFile(dir, "index.mp4"), /不是文本文件/);
+  await write(dir, "video.mp4", "binary");
+  await assert.rejects(() => readTextFile(dir, "video.mp4"), /不是文本文件/);
   await assert.rejects(() => readTextFile(dir, "../../etc/passwd"), /越出项目目录/);
 });
 
@@ -267,8 +267,8 @@ test("项目列表：按更新时间倒序，标题取会话首条用户消息�
   const second = join(workCwd, "p2");
   await ensureProject(second, "p2");
   await writeProjectMeta(second, { title: "自定义标题" });
-  await write(second, "index.html", "<!doctype html>");
-  await write(second, "index.mp4", "x");
+  await write(second, "page.html", "<!doctype html>");
+  await write(second, "video.mp4", "x");
 
   const third = join(workCwd, "p3");
   await ensureProject(third, "p3");
@@ -289,27 +289,50 @@ test("项目列表：按更新时间倒序，标题取会话首条用户消息�
 test("项目快照：一次性给齐面板要的东西；不存在的项目返回 null", async () => {
   const { workCwd, sessionsRoot, dir } = await makeProject();
   await ensureProject(dir, "p1");
-  await write(dir, "index.html", "<!doctype html>");
+  await write(dir, "page.html", "<!doctype html>");
   await write(dir, "research.json", JSON.stringify({ lanes: [{ id: "l1", title: "资料", facts: [{ claim: "a" }] }] }));
   await write(dir, "drafts.json", JSON.stringify({ versions: [{ id: "a", name: "A" }] }));
 
   const snapshot = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
   assert.ok(snapshot);
-  assert.equal(snapshot.page, "index.html");
+  assert.equal(snapshot.page, "page.html");
   assert.equal(snapshot.video, null);
   assert.equal(snapshot.videoVersion, null);
   assert.match(String(snapshot.pageVersion), /^\d+-\d+$/, "页面版本戳 = 修改时间-字节数，预览据此判断要不要重新加载");
   const before = snapshot.pageVersion;
-  await write(dir, "index.html", "<!doctype html><title>改过</title>");
+  await write(dir, "page.html", "<!doctype html><title>改过</title>");
   const after = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
   assert.notEqual(after?.pageVersion, before, "文件改过，版本戳必须变（否则预览不会重新加载）");
-  assert.equal(snapshot.workflow.stage, "revise", "index.html 存在 → 阶段到「预览」");
+  assert.equal(snapshot.workflow.stage, "revise", "page.html 存在 → 阶段到「预览」");
   assert.deepEqual(snapshot.workflow.completed, ["brief", "directions", "generate"]);
   assert.equal(snapshot.research?.lanes.length, 1);
   assert.equal(snapshot.drafts?.versions.length, 1);
-  assert.ok(snapshot.files.some((file) => file.path === "index.html"));
+  assert.ok(snapshot.files.some((file) => file.path === "page.html"));
 
   assert.equal(await readProjectSnapshot(workCwd, "nope", { sessionsRoot }), null);
+});
+
+test("旧项目：index.html / index.mp4 读取时迁成 page.html / video.mp4，不覆盖已有的新文件", async () => {
+  const { workCwd, sessionsRoot, dir } = await makeProject();
+  await ensureProject(dir, "p1");
+  await write(dir, "index.html", "<!doctype html><title>旧页面</title>");
+  await write(dir, "index.mp4", "旧成片");
+
+  const migrated = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
+  assert.equal(migrated?.page, "page.html");
+  assert.equal(migrated?.video, "video.mp4");
+  assert.equal(await readFile(join(dir, "page.html"), "utf8"), "<!doctype html><title>旧页面</title>");
+  assert.equal(await readFile(join(dir, "video.mp4"), "utf8"), "旧成片");
+  assert.ok(!migrated?.files.some((file) => file.path === "index.html" || file.path === "index.mp4"));
+
+  // 新文件已存在时保留新的，旧文件不覆盖它
+  const other = await makeProject();
+  await ensureProject(other.dir, "p1");
+  await write(other.dir, "index.html", "旧页面");
+  await write(other.dir, "page.html", "<!doctype html><title>新页面</title>");
+  const kept = await readProjectSnapshot(other.workCwd, "p1", { sessionsRoot: other.sessionsRoot });
+  assert.equal(kept?.page, "page.html");
+  assert.equal(await readFile(join(other.dir, "page.html"), "utf8"), "<!doctype html><title>新页面</title>");
 });
 
 test("项目 id 校验：挡住斜杠、点开头与超长名字", () => {

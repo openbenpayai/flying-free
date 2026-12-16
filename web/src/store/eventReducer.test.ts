@@ -255,7 +255,7 @@ test("导出：progress → done → error 的状态流转，完成时触发项�
   const version = state.projectVersion;
   state = feed(state, {
     type: "export_done",
-    mp4: "index.mp4",
+    mp4: "video.mp4",
     width: 1920,
     height: 1080,
     fps: 30,
@@ -265,7 +265,7 @@ test("导出：progress → done → error 的状态流转，完成时触发项�
     warnings: ["按默认 5 秒导出"],
   });
   expect(state.exportJob).toBeNull();
-  expect(state.exportResult).toMatchObject({ mp4: "index.mp4", width: 1920, totalFrames: 150, warnings: ["按默认 5 秒导出"] });
+  expect(state.exportResult).toMatchObject({ mp4: "video.mp4", width: 1920, totalFrames: 150, warnings: ["按默认 5 秒导出"] });
   expect(state.projectVersion).toBe(version + 1);
 
   state = feed(state, { type: "export_progress", phase: "preflight", done: 0, total: 0, text: "打开页面…" });
@@ -273,7 +273,7 @@ test("导出：progress → done → error 的状态流转，完成时触发项�
   state = feed(state, { type: "export_error", message: "导出已取消" });
   expect(state.exportJob).toBeNull();
   expect(state.exportError).toBe("导出已取消");
-  expect(state.exportResult).toMatchObject({ mp4: "index.mp4" }); // 失败不清掉上一次的结果
+  expect(state.exportResult).toMatchObject({ mp4: "video.mp4" }); // 失败不清掉上一次的结果
 });
 
 test("挂起的选择：从 ask_choice 的 toolCall 参数复原题干与选项", () => {
@@ -359,13 +359,13 @@ test("reset 后从 transcript 重建（对账）", () => {
     { role: "user", content: "做一页落地页", timestamp: 1 },
     assistant([
       { type: "text", text: "好的" },
-      { type: "toolCall", id: "t1", name: "write_file", arguments: { path: "index.html" } },
+      { type: "toolCall", id: "t1", name: "write_file", arguments: { path: "page.html" } },
     ]),
     {
       role: "toolResult",
       toolCallId: "t1",
       toolName: "write_file",
-      content: [{ type: "text", text: "已写入 index.html" }],
+      content: [{ type: "text", text: "已写入 page.html" }],
       isError: false,
       timestamp: 2,
     },

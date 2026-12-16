@@ -40,8 +40,8 @@ describe("ToolCard", () => {
   });
 
   test("参数摘要优先取 path / name / query / url / question", () => {
-    const { rerender } = renderCard(toolCard({ args: { path: "src/index.html" } }));
-    expect(head()).toHaveTextContent("src/index.html");
+    const { rerender } = renderCard(toolCard({ args: { path: "src/page.html" } }));
+    expect(head()).toHaveTextContent("src/page.html");
 
     rerender(<ToolCard card={toolCard({ toolName: "read_skill", args: { name: "page-components" } })} />);
     expect(head()).toHaveTextContent("page-components");
@@ -120,11 +120,11 @@ describe("ToolCard", () => {
 
   test("没有 diff 时展开结果全文", async () => {
     const user = userEvent.setup();
-    const { container } = renderCard(toolCard({ result: result("已写入 index.html\n共 3 行") }));
+    const { container } = renderCard(toolCard({ result: result("已写入 page.html\n共 3 行") }));
 
     expect(container.querySelector(".tool-result")).toBeNull();
     await user.click(head());
-    expect(container.querySelector(".tool-result")).toHaveTextContent("已写入 index.html");
+    expect(container.querySelector(".tool-result")).toHaveTextContent("已写入 page.html");
     expect(container.querySelector(".tool-result")).toHaveTextContent("共 3 行");
   });
 

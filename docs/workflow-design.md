@@ -29,7 +29,7 @@
 | --- | --- | --- | --- | --- |
 | `brief` 简报 | 问清缺口、采集资料 | `build_page` `preview_sheet` `synth_voice` `synth_music` `render_video` `save_drafts` | `brief.json` `research.json` | 动作 `confirm_brief` / `skip_brief`（选择卡） |
 | `directions` 方向 | 2–3 个方向草稿 | `build_page` `synth_voice` `synth_music` `render_video` | `drafts.json` | 动作 `select_draft`（选择卡或选稿面板） |
-| `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `index.html` | `build_page` 成功且 `ok`（自动） |
+| `generate` 生成 | 把选定方向做成第一版可预览页面 | `render_video` | `page.json` `page.html` | `build_page` 成功且 `ok`（自动） |
 | `revise` 修改 | 逐轮修改（稳态） | `render_video` | 同上 | 动作 `start_export`（选择卡或导出条） |
 | `deliver` 交付 | 出片并核对规格 | — | `mp4` | 导出成功（工具或 UI） |
 
@@ -55,7 +55,7 @@
 ```text
 当前阶段：生成（第 3 / 5 阶段）
 目标：把已选方向做成第一版可预览的页面。
-产出物：page.json、index.html。
+产出物：page.json、page.html。
 可以做：write_file / edit_file / read_file / list_dir / build_page / preview_sheet / spawn_subagents。
 不要做：不要导出视频——导出由用户在界面上点，或用户明确要求后才调 render_video。
 停点：build_page 通过、你也看过拼图之后，停下来说明做了什么、还有哪些待确认，等用户反馈。不要自己推进到下一阶段。
@@ -194,7 +194,7 @@ canCall(tool: string): { block: boolean; reason?: string }
 
 - 白名单与解析在 `studio/workflow.ts` 的 `CHOICE_ACTIONS` / `parseChoiceAction`；未知名字、缺参数、多余参数一律 400。
 - 一次回答只能执行一个阶段动作（选中多个带 action 的选项 → 400）。
-- 动作在**回答之前**执行：校验不过（阶段不对 409、没有 `index.html` 404、正在导出 409……）就**不解决这张卡**，用户可以改选别的。
+- 动作在**回答之前**执行：校验不过（阶段不对 409、没有 `page.html` 404、正在导出 409……）就**不解决这张卡**，用户可以改选别的。
 - 选择卡驱动的动作是 `silent` 的：工具结果已经告诉模型用户选了什么，不再补一条 user 消息（见 `binding.runAction` 的 `silent`）。
 - 阶段条（`web/src/studio/stage/StageBar.tsx`）只显示阶段与运行状态，**不再渲染阶段动作按钮**；选稿面板与导出条仍是独立入口，走 `/actions`。
 

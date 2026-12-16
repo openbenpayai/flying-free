@@ -21,7 +21,7 @@ test("真实自检：2 秒动画 → 4 帧拼图（JPEG），带出页面报错�
   if (!findChrome()) return t.skip("缺少 Chrome");
 
   const dir = await mkdtemp(join(tmpdir(), "ff-sheet-real-"));
-  await writeFile(join(dir, "index.html"), PAGE);
+  await writeFile(join(dir, "page.html"), PAGE);
 
   let result;
   try {
@@ -41,5 +41,5 @@ test("真实自检：2 秒动画 → 4 帧拼图（JPEG），带出页面报错�
   assert.ok(result.image.length > 2000, `拼图太小（${result.image.length} 字节），多半是空白页`);
   assert.ok(result.pageErrors.some((line) => line.includes("boom")), `没带出 console.error：${JSON.stringify(result.pageErrors)}`);
   assert.deepEqual(result.blockedRequests, []);
-  assert.deepEqual((await readdir(dir)).sort(), ["index.html"], "自检是只读的");
+  assert.deepEqual((await readdir(dir)).sort(), ["page.html"], "自检是只读的");
 });

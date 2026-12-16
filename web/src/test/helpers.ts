@@ -102,7 +102,7 @@ export const noteItem = (text: string, kind: "note" | "summary" = "note"): ChatI
 export const toolCard = (patch: Partial<ToolCard> = {}): ToolCard => ({
   toolCallId: "t1",
   toolName: "write_file",
-  args: { path: "index.html" },
+  args: { path: "page.html" },
   state: "done",
   argsText: "",
   startedAt: 1_700_000_000_000,

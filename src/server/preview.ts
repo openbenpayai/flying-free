@@ -1,7 +1,7 @@
 /**
  * 预览专用的只读资源通道（`/preview/<key>/<projectId>/<path>`）。
  *
- * 为什么需要它：画布 iframe 指向 `index.html` 时，页面里的 `assets/style.css`、`pic.svg` 是**相对路径**，
+ * 为什么需要它：画布 iframe 指向 `page.html` 时，页面里的 `assets/style.css`、`pic.svg` 是**相对路径**，
  * 浏览器解析出来的新请求不会带上主页面的 `?token=`，于是 `/api/...` 上的令牌校验把它们全挡成 401
  * （样式不生效、图片空白，而视频导出走 `file://` 又是好的——预览和成片看起来不一样）。
  *

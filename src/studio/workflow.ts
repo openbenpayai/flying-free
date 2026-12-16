@@ -11,6 +11,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { AgentMessage } from "../agent/types.ts";
+import { PAGE_FILE } from "../artifacts.ts";
 
 export const STAGES = ["brief", "directions", "generate", "revise", "deliver"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -85,12 +86,12 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     instruction: [
       "当前阶段：生成（第 3 / 5 阶段）",
       "目标：把已选方向做成第一版可预览的页面。",
-      "产出物：index.html（单文件，样式与脚本都内联；写出来就会在右侧画布预览）。",
+      `产出物：${PAGE_FILE}（单文件，样式与脚本都内联；写出来就会在右侧画布预览）。`,
       "要让成片时长可控，在 <html> 上写 data-duration-ms=\"毫秒数\"；不写就按页面动画的最晚结束时间算，都没有则默认 5 秒。",
       "可以做：read_file / list_dir / write_file / edit_file / {{web}} / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
       "自检：写完用 preview_sheet 看一眼拼图（画幅、溢出、首屏、时长、报错），有问题先改再交付。",
       "不要做：不要自己调 render_video 导出——导出由用户决定，见停点。",
-      "停点：写出 index.html 后（系统会自动进入「修改」阶段），说明做了什么、还有哪些待确认，然后调用 ask_choice 让用户选下一步。",
+      `停点：写出 ${PAGE_FILE} 后（系统会自动进入「修改」阶段），说明做了什么、还有哪些待确认，然后调用 ask_choice 让用户选下一步。`,
       "选项至少两个：「导出成片」（action: start_export）和「先改几处」（不带 action）。",
       "选了导出，系统会起导出并推进到「交付」；选了别的，按用户的反馈继续。",
       "不要自己推进到下一阶段，也不要修改任何状态文件。",
@@ -104,7 +105,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     instruction: [
       "当前阶段：修改（第 4 / 5 阶段）",
       "目标：按用户的反馈逐轮修改页面。",
-      "产出物：更新后的 index.html（改完即在右侧画布预览）。",
+      `产出物：更新后的 ${PAGE_FILE}（改完即在右侧画布预览）。`,
       "可以做：read_file / list_dir / write_file / edit_file / {{web}} / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
       "自检：每轮改完用 preview_sheet 复看受影响的画面，确认没改坏再交付。",
       "不要做：不要主动调 render_video 导出——导出由用户决定，见停点。",
@@ -433,10 +434,10 @@ export class Workflow {
           if (ok && state.stage === "generate") return this.move("revise", "first_page_built", now);
           return null;
         }
-        // 没有 build_page 时，第一版页面是 agent 手写的 index.html：写出来就算「生成」完成
+        // 没有 build_page 时，第一版页面是 agent 手写的 page.html：写出来就算「生成」完成
         if ((signal.toolName === "write_file" || signal.toolName === "edit_file") && state.stage === "generate") {
           const path = isRecord(signal.details) ? signal.details.path : undefined;
-          if (path === "index.html") return this.move("revise", "first_page_built", now);
+          if (path === PAGE_FILE) return this.move("revise", "first_page_built", now);
           return null;
         }
         if (signal.toolName === "render_video") {

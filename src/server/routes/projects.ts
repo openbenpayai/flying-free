@@ -145,7 +145,7 @@ export const registerProjects = (app: Hono, ctx: RouteContext, hub: WorkflowHub)
   });
 
   /**
-   * 项目内的静态资源（画布 iframe 用 index.html，播放器用 index.mp4）。
+   * 项目内的静态资源（画布 iframe 用 page.html，播放器用 video.mp4）。
    * 路径经 resolveInside 守卫；`?download=1` 时带附件头。
    */
   app.get("/api/projects/:id/raw/*", async (c) => {

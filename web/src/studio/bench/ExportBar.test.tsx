@@ -36,18 +36,18 @@ describe("ExportBar", () => {
     expect(document.getElementById("exportCard")).toHaveAttribute("hidden");
   });
 
-  test("没有页面：按钮禁用并说明先生成 index.html", () => {
+  test("没有页面：按钮禁用并说明先生成 page.html", () => {
     connectSession();
     withStage("revise");
     render(<ExportBar />);
     expect(document.getElementById("exportMeta")).toHaveTextContent("还没有页面");
     expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
-    expect(screen.getByText("先生成 index.html")).toBeInTheDocument();
+    expect(screen.getByText("先生成 page.html")).toBeInTheDocument();
   });
 
   test("阶段不对（需求 / 选稿）：禁用并说明先推进阶段", () => {
     connectSession();
-    withStage("brief", { page: "index.html" });
+    withStage("brief", { page: "page.html" });
     render(<ExportBar />);
     expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
     expect(screen.getByText(/进入「生成」或「预览」阶段后再导出/)).toBeInTheDocument();
@@ -56,7 +56,7 @@ describe("ExportBar", () => {
   test("有页面且在预览阶段：选画幅后点「导出成片」→ start_export，立刻进入导出中", async () => {
     const user = userEvent.setup();
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     const fetchMock = stubFetch(() => json({ ok: true, jobId: "j1", stage: "deliver" }));
     render(<ExportBar />);
 
@@ -72,7 +72,7 @@ describe("ExportBar", () => {
   test("画幅是单选组：默认 16:9，点选后只有它选中；导出中整组禁用", async () => {
     const user = userEvent.setup();
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     render(<ExportBar />);
 
     expect(screen.getByRole("radiogroup", { name: "画幅" })).toBeInTheDocument();
@@ -92,7 +92,7 @@ describe("ExportBar", () => {
   test("画幅默认跟着项目走（建项目时随模板定下）；手动选过就按手动选的，换项目回到新项目的画幅", async () => {
     const user = userEvent.setup();
     connectSession();
-    withStage("revise", { page: "index.html", project: projectSummary({ canvas: "9:16" }) });
+    withStage("revise", { page: "page.html", project: projectSummary({ canvas: "9:16" }) });
     render(<ExportBar />);
 
     expect(document.querySelector('[data-canvas-ratio="9:16"]')).toHaveAttribute("aria-checked", "true");
@@ -111,7 +111,7 @@ describe("ExportBar", () => {
   test("导出中：显示进度条与文案，可取消", async () => {
     const user = userEvent.setup();
     connectSession();
-    withStage("deliver", { page: "index.html" });
+    withStage("deliver", { page: "page.html" });
     const fetchMock = stubFetch(() => json({ ok: true }));
     act(() => useSessionStore.setState({ exportJob: { phase: "render", done: 30, total: 120, text: "渲染 30 / 120 帧" } }));
     render(<ExportBar />);
@@ -127,22 +127,22 @@ describe("ExportBar", () => {
 
   test("导出完成：显示实测规格与下载入口", () => {
     connectSession();
-    withStage("revise", { page: "index.html", video: "index.mp4" });
+    withStage("revise", { page: "page.html", video: "video.mp4" });
     act(() =>
       useSessionStore.setState({
-        exportResult: { mp4: "index.mp4", width: 1080, height: 1920, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 2_097_152, warnings: [] },
+        exportResult: { mp4: "video.mp4", width: 1080, height: 1920, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 2_097_152, warnings: [] },
       }),
     );
     render(<ExportBar />);
 
     expect(document.getElementById("exportSpec")).toHaveTextContent("1080×1920 · 12.0 秒 · 360 帧 · 2.0 MB");
-    const link = screen.getByRole("link", { name: /下载 index\.mp4/ });
-    expect(link).toHaveAttribute("href", "/api/projects/p1/raw/index.mp4?download=1");
+    const link = screen.getByRole("link", { name: /下载 video\.mp4/ });
+    expect(link).toHaveAttribute("href", "/api/projects/p1/raw/video.mp4?download=1");
   });
 
   test("导出失败：显示错误（带安装建议），可以重试", () => {
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     act(() => useSessionStore.setState({ exportError: "导出需要的外部依赖缺失：ffmpeg\nffmpeg：brew install ffmpeg" }));
     render(<ExportBar />);
     expect(document.getElementById("exportError")).toHaveTextContent("brew install ffmpeg");
@@ -152,7 +152,7 @@ describe("ExportBar", () => {
   test("服务端拒绝（409）：toast 与错误行都有，按钮恢复可点", async () => {
     const user = userEvent.setup();
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     stubFetch(() => json({ error: "export_busy：这个项目正在导出" }, 409));
     render(<ExportBar />);
 
@@ -165,14 +165,14 @@ describe("ExportBar", () => {
 
   test("没有会话（后端未连接）时不能导出", () => {
     useSessionStore.setState({ sessionId: null });
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     render(<ExportBar />);
     expect(screen.getByRole("button", { name: "导出成片" })).toBeDisabled();
   });
 
   test("启动自检缺依赖：按钮禁用，并直接说缺什么、怎么装（不用等导出失败）", () => {
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     act(() =>
       useStudioStore.setState({
         render: { ok: false, missing: [{ name: "ffmpeg", hint: "安装 ffmpeg：macOS `brew install ffmpeg`" }] },
@@ -186,7 +186,7 @@ describe("ExportBar", () => {
 
   test("自检通过：不影响导出", () => {
     connectSession();
-    withStage("revise", { page: "index.html" });
+    withStage("revise", { page: "page.html" });
     act(() => useStudioStore.setState({ render: { ok: true, missing: [] } }));
     render(<ExportBar />);
     expect(screen.getByRole("button", { name: "导出成片" })).toBeEnabled();
