@@ -67,6 +67,9 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
   assert.match(STAGE_SPECS.directions.instruction, /versions\[\]\.id/);
   assert.match(STAGE_SPECS.generate.instruction, /start_export/);
   assert.match(STAGE_SPECS.revise.instruction, /start_export/);
+  // 成片名不是照抄原话：简报阶段分析需求后把精简名写进 brief.json 的 title
+  assert.match(STAGE_SPECS.brief.instruction, /brief\.json/);
+  assert.match(STAGE_SPECS.brief.instruction, /"title"/);
 });
 
 test("阶段指令只宣传真实存在的工具（build_page / synth_music / save_drafts 还没实现）", () => {

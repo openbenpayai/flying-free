@@ -48,7 +48,8 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     instruction: [
       "当前阶段：简报（第 1 / 5 阶段）",
       "目标：问清需求缺口，采集必要资料。",
-      "产出物：brief.json、research.json（由系统汇总，不用你写）。",
+      "产出物：brief.json（你写，用于给成片命名）、research.json（由系统汇总）。",
+      "写完 brief.json：{ \"title\": \"成片名\" }。先分析用户需求，再起 8–20 字的精简名（主体 + 形式，如「仁仁宠物医院-开业邀请函」「周末郊游邀请页」），不要照抄用户原话；确认需求前写好，需求变了同步改。",
       "可以做：read_file / list_dir / write_file / edit_file / {{web}} / ask_choice / spawn_subagents。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
       "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户选下一步。",
@@ -106,6 +107,7 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
       "当前阶段：修改（第 4 / 5 阶段）",
       "目标：按用户的反馈逐轮修改页面。",
       `产出物：更新后的 ${PAGE_FILE}（改完即在右侧画布预览）。`,
+      "如果改了主体或活动名，顺手更新 brief.json 的 title（它决定成片文件名）。",
       "可以做：read_file / list_dir / write_file / edit_file / {{web}} / synth_voice / spawn_subagents / preview_sheet / ask_choice。",
       "自检：每轮改完用 preview_sheet 复看受影响的画面，确认没改坏再交付。",
       "不要做：不要主动调 render_video 导出——导出由用户决定，见停点。",
