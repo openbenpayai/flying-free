@@ -127,17 +127,18 @@ describe("ExportBar", () => {
 
   test("导出完成：显示实测规格与下载入口", () => {
     connectSession();
-    withStage("revise", { page: "page.html", video: "video.mp4" });
+    withStage("revise", { page: "page.html", video: "年度报告.mp4" });
     act(() =>
       useSessionStore.setState({
-        exportResult: { mp4: "video.mp4", width: 1080, height: 1920, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 2_097_152, warnings: [] },
+        exportResult: { mp4: "年度报告.mp4", width: 1080, height: 1920, fps: 30, durationMs: 12_000, totalFrames: 360, bytes: 2_097_152, warnings: [] },
       }),
     );
     render(<ExportBar />);
 
     expect(document.getElementById("exportSpec")).toHaveTextContent("1080×1920 · 12.0 秒 · 360 帧 · 2.0 MB");
-    const link = screen.getByRole("link", { name: /下载 video\.mp4/ });
-    expect(link).toHaveAttribute("href", "/api/projects/p1/raw/video.mp4?download=1");
+    expect(document.getElementById("exportMeta")).toHaveTextContent("年度报告.mp4 已生成");
+    const link = screen.getByRole("link", { name: /下载 年度报告\.mp4/ });
+    expect(link).toHaveAttribute("href", `/api/projects/p1/raw/${encodeURIComponent("年度报告.mp4")}?download=1`);
   });
 
   test("导出失败：显示错误（带安装建议），可以重试", () => {

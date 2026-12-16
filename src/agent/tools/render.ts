@@ -9,7 +9,7 @@ import type { StudioTool, ToolDeps } from "./deps.ts";
 
 const params = obj({
   canvas: opt(str({ description: "画幅：16:9（默认）/ 9:16 / 1:1 / 4:5" })),
-  output: opt(str({ description: "输出文件，项目内相对路径，默认 video.mp4" })),
+  output: opt(str({ description: "输出文件，项目内相对路径，默认按项目标题命名（如 年度报告.mp4）" })),
 });
 
 export const renderVideoTool = (deps: ToolDeps): StudioTool<typeof params> => ({

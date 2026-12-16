@@ -63,6 +63,7 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
 
   const dir = await mkdtemp(join(tmpdir(), "ff-export-real-"));
   await writeFile(join(dir, "page.html"), PAGE);
+  await writeFile(join(dir, "brief.json"), JSON.stringify({ title: "年度报告" }));
 
   let result;
   try {
@@ -74,7 +75,7 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
     throw error;
   }
 
-  assert.equal(result.mp4, "video.mp4");
+  assert.equal(result.mp4, "年度报告.mp4");
   assert.equal(result.width, 640);
   assert.equal(result.height, 360);
   assert.equal(result.fps, 30);
@@ -82,8 +83,8 @@ test("真实导出：1 秒动画 → 30 帧 H.264 mp4", { timeout: 120_000 }, as
   assert.equal(result.durationSource, "data-duration");
   assert.ok(Math.abs(result.durationMs - 1000) <= 40, `时长 ${result.durationMs}ms`);
   assert.ok(result.bytes > 1000);
-  assert.deepEqual((await readdir(dir)).sort(), ["page.html", "video.mp4"]);
-  assert.equal(await countFrames(deps.deps.ffprobe, join(dir, "video.mp4")), 30);
+  assert.deepEqual((await readdir(dir)).sort(), ["brief.json", "page.html", "年度报告.mp4"].sort());
+  assert.equal(await countFrames(deps.deps.ffprobe, join(dir, "年度报告.mp4")), 30);
 });
 
 test("真实导出：关键帧位置正确，且同一段动画重复导出一致", { timeout: 240_000 }, async (t) => {

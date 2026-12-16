@@ -156,13 +156,25 @@ test("逐帧：先截当前帧再推进时钟；帧数与时长一致；成片�
   assert.equal(fake.frames[0]?.toString(), "frame-0@0", "第 0 帧是 t=0");
   assert.ok(Math.abs(Number(fake.frames[29]?.toString().split("@")[1]) - (29 * 1000) / 30) < 1e-6, "第 29 帧是 t = 29/30 秒");
   assert.equal(fake.log.filter((line) => line.startsWith("advance:")).length, 29, "最后一帧之后不再推进");
-  assert.equal(await readFile(join(dir, "video.mp4"), "utf8"), "mp4:30");
-  assert.deepEqual(await readdir(dir), ["page.html", "video.mp4"], "不留临时文件");
+  assert.equal(await readFile(join(dir, "成片.mp4"), "utf8"), "mp4:30");
+  assert.deepEqual(await readdir(dir), ["page.html", "成片.mp4"], "不留临时文件");
 
   assert.deepEqual(progress.map((item) => item.phase), ["preflight", ...Array.from({ length: 30 }, () => "render"), "encode", "probe"]);
   assert.equal(progress.at(-3)?.done, 30);
   assert.equal(fake.counts().closed, 1);
   assert.equal(fake.counts().killed, 0);
+});
+
+test("默认输出按意图命名：brief.json 的 title 优先于 .project.json", async () => {
+  const dir = await project({
+    "page.html": "<!doctype html>",
+    "brief.json": JSON.stringify({ title: "年度报告 · 三个数字" }),
+    ".project.json": JSON.stringify({ title: "别的标题" }),
+  });
+  const fake = fakeBackend({ info: { ffMeta: { durationMs: 1000 } } });
+  const result = await run({ projectDir: dir, backend: fake.backend });
+  assert.equal(result.mp4, "年度报告 · 三个数字.mp4");
+  assert.equal(await readFile(join(dir, "年度报告 · 三个数字.mp4"), "utf8"), "mp4:30");
 });
 
 test("画幅：默认 16:9；显式预设；页面声明的画布优先于默认（会重开一次）", async () => {

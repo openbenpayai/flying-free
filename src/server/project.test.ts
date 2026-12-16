@@ -268,7 +268,7 @@ test("项目列表：按更新时间倒序，标题取会话首条用户消息�
   await ensureProject(second, "p2");
   await writeProjectMeta(second, { title: "自定义标题" });
   await write(second, "page.html", "<!doctype html>");
-  await write(second, "video.mp4", "x");
+  await write(second, "年度报告.mp4", "x");
 
   const third = join(workCwd, "p3");
   await ensureProject(third, "p3");
@@ -312,28 +312,29 @@ test("项目快照：一次性给齐面板要的东西；不存在的项目返�
   assert.equal(await readProjectSnapshot(workCwd, "nope", { sessionsRoot }), null);
 });
 
-test("旧项目：index.html / index.mp4 读取时迁成 page.html / video.mp4，不覆盖已有的新文件", async () => {
+test("成片识别：根目录按标题命名的 mp4 进快照与文件树，隐藏 / 临时文件不算", async () => {
   const { workCwd, sessionsRoot, dir } = await makeProject();
   await ensureProject(dir, "p1");
-  await write(dir, "index.html", "<!doctype html><title>旧页面</title>");
-  await write(dir, "index.mp4", "旧成片");
+  await write(dir, "page.html", "<!doctype html>");
+  await write(dir, "年度报告.mp4", "成片");
+  await write(dir, ".export-temp.mp4", "临时");
 
-  const migrated = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
-  assert.equal(migrated?.page, "page.html");
-  assert.equal(migrated?.video, "video.mp4");
-  assert.equal(await readFile(join(dir, "page.html"), "utf8"), "<!doctype html><title>旧页面</title>");
-  assert.equal(await readFile(join(dir, "video.mp4"), "utf8"), "旧成片");
-  assert.ok(!migrated?.files.some((file) => file.path === "index.html" || file.path === "index.mp4"));
+  const snapshot = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
+  assert.equal(snapshot?.video, "年度报告.mp4");
+  assert.match(String(snapshot?.videoVersion), /^\d+-\d+$/);
+  assert.equal(snapshot?.project.hasVideo, true);
+  assert.ok(snapshot?.files.some((file) => file.path === "年度报告.mp4"));
+  assert.ok(!snapshot?.files.some((file) => file.path === ".export-temp.mp4"));
 
-  // 新文件已存在时保留新的，旧文件不覆盖它
-  const other = await makeProject();
-  await ensureProject(other.dir, "p1");
-  await write(other.dir, "index.html", "旧页面");
-  await write(other.dir, "page.html", "<!doctype html><title>新页面</title>");
-  const kept = await readProjectSnapshot(other.workCwd, "p1", { sessionsRoot: other.sessionsRoot });
-  assert.equal(kept?.page, "page.html");
-  assert.equal(await readFile(join(other.dir, "page.html"), "utf8"), "<!doctype html><title>新页面</title>");
+  // 多个成片：取最新修改的那个
+  await write(dir, "新成片.mp4", "更新");
+  const later = new Date(Date.now() + 60_000);
+  await utimes(join(dir, "新成片.mp4"), later, later);
+  const next = await readProjectSnapshot(workCwd, "p1", { sessionsRoot });
+  assert.equal(next?.video, "新成片.mp4");
 });
+
+
 
 test("项目 id 校验：挡住斜杠、点开头与超长名字", () => {
   assert.equal(isProjectId("flying-free-20250101-120000-1234"), true);

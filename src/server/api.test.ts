@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../agent/models.ts";
 import type { SkillIndex, TemplateInfo } from "../agent/skills/index.ts";
+import { defaultVideoFile } from "../artifacts.ts";
 import { ExportError } from "../render/export.ts";
 import { createApp } from "./app.ts";
 import { SessionRegistry } from "./registry.ts";
@@ -234,6 +235,13 @@ test("项目内文件：文本内容可读，raw 能给 iframe 用，越界被�
 
     const download = await fetch(`${h.base}/api/projects/${projectId}/raw/page.html?download=1`);
     assert.match(download.headers.get("content-disposition") ?? "", /attachment/);
+
+    // 按意图命名的中文成片：快照给真实文件名，raw 路径经 URL 编码也能取到
+    await writeFile(join(dir, "年度报告.mp4"), "fake-mp4");
+    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "年度报告.mp4");
+    const videoRaw = await fetch(`${h.base}/api/projects/${projectId}/raw/${encodeURIComponent("年度报告.mp4")}`);
+    assert.equal(videoRaw.status, 200);
+    assert.match(videoRaw.headers.get("content-type") ?? "", /video\/mp4/);
 
     const escaped = await call(h.base, `/api/projects/${projectId}/files/content?path=${encodeURIComponent("../outside/secret.txt")}`);
     assert.equal(escaped.status, 400);
@@ -995,9 +1003,10 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
     ],
     {
       exportVideo: async (options) => {
-        await writeFile(join(options.projectDir, "video.mp4"), "fake-mp4");
+        const mp4 = await defaultVideoFile(options.projectDir);
+        await writeFile(join(options.projectDir, mp4), "fake-mp4");
         return {
-          mp4: "video.mp4",
+          mp4,
           width: 1080,
           height: 1920,
           fps: 30,
@@ -1027,6 +1036,7 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
 
     await toGenerate(h, projectDir, sessionId);
     await writeFile(join(projectDir, "page.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "brief.json"), JSON.stringify({ title: "年度报告" }));
     await call(h.base, `/api/sessions/${sessionId}/messages`, { method: "POST", body: { text: "可以导出了吗" } });
     const toolCallId = await pendingChoiceId(h, sessionId);
 
@@ -1034,7 +1044,7 @@ test("选择卡：选中 start_export → 服务端起导出 job（生成 / 修�
     assert.equal(started.status, 200);
     assert.equal(await stageOf(h, projectId), "deliver", "起导出后进入交付");
     await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
-    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "video.mp4");
+    assert.equal((await call(h.base, `/api/projects/${projectId}`)).body.video, "年度报告.mp4");
     // 导出 job 不经过 /actions
     assert.ok(!(await act({ type: "cancel_export" })).body?.ok);
   } finally {
@@ -1062,16 +1072,17 @@ const toGenerate = async (h: Harness, projectDir: string, sessionId: string): Pr
   await waitIdle(h.base, sessionId);
 };
 
-test("导出：阶段不对 409；没有 page.html 404；成功 → 进度 / 完成事件、回到修改、项目快照有 video.mp4", async () => {
+test("导出：阶段不对 409；没有 page.html 404；成功 → 进度 / 完成事件、回到修改、项目快照有按标题命名的成片", async () => {
   const progress: string[] = [];
   const h = await startHarness([fauxAssistantMessage("方向"), fauxAssistantMessage("生成")], {
     exportVideo: async (options) => {
       options.onProgress?.({ phase: "preflight", done: 0, total: 0, text: "打开页面…" });
       options.onProgress?.({ phase: "render", done: 30, total: 30, text: "渲染 30 / 30 帧" });
       progress.push(String(options.canvas ?? "默认"));
-      await writeFile(join(options.projectDir, "video.mp4"), "fake-mp4");
+      const mp4 = await defaultVideoFile(options.projectDir);
+      await writeFile(join(options.projectDir, mp4), "fake-mp4");
       return {
-        mp4: "video.mp4",
+        mp4,
         width: 1080,
         height: 1920,
         fps: 30,
@@ -1099,6 +1110,7 @@ test("导出：阶段不对 409；没有 page.html 404；成功 → 进度 / 完
     assert.equal(await stageOf(h, projectId), "generate", "失败的请求不改阶段");
 
     await writeFile(join(projectDir, "page.html"), "<!doctype html>");
+    await writeFile(join(projectDir, "brief.json"), JSON.stringify({ title: "年度报告" }));
     const started = await act({ type: "start_export", canvas: "9:16" });
     assert.equal(started.status, 200);
     assert.equal(started.body.stage, "deliver");
@@ -1107,7 +1119,7 @@ test("导出：阶段不对 409；没有 page.html 404；成功 → 进度 / 完
 
     await waitFor(async () => (await stageOf(h, projectId)) === "revise", "导出完成后回到修改");
     const project = await call(h.base, `/api/projects/${projectId}`);
-    assert.equal(project.body.video, "video.mp4");
+    assert.equal(project.body.video, "年度报告.mp4");
 
     const notes = (await call(h.base, `/api/sessions/${sessionId}`)).body.messages.filter((message: { role: string }) => message.role === "note");
     const stages = notes.map((note: { meta: { type: string; to?: string } }) => note.meta).filter((meta: { type: string }) => meta.type === "stage_changed").map((meta: { to?: string }) => meta.to);
