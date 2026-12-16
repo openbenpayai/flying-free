@@ -577,6 +577,7 @@ test("设置 › 最大回合数：默认 60；PATCH 校验范围，改完立即
     assert.ok(await readUntil("event: open"));
     await call(h.base, `/api/sessions/${id}/messages`, { method: "POST", body: { text: "列目录" } });
     assert.ok(await readUntil("超过 2 轮，本次运行结束"), `提示要带当前配置的轮数，实际缓冲：${buffer.slice(-400)}`);
+    assert.ok(await readUntil("可在 设置 › 常规 › 运行 中调整「单次运行最大回合数」"), `提示要告诉用户去哪改，实际缓冲：${buffer.slice(-400)}`);
     assert.ok(await readUntil('"run_end"'));
     controller.abort();
   } finally {

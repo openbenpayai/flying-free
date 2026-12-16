@@ -163,7 +163,11 @@ test("回合上限：finishTurn 计数并结束 run", async () => {
     errorEvents(h.events).map((event) => event.code),
     ["max_turns"],
   );
-  assert.equal(errorEvents(h.events)[0]?.message, "超过 2 轮，本次运行结束", "提示里的轮数跟着 maxTurns 走");
+  assert.equal(
+    errorEvents(h.events)[0]?.message,
+    "超过 2 轮，本次运行结束（可在 设置 › 常规 › 运行 中调整「单次运行最大回合数」）",
+    "提示里的轮数跟着 maxTurns 走，并告诉用户去哪改",
+  );
 });
 
 test("setMaxTurns：改上限立刻生效，提示里是新轮数", async () => {
@@ -174,7 +178,10 @@ test("setMaxTurns：改上限立刻生效，提示里是新轮数", async () => 
   await h.session.send("列目录");
 
   assert.equal(h.session.messages.filter((message) => message.role === "assistant").length, 3);
-  assert.equal(errorEvents(h.events).find((event) => event.code === "max_turns")?.message, "超过 3 轮，本次运行结束");
+  assert.equal(
+    errorEvents(h.events).find((event) => event.code === "max_turns")?.message,
+    "超过 3 轮，本次运行结束（可在 设置 › 常规 › 运行 中调整「单次运行最大回合数」）",
+  );
 });
 
 test("abort：硬退出，不重试", async () => {

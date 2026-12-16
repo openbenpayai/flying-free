@@ -166,7 +166,11 @@ export const createKernel = (deps: KernelDeps): Kernel => {
     if (message.stopReason === "error" || message.stopReason === "aborted") return;
     turns++;
     if (turns >= maxTurns) {
-      deps.bus.publish({ type: "error", code: "max_turns", message: `超过 ${maxTurns} 轮，本次运行结束` });
+      deps.bus.publish({
+        type: "error",
+        code: "max_turns",
+        message: `超过 ${maxTurns} 轮，本次运行结束（可在 设置 › 常规 › 运行 中调整「单次运行最大回合数」）`,
+      });
       return { action: "end" };
     }
   };

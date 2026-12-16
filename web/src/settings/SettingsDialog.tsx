@@ -169,7 +169,7 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
         <h3>运行</h3>
         <p className="settings-note">
           单次运行里模型最多连续执行多少轮（一轮 = 一次回复 + 它的工具调用）。到上限会停下并提示
-          「超过 N 轮，本次运行结束」；下一条消息重新计数。改完对当前会话也立刻生效。
+          「超过 N 轮，本次运行结束」，并告诉你在这里调整；下一条消息重新计数。改完对当前会话也立刻生效。
         </p>
         <div className="settings-rows">
           <div className="settings-row">
