@@ -22,6 +22,9 @@ test("稳定前缀：没有技能时说「暂无」，有技能时列索引（�
   const withSkills = buildStablePrefix({ skills: [{ name: "page-basics", description: "写页面前先读我" }] });
   assert.match(withSkills, /- page-basics：写页面前先读我/);
   assert.ok(!withSkills.includes("可用技能：暂无。"));
+  // 两层技能：领域规范与表现 / 模板组合使用
+  assert.match(withSkills, /领域技能/);
+  assert.match(withSkills, /模板技能/);
 });
 
 test("renderProjectState：只渲染给了的字段", () => {
@@ -36,6 +39,7 @@ test("renderProjectState：选了模板 / 定了画幅时，告诉模型先读�
   const text = renderProjectState({ stage: "generate", template: "event-invite", canvas: "1:1" });
   assert.match(text, /template: event-invite/);
   assert.match(text, /read_skill\("event-invite"\)/);
+  assert.match(text, /领域技能/);
   assert.match(text, /canvas: 1:1/);
   assert.match(text, /window\.__ff\.meta/);
 

@@ -70,6 +70,11 @@ test("阶段停点指令：每个阶段都让模型用 ask_choice 让用户选�
   // 成片名不是照抄原话：简报阶段分析需求后把精简名写进 brief.json 的 title
   assert.match(STAGE_SPECS.brief.instruction, /brief\.json/);
   assert.match(STAGE_SPECS.brief.instruction, /"title"/);
+  // 简报阶段先判断领域并读领域技能：教学 / 科研 / 商业的规范不能等到出页才补
+  assert.match(STAGE_SPECS.brief.instruction, /read_skill/);
+  assert.match(STAGE_SPECS.brief.instruction, /education/);
+  assert.match(STAGE_SPECS.brief.instruction, /research/);
+  assert.match(STAGE_SPECS.brief.instruction, /business/);
 });
 
 test("阶段指令只宣传真实存在的工具（build_page / synth_music / save_drafts 还没实现）", () => {

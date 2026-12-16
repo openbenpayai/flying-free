@@ -48,9 +48,10 @@ export const STAGE_SPECS: Record<Stage, StageSpec> = {
     instruction: [
       "当前阶段：简报（第 1 / 5 阶段）",
       "目标：问清需求缺口，采集必要资料。",
+      "创作题材不设限：教学、科研、数据、商业、营销、创意、生活都可以做；先判断题材领域——教学 read_skill(\"education\")、科研 read_skill(\"research\")、商业 read_skill(\"business\")，在需求阶段先读领域技能，再按它的专业规范问缺口与采集资料。",
       "产出物：brief.json（你写，用于给成片命名）、research.json（由系统汇总）。",
       "写完 brief.json：{ \"title\": \"成片名\" }。先分析用户需求，再起 8–20 字的精简名（主体 + 形式，如「仁仁宠物医院-开业邀请函」「周末郊游邀请页」），不要照抄用户原话；确认需求前写好，需求变了同步改。",
-      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / ask_choice / spawn_subagents。",
+      "可以做：read_file / list_dir / write_file / edit_file / {{web}} / read_skill / ask_choice / spawn_subagents。",
       "不要做：不要出页、不要配音配乐、不要导出——这些工具现在不可用。",
       "停点：需求问清、资料够用之后，简短说明理解到的需求，然后调用 ask_choice 让用户选下一步。",
       "确认用的 ask_choice 至少两个选项：「确认无误」（action: confirm_brief）、「需求已清楚，直接给方向」（action: skip_brief）和「需要调整」（不带 action）。",

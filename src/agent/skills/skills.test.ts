@@ -212,3 +212,17 @@ test("随包模板：新增 6 个教学 / 科研模板，与原 6 个合成 12 �
     assert.ok(template.format, `${template.id} 有表现形式`);
   }
 });
+
+test("领域技能：education / research / business 随包提供，但不占首屏模板位", async () => {
+  const index = await loadSkills(SHIPPED_SKILLS_DIR);
+  for (const name of ["education", "research", "business"]) {
+    const skill = index.get(name);
+    assert.ok(skill, `${name} 领域技能应随包提供`);
+    assert.ok(skill.description.includes("读我"), `${name} 的 description 要写清触发时机`);
+    assert.ok(skill.description.length >= 10);
+    assert.ok(!index.templates().some((template) => template.id === name), `${name} 不是模板`);
+  }
+  assert.match(index.renderIndex(), /- education：/);
+  assert.match(index.renderIndex(), /- research：/);
+  assert.match(index.renderIndex(), /- business：/);
+});
