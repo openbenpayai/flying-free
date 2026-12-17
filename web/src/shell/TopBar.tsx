@@ -3,7 +3,8 @@
  * DOM / class 与原型 `index.html` 的 `<header class="topbar">` 一致（去掉了原型的"演示"切换）。
  */
 import type { JSX } from "react";
-import { IconFolder, IconMoon, IconPanel, IconSettings, IconSpark } from "../common/icons.tsx";
+import { IconFolder, IconMoon, IconPanel, IconSettings } from "../common/icons.tsx";
+import logoUrl from "../assets/logo.png";
 import { useStudioStore } from "../store/studioStore.ts";
 import { shortPath, useUiStore } from "../store/uiStore.ts";
 
@@ -27,9 +28,7 @@ export const TopBar = ({ onToggleTheme }: { onToggleTheme: () => void }): JSX.El
         <IconPanel />
       </button>
       <div className="brand">
-        <span className="brand-mark">
-          <IconSpark size={15} />
-        </span>
+        <img className="brand-mark" src={logoUrl} alt="" aria-hidden="true" />
         <span>Flying Free</span>
       </div>
       <div className="crumb">
