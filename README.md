@@ -83,6 +83,29 @@ brew install ffmpeg
 
 模板就是技能，在 `src/agent/skills/<id>/SKILL.md`；加一个模板只需新增一个目录，在 frontmatter 写 `template: true`、`title`、`summary`、`category`、`canvas` 等字段，正文写清版式与页面要求。
 
+## 在外部 Agent 中使用（Codex / Claude Code / Cursor 等）
+
+flying-free 也可以作为 Skill 安装给具备终端能力的外部 Agent：由宿主模型负责理解需求与编写页面，flying-free 提供模板规范、多帧截图自检和 MP4 导出——**不需要给 flying-free 再配一次模型或密钥**。
+
+```bash
+npx skills add openbenpayai/flying-free --skill flying-free
+# 指定全局安装到 Codex
+npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
+```
+
+安装后直接向 Agent 提需求，例如 `$flying-free 帮我制作一个讲解勾股定理的交互式动画，支持拖动三角形顶点，并导出成一分钟的视频`。对外 Skill 位于 [`skills/flying-free/`](skills/flying-free/SKILL.md)，它调用的 CLI 子命令如下（都支持 `--json`，失败时输出 `{ "success": false, "error": "..." }` 并以非 0 退出）：
+
+| 命令 | 作用 |
+| --- | --- |
+| `npx flying-free doctor --json` | 检查 Node / Chrome / ffmpeg 等依赖 |
+| `npx flying-free templates --json` | 列出可用模板与领域规范 |
+| `npx flying-free template math-dynamic-demo` | 输出模板完整创作规范 |
+| `npx flying-free init pythagorean --template math-dynamic-demo --canvas 16:9 --json` | 初始化项目（写入 `.project.json`） |
+| `npx flying-free inspect ./pythagorean --frames 9 --json` | 多帧截图拼图 + 页面报错 / 外网请求检查 |
+| `npx flying-free render ./pythagorean --output result.mp4 --json` | 导出 MP4 |
+| `npx flying-free preview ./pythagorean` | 启动本地交互预览（静态服务） |
+| `npx flying-free studio ./pythagorean` | 在 flying-free 工作台打开项目（已生成的页面直接进入修改阶段） |
+
 ## 截图
 
 | 资料 | 选稿 |

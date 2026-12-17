@@ -1,0 +1,86 @@
+# 动画与时间轴规范
+
+成片是逐帧截出来的：同一时刻重复渲染必须得到同一画面。页面里的动画、自动演示、状态切换都要遵守「画面是时间的纯函数」。
+
+## 渲染器怎么驱动时间
+
+- 导出 / 自检用 headless Chrome，按 30fps 逐帧推进：第 `frame` 帧对应 `t = frame / 30` 秒。
+- 打开页面时先暂停所有 CSS 动画 / transition，之后每一帧用 Web Animations API 把播放头定位到 `t`（CSS 动画不跟虚拟时间走，必须显式定位）。
+- `setTimeout`、`requestAnimationFrame`、`performance.now`、`Date.now` 跟着 Chrome 的虚拟时间走。
+- 页面实现了 `window.__ff.seek(ms)` 或 `window.__ff.renderAt(ms)` 时，渲染器**优先**调用它，由页面自己把画面渲染到 `ms` 时刻。
+- 页面没有任何有限时长动画、也没声明时长时，成片按默认 5 秒导出（`durationSource: "default"`，`inspect` 会给警告）。
+
+## 两条推荐做法
+
+### A. CSS 动画时间线（适合纯演示页）
+
+每个元素用 CSS `@keyframes` / `animation-delay` 排出时间表，`animation-fill-mode: both` 让动画结束后保持终态；在 `<html data-duration-ms>`（或 `window.__ff.meta.durationMs`）上写总时长。
+
+```css
+.scene { opacity: 0; animation: fadeIn 400ms ease-out 0ms both; }
+.scene-2 { animation-delay: 3000ms; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+```
+
+不要写无限循环的装饰动画（除非页面自己 `seek` 控制）；避免用 `transition` 依赖点击或鼠标悬停来出画面——导出时没人操作。
+
+### B. JS 时间线 + `window.__ff.seek(t)`（推荐给分幕长视频与可交互页面）
+
+页面维护一个纯数据状态，`render(state)` 是状态的纯函数：
+
+```js
+window.__ff = { meta: { width: 1920, height: 1080, durationMs: 45000 } };
+
+const SCENES = [
+  { id: "hook", from: 0, to: 6000 },
+  { id: "chapter-1", from: 6000, to: 19000 },
+  // …
+];
+
+function sceneAt(t) {
+  return SCENES.find((scene) => t >= scene.from && t < scene.to) ?? SCENES[SCENES.length - 1];
+}
+
+function render(t) {
+  const scene = sceneAt(t);
+  // 根据 t 设置文字、高亮、进度条、透明度……同一 t 两次调用结果必须一致
+}
+
+// 实时交互（拖动 / 点击）直接改状态并调用 render(当前时刻)
+// 导出时由渲染器调用：把画面定位到 t 毫秒
+window.__ff.seek = (t) => render(t);
+render(0);
+```
+
+- 用 `seek(t)` 时不要依赖 `setTimeout` / `rAF` 自己跑时间线，否则和 `seek` 会互相覆盖。
+- 状态里的数值、位置、颜色由 `t` 直接算出（或从分段表插值），不要累加增量。
+- 交互页面：用户操作只改变状态；导出时 `seek(t)` 会按时间表自动演示（如滑块从 A 拖到 B、逐题作答），停在一个有意义的最终状态。
+
+## 确定性红线
+
+- 不用 `Math.random()`（需要随机纹理就用固定种子 / 写死数据）。
+- 不用 `Date.now()` / `new Date()` 驱动画面；需要时间就用传入的 `t`。
+- 不在 `requestAnimationFrame` 循环里靠每帧 delta 累加状态（虚拟时间快进会导致不准）；用绝对时间计算。
+- 不依赖鼠标悬停、点击、滚动、输入框焦点来出现内容；实时交互是加分项，不是导出画面的前提。
+- 不在加载时异步 `fetch` 外网资源（导出拦截全部外网请求）；本地图片用相对路径并提前 `decode`。
+
+## 节奏建议
+
+| 场景 | 建议 |
+| --- | --- |
+| 短视频（5–10 秒，单屏） | 只做状态切换：淡入 / 上移 120–240ms；主画面至少静止 1.5–3 秒可读 |
+| 长视频（30–90 秒，分幕） | 按模板的分幕时间表；幕间转场 300–600ms；每幕不短于 3 秒 |
+| 章内要点 | 逐条出现：前一条稳定后再出下一条；淡入 + 上移 8–12px，200–300ms |
+| 数字滚动 | 不超过 0.8 秒，滚动结束后保持定值 ≥ 1 秒 |
+| 结尾 | 结论 / 行动号召至少停留到结束前 1.5 秒；末帧就是最终状态 |
+| 同时运动 | 同一时刻只有一条要点 / 一个元素在动，避免满屏一起飞 |
+
+- 总时长、分幕时刻与 `data-duration-ms` 对齐；不写或写短了会被截断，写长了会多出静止尾巴。
+- 每章 / 每幕的时长尽量均匀（±2 秒内），不要出现 3 秒以内的章节。
+
+## 自检时怎么看动画
+
+- `inspect` 按成片时长等间隔截 N 帧（含 0 秒和最后一帧），拼成一张带时刻标签的图。
+- 短动画至少确认首帧、中段、末帧；分幕长视频用 `--frames 9` 或 `--frames 12`，确认每一幕都出现过、进度条 / 高亮同步、没有白屏或元素堆叠。
+- 首帧（`t=0.0s`）必须是有意义的初始画面，不要空白、不要停在未触发的隐藏状态。
+- 末帧（最后一帧）应停在完整的结论 / 结果页，而不是动画中间的半透明状态。

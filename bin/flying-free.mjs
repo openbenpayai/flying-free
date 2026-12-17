@@ -39,10 +39,27 @@ if (compareVersions(nodeVersion, MIN_NODE) < 0) {
 const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可交互、可导出的可视化页面
 
 用法：
-  npx flying-free [选项]
-  npm i -g flying-free && flying-free [选项]
+  npx flying-free [选项]                 启动工作台（默认）
+  npx flying-free <子命令> [参数]        命令行 / 外部 Agent 工具
 
-选项：
+子命令：
+  doctor [--json]                        检查 Node / Chrome / ffmpeg 等依赖
+  templates [--json]                     列出可用模板与领域规范
+  template <id> [--json]                 输出模板 / 领域规范的完整创作规范
+  init <目录> [--template <id>] [--canvas 16:9] [--title <标题>] [--json]
+                                         初始化项目（写入 .project.json）
+  inspect [目录] [--frames 6] [--output preview.jpg] [--json]
+                                         多帧截图拼图 + 页面报错 / 外网请求检查
+  render [目录] [--output 成片.mp4] [--canvas 16:9] [--json]
+                                         导出 MP4
+  preview [目录] [--port 4173] [--no-open]
+                                         启动交互页面预览（本地静态服务）
+  studio <目录> [--port 30140] [--no-open]
+                                         在 flying-free 工作台打开项目
+
+子命令参数详情：npx flying-free <子命令> --help
+
+工作台选项：
   --port <端口>          服务端口（默认 30140，同环境变量 PORT）
   --project-dir <目录>   默认工作目录（同环境变量 FLYING_FREE_PROJECT_DIR）
   --no-open              启动后不自动打开浏览器
@@ -54,13 +71,63 @@ const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可
   FLYING_FREE_PROJECT_DIR 默认工作目录
   PORT                   服务端口
 
-要求：Node.js >= 22.19.0。导出成片另需本机已安装 ffmpeg（含 ffprobe）与
-Chrome / Chromium / Edge 之一。`;
+要求：Node.js >= 22.19.0。截图自检另需 Chrome / Chromium / Edge 之一；导出成片另需 ffmpeg（含 ffprobe）。`;
 
 let port;
 let projectDir;
 let shouldOpen = !process.env.CI;
 const rawArgs = process.argv.slice(2);
+
+const SUBCOMMANDS = new Set(["doctor", "templates", "template", "init", "inspect", "render", "preview", "studio", "help"]);
+
+/**
+ * 子命令转发到 src/cli（源码仓库）或 dist/cli（npm 发布包）：
+ * 发布包里 Node 不允许剥离 node_modules 下 .ts 的类型，所以发布包用编译产物。
+ */
+const runSubcommand = (cliArgs) => {
+  const candidates = [
+    { file: join(packageRoot, "dist", "cli", "index.js"), args: [] },
+    { file: join(packageRoot, "src", "cli", "index.ts"), args: ["--experimental-strip-types"] },
+  ];
+  const target = candidates.find((candidate) => existsSync(candidate.file));
+  if (!target) {
+    console.error(
+      "[flying-free] 包不完整：缺少 dist/cli/index.js（发布包）或 src/cli/index.ts（源码仓库）。请重新安装。",
+    );
+    process.exit(1);
+  }
+  const child = spawn(process.execPath, [...target.args, target.file, ...cliArgs], {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: "inherit",
+  });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => {
+      if (!child.killed) child.kill(signal);
+    });
+  }
+  child.on("error", (error) => {
+    console.error(`[flying-free] 子命令启动失败：${error.message}`);
+    process.exit(1);
+  });
+  child.on("exit", (code, signal) => {
+    if (signal) {
+      process.removeAllListeners(signal);
+      process.kill(process.pid, signal);
+      return;
+    }
+    process.exit(code ?? 0);
+  });
+};
+
+if (rawArgs[0] !== undefined && SUBCOMMANDS.has(rawArgs[0])) {
+  if (rawArgs[0] === "help") {
+    console.log(usage);
+    process.exit(0);
+  }
+  runSubcommand(rawArgs);
+  // runSubcommand 会一直挂到子进程退出；这里用 await 等价方式等它：顶层不返回，不再往下解析
+} else {
 
 /** 取 `--flag value` 或 `--flag=value` 的值，返回 [值, 消耗的参数个数]。 */
 const takeValue = (index, flag, inline) => {
@@ -189,3 +256,5 @@ child.on("exit", (code, signal) => {
   }
   process.exit(code ?? 0);
 });
+}
+

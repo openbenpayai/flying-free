@@ -50,8 +50,20 @@ export const findChrome = (
   return (env.FF_CHROME_PATH && exists(env.FF_CHROME_PATH) ? env.FF_CHROME_PATH : undefined) ?? firstExisting(CHROME_CANDIDATES, exists);
 };
 
-const detect = (env: NodeJS.ProcessEnv, exists: (path: string) => boolean): PreflightResult => {
-  const missing: MissingDep[] = [];
+/** 启动时 / doctor 用的单项探测结果：缺哪项就只把哪项列入 missing。 */
+export interface DetectedDeps {
+  ffmpeg?: string;
+  ffprobe?: string;
+  chrome?: string;
+  missing: MissingDep[];
+}
+
+/** 逐项探测 ffmpeg / ffprobe / Chrome（环境变量优先，其次常见安装位置）。 */
+export const detectDeps = (
+  options: { env?: NodeJS.ProcessEnv; exists?: (path: string) => boolean } = {},
+): DetectedDeps => {
+  const env = options.env ?? process.env;
+  const exists = options.exists ?? existsSync;
   const bin = (name: string, envName: string): string | undefined =>
     (env[envName] && exists(env[envName] as string) ? (env[envName] as string) : undefined) ??
     firstExisting(BIN_DIRS.map((dir) => join(dir, name)), exists);
@@ -60,11 +72,26 @@ const detect = (env: NodeJS.ProcessEnv, exists: (path: string) => boolean): Pref
   const ffprobe = bin("ffprobe", "FF_FFPROBE_PATH");
   const chrome = findChrome({ env, exists });
 
+  const missing: MissingDep[] = [];
   if (!ffmpeg) missing.push({ name: "ffmpeg", hint: HINTS.ffmpeg });
   if (!ffprobe) missing.push({ name: "ffprobe", hint: HINTS.ffprobe });
   if (!chrome) missing.push({ name: "chrome", hint: HINTS.chrome });
-  if (missing.length > 0) return { ok: false, missing };
-  return { ok: true, missing, deps: { ffmpeg: ffmpeg as string, ffprobe: ffprobe as string, chrome: chrome as string } };
+  return {
+    ...(ffmpeg === undefined ? {} : { ffmpeg }),
+    ...(ffprobe === undefined ? {} : { ffprobe }),
+    ...(chrome === undefined ? {} : { chrome }),
+    missing,
+  };
+};
+
+const detect = (env: NodeJS.ProcessEnv, exists: (path: string) => boolean): PreflightResult => {
+  const found = detectDeps({ env, exists });
+  if (found.missing.length > 0) return { ok: false, missing: found.missing };
+  return {
+    ok: true,
+    missing: [],
+    deps: { ffmpeg: found.ffmpeg as string, ffprobe: found.ffprobe as string, chrome: found.chrome as string },
+  };
 };
 
 let cached: PreflightResult | undefined;
