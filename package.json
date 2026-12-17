@@ -3,6 +3,14 @@
   "version": "0.1.0",
   "description": "flying-free：用自然语言把知识、数据与想法变成可交互、可演示、可传播的可视化作品",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/openbenpayai/flying-free.git"
+  },
+  "homepage": "https://github.com/openbenpayai/flying-free#readme",
+  "bugs": {
+    "url": "https://github.com/openbenpayai/flying-free/issues"
+  },
   "type": "module",
   "main": "electron/main.cjs",
   "bin": {
