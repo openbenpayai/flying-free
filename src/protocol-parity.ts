@@ -42,6 +42,7 @@ import type {
   Bootstrap as ServerBootstrap,
   CreatedSession as ServerCreatedSession,
   EndpointInfo as ServerEndpointInfo,
+  ProbeModelInfo as ServerProbeModelInfo,
   RenderDepsInfo as ServerRenderDepsInfo,
   SessionSnapshot as ServerSessionSnapshot,
   TemplateInfo as ServerTemplateInfo,
@@ -142,6 +143,7 @@ type _ProjectSnapshot = Assert<Same<ServerProjectSnapshot, Web.ProjectSnapshot>>
 type _Settings = Assert<Same<ServerSettings, Web.AppSettings>>;
 type _Endpoint = Assert<Same<ServerEndpoint, Web.LlmEndpoint>>;
 type _EndpointInfo = Assert<Same<ServerEndpointInfo, Web.EndpointInfo>>;
+type _ProbeModelInfo = Assert<Same<ServerProbeModelInfo, Web.ProbeModelInfo>>;
 type _MaskedSecret = Assert<Same<ServerMaskedSecret, Web.MaskedSecret>>;
 type _MaskedAppKeys = Assert<Same<ServerMaskedAppKeys, Web.MaskedAppKeys>>;
 type _ModelInfo = Assert<Same<ServerModelInfo, Web.ModelInfo>>;

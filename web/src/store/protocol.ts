@@ -326,15 +326,33 @@ export interface AppSettings {
   endpoints: LlmEndpoint[];
 }
 
+export type LlmProtocol = "openai-completions" | "openai-responses" | "anthropic-messages";
+
+export interface LlmEndpointModel {
+  id: string;
+  name?: string;
+}
+
 export interface LlmEndpoint {
   id: string;
   name?: string;
+  protocol: LlmProtocol;
   baseUrl: string;
-  modelId: string;
-  modelName?: string;
+  models: LlmEndpointModel[];
   contextWindow: number;
   maxTokens: number;
   reasoning: boolean;
+}
+
+/** 探测接口返回的一个候选模型（`POST /api/endpoints/probe`）。 */
+export interface ProbeModelInfo {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  /** 网关声明的原生协议路径（如 `/v1/chat/completions`） */
+  endpoints?: string[];
 }
 
 /** 端点 + 密钥状态（只回 `set` + 末四位）。 */

@@ -27,7 +27,8 @@
 | GET | `/api/projects/:id/files/content?path=` | 项目内文本文件内容 |
 | GET | `/api/projects/:id/raw/*` | 项目内静态资源（iframe 预览 / `<video>` / 下载），路径经守卫 |
 | POST | `/api/studio/assets` | 上传附件（`multipart/form-data`，字段 `files`，可选 `projectId`）→ 存进项目 `assets/`，返回 `path` / `url` |
-| GET / POST / PUT / DELETE | `/api/endpoints` · `/api/endpoints/:id` | 自配 LLM 端点的增删改查 |
+| GET / POST / PUT / DELETE | `/api/endpoints` · `/api/endpoints/:id` | 自配 LLM 端点（协议 + 地址 + 密钥 + 多个模型）的增删改查 |
+| POST | `/api/endpoints/probe` | 探测上游 `/models`：`{ baseUrl, protocol?, apiKey?, endpointId? }`，只读不写、密钥不回传 |
 | GET | `/api/models` | 可用模型 |
 | GET / PUT | `/api/settings/keys` | TTS / 联网搜索的 key + 地址 |
 

@@ -186,11 +186,14 @@ describe("SettingsDialog", () => {
     await user.click(settingsTab("models"));
 
     expect(screen.getByText("DeepSeek")).toBeInTheDocument();
-    expect(screen.getByText(/deepseek-chat · https:\/\/api\.deepseek\.com\/v1/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/OpenAI Chat Completions · 1 个模型 · https:\/\/api\.deepseek\.com\/v1/),
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-endpoint="deepseek"] .endpoint-models')).toHaveTextContent("deepseek-chat");
     expect(screen.getByText("已保存（abcd）")).toBeInTheDocument();
 
     const text = page().textContent ?? "";
-    expect(text).not.toMatch(/Anthropic|OpenAI|Bedrock|Ant Ling|Cerebras/);
+    expect(text).not.toMatch(/Bedrock|Ant Ling|Cerebras/);
     expect(text).not.toMatch(/能力/);
     expect(text).not.toMatch(/费用/);
     expect(text).not.toMatch(/每百万 token/);
@@ -212,14 +215,17 @@ describe("SettingsDialog", () => {
 
     const url = document.getElementById("endpoint-deepseek-url") as HTMLInputElement;
     expect(url.value).toBe("https://api.deepseek.com/v1");
+    const protocol = document.getElementById("endpoint-deepseek-protocol") as HTMLSelectElement;
+    expect(protocol.value).toBe("openai-completions");
     const key = document.getElementById("endpoint-deepseek-key") as HTMLInputElement;
     expect(key).toHaveAttribute("type", "password");
     expect(key.placeholder).toContain("已保存（abcd）");
+    expect(document.querySelector('[data-selected-model="deepseek-chat"]')).not.toBeNull();
 
     const fetchMock = stubFetch((requestUrl) => {
       if (String(requestUrl) === "/api/models") return json({ models: [] });
       if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint()] });
-      return json({ endpoint: endpoint({ modelId: "deepseek-reasoner" }) });
+      return json({ endpoint: endpoint({ models: [{ id: "deepseek-reasoner" }] }) });
     });
     await user.clear(url);
     await user.type(url, "https://api.deepseek.com/v2");
@@ -227,8 +233,9 @@ describe("SettingsDialog", () => {
 
     const call = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "PUT");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      protocol: "openai-completions",
       baseUrl: "https://api.deepseek.com/v2",
-      modelId: "deepseek-chat",
+      models: [{ id: "deepseek-chat" }],
       name: "DeepSeek",
     });
     await waitFor(() => expect(useStudioStore.getState().toast).toBe("端点已保存"));
@@ -254,14 +261,72 @@ describe("SettingsDialog", () => {
 
     const call = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "PUT");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      protocol: "openai-completions",
       baseUrl: "https://api.deepseek.com/v1",
-      modelId: "deepseek-chat",
+      models: [{ id: "deepseek-chat" }],
       name: "DeepSeek",
       apiKey: "",
     });
   });
 
-  test("模型页：添加端点走 POST，密钥只发不收；删除走 DELETE", async () => {
+  test("模型页：添加端点走 POST，探测后多选模型，密钥只发不收；删除走 DELETE", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+
+    const fetchMock = stubFetch((requestUrl) => {
+      if (String(requestUrl) === "/api/models") return json({ models: [] });
+      if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint()] });
+      if (String(requestUrl) === "/api/endpoints/probe") {
+        return json({
+          models: [
+            { id: "m1", name: "模型一", contextWindow: 128_000, reasoning: true },
+            { id: "m2" },
+          ],
+        });
+      }
+      return json({ endpoint: endpoint({ id: "custom" }) });
+    });
+
+    await user.click(document.getElementById("endpointAdd") as HTMLElement);
+    await user.type(document.getElementById("endpoint-new-name") as HTMLInputElement, "我的端点");
+    await user.type(document.getElementById("endpoint-new-url") as HTMLInputElement, "https://llm.example/v1");
+    await user.type(document.getElementById("endpoint-new-key") as HTMLInputElement, "sk-secret-1234");
+    // 还没选模型：保存按钮禁用
+    expect(document.querySelector("[data-endpoint-save]")).toBeDisabled();
+
+    await user.click(document.querySelector("[data-endpoint-probe]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[data-probe-model="m1"]')).not.toBeNull());
+    const probeCall = fetchMock.mock.calls.find(([requestUrl]) => String(requestUrl) === "/api/endpoints/probe");
+    expect(JSON.parse(String(probeCall?.[1]?.body))).toEqual({
+      baseUrl: "https://llm.example/v1",
+      protocol: "openai-completions",
+      apiKey: "sk-secret-1234",
+    });
+
+    await user.click(document.querySelector('[data-probe-model="m1"]') as HTMLElement);
+    await user.click(document.querySelector('[data-probe-model="m2"]') as HTMLElement);
+    expect(document.querySelectorAll("[data-selected-model]")).toHaveLength(2);
+    await user.click(document.querySelector("[data-endpoint-save]") as HTMLElement);
+
+    const created = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints" && init?.method === "POST");
+    expect(JSON.parse(String(created?.[1]?.body))).toEqual({
+      protocol: "openai-completions",
+      baseUrl: "https://llm.example/v1",
+      models: [{ id: "m1", name: "模型一" }, { id: "m2" }],
+      name: "我的端点",
+      apiKey: "sk-secret-1234",
+    });
+    await waitFor(() => expect(useStudioStore.getState().toast).toBe("端点已添加"));
+
+    await user.click(document.querySelector('[data-endpoint-remove="deepseek"]') as HTMLElement);
+    const removed = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "DELETE");
+    expect(removed).toBeDefined();
+  });
+
+  test("模型页：探测不可用时仍可手动填模型 id；协议随保存提交", async () => {
     const user = userEvent.setup();
     seedStudio();
     renderDialog();
@@ -275,24 +340,94 @@ describe("SettingsDialog", () => {
     });
 
     await user.click(document.getElementById("endpointAdd") as HTMLElement);
-    await user.type(document.getElementById("endpoint-new-name") as HTMLInputElement, "我的端点");
-    await user.type(document.getElementById("endpoint-new-url") as HTMLInputElement, "https://llm.example/v1");
-    await user.type(document.getElementById("endpoint-new-model") as HTMLInputElement, "m");
-    await user.type(document.getElementById("endpoint-new-key") as HTMLInputElement, "sk-secret-1234");
+    await user.selectOptions(document.getElementById("endpoint-new-protocol") as HTMLSelectElement, "anthropic-messages");
+    await user.type(document.getElementById("endpoint-new-url") as HTMLInputElement, "https://api.anthropic.com");
+    await user.type(document.getElementById("endpoint-new-manual-model") as HTMLInputElement, "claude-sonnet-4-5");
+    await user.click(document.querySelector("[data-endpoint-add-model]") as HTMLElement);
+    expect(document.querySelector('[data-selected-model="claude-sonnet-4-5"]')).not.toBeNull();
     await user.click(document.querySelector("[data-endpoint-save]") as HTMLElement);
 
     const created = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints" && init?.method === "POST");
     expect(JSON.parse(String(created?.[1]?.body))).toEqual({
-      baseUrl: "https://llm.example/v1",
-      modelId: "m",
-      name: "我的端点",
-      apiKey: "sk-secret-1234",
+      protocol: "anthropic-messages",
+      baseUrl: "https://api.anthropic.com",
+      models: [{ id: "claude-sonnet-4-5" }],
     });
-    await waitFor(() => expect(useStudioStore.getState().toast).toBe("端点已添加"));
+  });
 
-    await user.click(document.querySelector('[data-endpoint-remove="deepseek"]') as HTMLElement);
-    const removed = fetchMock.mock.calls.find(([requestUrl, init]) => String(requestUrl) === "/api/endpoints/deepseek" && init?.method === "DELETE");
-    expect(removed).toBeDefined();
+  test("模型页：编辑已有端点探测时沿用已存密钥（只发 endpointId，不回传密钥）", async () => {
+    const user = userEvent.setup();
+    seedStudio();
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+    await user.click(document.querySelector('[data-endpoint-manage="deepseek"]') as HTMLElement);
+
+    const fetchMock = stubFetch((requestUrl) => {
+      if (String(requestUrl) === "/api/models") return json({ models: [] });
+      if (String(requestUrl) === "/api/endpoints") return json({ endpoints: [endpoint()] });
+      if (String(requestUrl) === "/api/endpoints/probe") {
+        return json({ models: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }] });
+      }
+      return json({});
+    });
+
+    await user.click(document.querySelector("[data-endpoint-probe]") as HTMLElement);
+    await waitFor(() => expect(document.querySelector('[data-probe-model="deepseek-reasoner"]')).not.toBeNull());
+    const probeCall = fetchMock.mock.calls.find(([requestUrl]) => String(requestUrl) === "/api/endpoints/probe");
+    expect(JSON.parse(String(probeCall?.[1]?.body))).toEqual({
+      baseUrl: "https://api.deepseek.com/v1",
+      protocol: "openai-completions",
+      endpointId: "deepseek",
+    });
+    // 已选的模型在候选列表里默认勾上，未选的不勾
+    expect((document.querySelector('[data-probe-model="deepseek-chat"] input') as HTMLInputElement).checked).toBe(true);
+    expect((document.querySelector('[data-probe-model="deepseek-reasoner"] input') as HTMLInputElement).checked).toBe(false);
+  });
+
+  test("模型页：默认模型按端点分组，同名模型按 provider + model 区分", async () => {
+    const user = userEvent.setup();
+    const model = (provider: string, providerName: string, id: string, name = id) => ({
+      provider,
+      providerName,
+      id,
+      name,
+      baseUrl: "https://llm.example/v1",
+      contextWindow: 128_000,
+      maxTokens: 8192,
+    });
+    seedStudio({
+      settings: {
+        ...bootstrapBody().settings,
+        defaultModel: { provider: "deepseek", model: "deepseek-chat" },
+      },
+      models: [
+        model("deepseek", "DeepSeek", "deepseek-chat"),
+        model("deepseek", "DeepSeek", "deepseek-reasoner"),
+        model("gateway", "网关", "deepseek-chat", "网关版 DeepSeek"),
+      ],
+    });
+    renderDialog();
+    open();
+    await user.click(settingsTab("models"));
+
+    const select = document.getElementById("defaultModelSelect") as HTMLSelectElement;
+    const groups = select.querySelectorAll("optgroup");
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toHaveAttribute("label", "DeepSeek");
+    expect(groups[1]).toHaveAttribute("label", "网关");
+    expect(select.value).toBe("deepseek\u0000deepseek-chat");
+
+    const fetchMock = stubFetch(() =>
+      json({
+        ...bootstrapBody().settings,
+        defaultModel: { provider: "gateway", model: "deepseek-chat" },
+      }),
+    );
+    const target = groups[1]?.querySelectorAll("option")[0] as HTMLOptionElement;
+    await user.selectOptions(select, target);
+    const call = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/settings" && init?.method === "PATCH");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ defaultModel: { provider: "gateway", model: "deepseek-chat" } });
   });
 
   test("模型页：没有端点时提示去添加", async () => {

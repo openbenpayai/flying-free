@@ -166,8 +166,9 @@ export const settings = (patch: Partial<AppSettings> = {}): AppSettings => ({
 export const endpoint = (patch: Partial<EndpointInfo> = {}): EndpointInfo => ({
   id: "deepseek",
   name: "DeepSeek",
+  protocol: "openai-completions",
   baseUrl: "https://api.deepseek.com/v1",
-  modelId: "deepseek-chat",
+  models: [{ id: "deepseek-chat" }],
   contextWindow: 128_000,
   maxTokens: 8192,
   reasoning: false,

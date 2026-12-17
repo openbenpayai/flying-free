@@ -260,8 +260,9 @@ createStreamFn(models, defaults): StreamFn => async (model, context, options) =>
 ### 8.2 模型注册表与凭据
 
 ```ts
-createModelRegistry({ keysFile?, identity? })  // Anthropic + OpenAI 两个 provider
-registerCustomEndpoint(models, config)         // 设置页填的 baseURL + 模型名（OpenAI 兼容）
+createModelRegistry({ keysFile?, identity? })  // 凭据存储由 keys.json 提供
+registerEndpointProvider(models, config)       // 设置页的端点：一个 provider（协议 + baseUrl + 密钥）挂多个模型
+registerCustomEndpoint(models, config)         // 启动时注入的端点（同样支持 openai-completions / openai-responses / anthropic-messages）
 ```
 
 `FileCredentialStore` 实现 pi-ai 的 `CredentialStore`（`read` / `list` / `modify` / `delete`）：`~/.flying-free/keys.json`（0600），按 providerId 一份凭据，`modify` 是唯一写路径且按 provider 串行化，写用临时文件 + `rename`。

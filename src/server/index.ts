@@ -24,9 +24,10 @@ const { close, token } = await startServer({
     : {
         customEndpoint: {
           id: "custom",
+          protocol: "openai-completions",
           baseUrl,
           apiKey: process.env.OPENAI_API_KEY ?? "",
-          modelId: modelId ?? "gpt-4o-mini",
+          models: [{ id: modelId ?? "gpt-4o-mini" }],
           contextWindow: Number(process.env.FLYING_FREE_CONTEXT_WINDOW ?? 128_000),
           maxTokens: Number(process.env.FLYING_FREE_MAX_TOKENS ?? 8192),
           reasoning: false,

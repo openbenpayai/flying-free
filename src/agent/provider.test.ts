@@ -17,7 +17,7 @@ import * as anthropicMessages from "@earendil-works/pi-ai/api/anthropic-messages
 import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
 import { DEFAULT_AGENT_IDENTITY } from "@earendil-works/pi-agent-core";
 import type { SessionEvent } from "./events.ts";
-import { FileCredentialStore } from "./models.ts";
+import { FileCredentialStore, registerEndpointProvider } from "./models.ts";
 import { Session } from "./session.ts";
 import type { Api, Model, Models } from "./types.ts";
 
@@ -213,6 +213,62 @@ for (const kind of ["anthropic", "openai"] as const) {
     assert.ok(assistant.usage.cost.total > 0);
   });
 }
+
+test("自配端点：一个 provider 挂多个模型，按协议挂对应适配器", async () => {
+  const models = createModels();
+  registerEndpointProvider(models, {
+    id: "gw",
+    protocol: "anthropic-messages",
+    baseUrl: "https://api.anthropic.com",
+    models: [{ id: "claude-sonnet-4-5" }, { id: "claude-opus-4-1", name: "Opus" }],
+    contextWindow: 200_000,
+    maxTokens: 8192,
+    reasoning: false,
+  });
+  registerEndpointProvider(models, {
+    id: "resp",
+    protocol: "openai-responses",
+    baseUrl: "https://api.openai.com/v1",
+    models: [{ id: "gpt-5" }],
+    contextWindow: 400_000,
+    maxTokens: 128_000,
+    reasoning: true,
+  });
+  assert.deepEqual(
+    models.getModels("gw").map((model) => `${model.id}:${model.name}:${model.api}`),
+    ["claude-sonnet-4-5:claude-sonnet-4-5:anthropic-messages", "claude-opus-4-1:Opus:anthropic-messages"],
+  );
+  assert.equal(models.getModel("resp", "gpt-5")?.api, "openai-responses");
+  assert.equal((await models.getAvailable()).length, 3);
+});
+
+test("自配 Anthropic 端点：走 /v1/messages + x-api-key，密钥在请求时从 keys.json 读", async () => {
+  const endpoint = await startEndpoint("anthropic");
+  const dir = await mkdtemp(join(tmpdir(), "ff-endpoint-keys-"));
+  const store = new FileCredentialStore(join(dir, "keys.json"));
+  await store.modify("gw", async () => ({ type: "api_key", key: "test-key" }));
+  const models = createModels({ credentials: store });
+  registerEndpointProvider(models, {
+    id: "gw",
+    protocol: "anthropic-messages",
+    baseUrl: endpoint.baseUrl,
+    models: [{ id: "claude-sonnet-4-5" }],
+    contextWindow: 200_000,
+    maxTokens: 4096,
+    reasoning: false,
+  });
+  const model = models.getModel("gw", "claude-sonnet-4-5");
+  assert.ok(model);
+  const { session, events } = await openSession(models, model);
+
+  await session.send("你好");
+  await session.close();
+  await endpoint.close();
+
+  assert.match(endpoint.captured[0]?.url ?? "", /^\/v1\/messages(\?|$)/);
+  assert.equal(endpoint.captured[0]?.headers["x-api-key"], "test-key");
+  assert.equal(events.some((event) => event.type === "error"), false);
+});
 
 test("429：SDK 层不重试，我们的回合级重试接手", async () => {
   const endpoint = await startEndpoint("anthropic");

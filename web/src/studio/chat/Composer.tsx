@@ -13,7 +13,7 @@ import { useEffect, useRef, useState, type JSX } from "react";
 import { ratioBoxOf } from "../../common/canvas.ts";
 import { IconCheck, IconChevronDown, IconClose, IconCpu, IconPaperclip, IconSpark, IconStop } from "../../common/icons.tsx";
 import { api } from "../../store/api.ts";
-import type { UploadedAsset } from "../../store/protocol.ts";
+import type { ModelInfo, UploadedAsset } from "../../store/protocol.ts";
 import { useSessionStore } from "../../store/sessionStore.ts";
 import { useStudioStore } from "../../store/studioStore.ts";
 import { useUiStore } from "../../store/uiStore.ts";
@@ -114,7 +114,19 @@ export const Composer = (): JSX.Element => {
   // 草稿态（还没建项目/会话）也允许发送：首次生成时才建项目。
   const hasContent = text.trim().length > 0 || attachments.length > 0 || pendingFiles.length > 0;
   const canSend = hasContent && (sessionId !== null || drafting) && bootError === null;
-  const current = models.find((model) => model.id === (sessionModel ?? defaultModel?.model)) ?? models[0];
+  // 模型身份是 provider + id：不同端点可能暴露同名模型，有默认模型时先按端点匹配
+  const activeModelId = sessionModel ?? defaultModel?.model;
+  const current =
+    (defaultModel ? models.find((model) => model.provider === defaultModel.provider && model.id === activeModelId) : undefined) ??
+    models.find((model) => model.id === activeModelId) ??
+    models[0];
+  // 模型菜单按端点（provider）分组
+  const modelGroups: { provider: string; providerName: string; models: ModelInfo[] }[] = [];
+  for (const model of models) {
+    const last = modelGroups[modelGroups.length - 1];
+    if (last && last.provider === model.provider) last.models.push(model);
+    else modelGroups.push({ provider: model.provider, providerName: model.providerName, models: [model] });
+  }
 
   /**
    * 输入框上方的那条模板：只在**还没发送**时出现（草稿态选中的那个，可取消）。
@@ -340,30 +352,35 @@ export const Composer = (): JSX.Element => {
                       </button>
                     </div>
                   ) : (
-                    models.map((model) => {
-                      const selected = model.provider === current?.provider && model.id === current?.id;
-                      return (
-                        <button
-                          key={`${model.provider}:${model.id}`}
-                          type="button"
-                          role="option"
-                          aria-selected={selected}
-                          className={selected ? "is-active" : undefined}
-                          onClick={() => {
-                            setMenuOpen(false);
-                            void setDefaultModel(model.provider, model.id)
-                              .then(() => showToast(`默认模型：${model.name}`))
-                              .catch((error: unknown) => showToast(error instanceof Error ? error.message : "切换失败"));
-                          }}
-                        >
-                          <span className="model-item-main">
-                            <b>{model.name}</b>
-                            <span>{model.providerName}</span>
-                          </span>
-                          {selected ? <IconCheck size={14} className="model-item-check" /> : null}
-                        </button>
-                      );
-                    })
+                    modelGroups.map((group) => (
+                      <div className="model-group" key={group.provider} role="group" aria-label={group.providerName}>
+                        <div className="model-group-label">{group.providerName}</div>
+                        {group.models.map((model) => {
+                          const selected = model.provider === current?.provider && model.id === current?.id;
+                          return (
+                            <button
+                              key={`${model.provider}:${model.id}`}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              className={selected ? "is-active" : undefined}
+                              onClick={() => {
+                                setMenuOpen(false);
+                                void setDefaultModel(model.provider, model.id)
+                                  .then(() => showToast(`默认模型：${model.name}`))
+                                  .catch((error: unknown) => showToast(error instanceof Error ? error.message : "切换失败"));
+                              }}
+                            >
+                              <span className="model-item-main">
+                                <b>{model.name}</b>
+                                {model.name === model.id ? null : <span>{model.id}</span>}
+                              </span>
+                              {selected ? <IconCheck size={14} className="model-item-check" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ))
                   )}
                 </div>
               ) : null}

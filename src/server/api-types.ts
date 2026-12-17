@@ -19,6 +19,20 @@ export interface EndpointInfo extends LlmEndpointConfig {
   key: MaskedSecret;
 }
 
+/**
+ * 探测接口返回的一个候选模型（`POST /api/endpoints/probe`）。
+ * `name` / 上下文 / 推理 / 协议路径是网关额外给的提示信息；标准 OpenAI `/models` 只有 `id`。
+ */
+export interface ProbeModelInfo {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  /** 网关声明的原生协议路径（如 `/v1/chat/completions`） */
+  endpoints?: string[];
+}
+
 /** 导出依赖自检（启动时探测一次）：缺什么、怎么装。 */
 export interface RenderDepsInfo {
   ok: boolean;

@@ -68,6 +68,42 @@ test("解析：只认合法字段，非法值被丢掉", async () => {
   assert.deepEqual(partial.endpoints, []);
 });
 
+test("端点新结构：多模型 + 协议；旧 modelId 归一成单模型列表；未知协议退回 Chat Completions", async () => {
+  const file = await tempFile("settings.json");
+  await writeFile(
+    file,
+    JSON.stringify({
+      endpoints: [
+        {
+          id: "gw",
+          name: "网关",
+          protocol: "anthropic-messages",
+          baseUrl: "https://api.anthropic.com",
+          models: [
+            { id: "claude-sonnet-4-5" },
+            { id: "claude-opus-4-1", name: "Opus" },
+            { id: "claude-sonnet-4-5" },
+            { id: " " },
+          ],
+        },
+        { id: "legacy", baseUrl: "https://x/v1", modelId: "old-model" },
+        { id: "bogus", protocol: "grpc", baseUrl: "https://y/v1", models: [{ id: "m" }] },
+      ],
+    }),
+    "utf8",
+  );
+  const settings = await readSettings(file);
+  assert.equal(settings.endpoints.length, 3);
+  assert.equal(settings.endpoints[0]?.protocol, "anthropic-messages");
+  assert.deepEqual(settings.endpoints[0]?.models, [
+    { id: "claude-sonnet-4-5" },
+    { id: "claude-opus-4-1", name: "Opus" },
+  ]);
+  assert.equal(settings.endpoints[1]?.protocol, "openai-completions");
+  assert.deepEqual(settings.endpoints[1]?.models, [{ id: "old-model" }]);
+  assert.equal(settings.endpoints[2]?.protocol, "openai-completions");
+});
+
 test("maxTurns：默认 60；只认 1–500 的整数，非法值退回默认", async () => {
   assert.equal(defaultSettings().maxTurns, 60);
   const file = await tempFile("settings.json");

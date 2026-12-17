@@ -3,6 +3,7 @@
  * 真起 HTTP，项目目录是临时目录里的真文件。
  */
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -359,7 +360,7 @@ test("密钥：TTS / 搜索密钥合并写入、空串清除，只回末四位",
   }
 });
 
-test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，模型随端点出现与消失", async () => {
+test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，一个端点多个模型随端点出现与消失", async () => {
   const h = await startHarness([], { withFaux: false });
   // 掩码只给末四位：按真实密钥算，不写死
   const apiKey = "sk-custom-4321";
@@ -370,11 +371,19 @@ test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，模型随端点出
 
     const created = await call(h.base, "/api/endpoints", {
       method: "POST",
-      body: { name: "DeepSeek", baseUrl: "https://llm.example/v1", modelId: "deepseek-chat", apiKey },
+      body: {
+        name: "DeepSeek",
+        protocol: "openai-completions",
+        baseUrl: "https://llm.example/v1",
+        models: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner", name: "深度推理" }],
+        apiKey,
+      },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.endpoint.id, "deepseek");
     assert.equal(created.body.endpoint.name, "DeepSeek");
+    assert.equal(created.body.endpoint.protocol, "openai-completions");
+    assert.deepEqual(created.body.endpoint.models, [{ id: "deepseek-chat" }, { id: "deepseek-reasoner", name: "深度推理" }]);
     assert.deepEqual(created.body.endpoint.key, { set: true, hint });
     assert.equal(JSON.stringify(created.body).includes(apiKey), false, "密钥不回传");
     assert.equal((await readFile(h.settingsFile, "utf8")).includes(apiKey), false, "密钥不进 settings.json");
@@ -382,41 +391,81 @@ test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，模型随端点出
     const keys = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
     assert.equal(keys.deepseek?.key, apiKey);
 
-    // 模型随端点出现
-    const models = (await call(h.base, "/api/models")).body.models as { provider: string; id: string }[];
-    assert.deepEqual(models.map((model) => `${model.provider}/${model.id}`), ["deepseek/deepseek-chat"]);
+    // 模型随端点出现：一个端点下的多个模型都在目录里
+    const models = (await call(h.base, "/api/models")).body.models as { provider: string; id: string; name: string }[];
+    assert.deepEqual(
+      models.map((model) => `${model.provider}/${model.id}`),
+      ["deepseek/deepseek-chat", "deepseek/deepseek-reasoner"],
+    );
+    assert.equal(models[1]?.name, "深度推理");
 
-    // 同名再加一个：id 自动加后缀
+    // 同名再加一个：id 自动加后缀；旧版单模型请求体仍兼容
     const second = await call(h.base, "/api/endpoints", {
       method: "POST",
       body: { name: "DeepSeek", baseUrl: "https://other.example/v1", modelId: "m2" },
     });
     assert.equal(second.body.endpoint.id, "deepseek-2");
+    assert.equal(second.body.endpoint.protocol, "openai-completions", "未给协议默认 Chat Completions");
+    assert.deepEqual(second.body.endpoint.models, [{ id: "m2" }]);
     assert.deepEqual(second.body.endpoint.key, { set: false }, "不给密钥就是 keyless");
 
-    // 改端点：不给 apiKey 保留原密钥
+    // 没名字时端点 id 取地址主机名
+    const hostNamed = await call(h.base, "/api/endpoints", {
+      method: "POST",
+      body: { baseUrl: "https://gateway.example/v1", models: [{ id: "x" }] },
+    });
+    assert.equal(hostNamed.body.endpoint.id, "gateway-example");
+    await call(h.base, "/api/endpoints/gateway-example", { method: "DELETE" });
+
+    // 改端点：不给 apiKey 保留原密钥；换协议 + 改模型 + Anthropic 地址去掉误填的 /v1
     const updated = await call(h.base, "/api/endpoints/deepseek", {
       method: "PUT",
-      body: { baseUrl: "https://llm.example/v2", modelId: "deepseek-reasoner" },
+      body: {
+        protocol: "anthropic-messages",
+        baseUrl: "https://api.anthropic.com/v1/",
+        models: [{ id: "claude-sonnet-4-5" }, { id: "claude-opus-4-1", name: "Opus" }],
+      },
     });
     assert.equal(updated.status, 200);
-    assert.equal(updated.body.endpoint.modelId, "deepseek-reasoner");
+    assert.equal(updated.body.endpoint.protocol, "anthropic-messages");
+    assert.equal(updated.body.endpoint.baseUrl, "https://api.anthropic.com");
+    assert.deepEqual(
+      updated.body.endpoint.models.map((model: { id: string }) => model.id),
+      ["claude-sonnet-4-5", "claude-opus-4-1"],
+    );
     assert.deepEqual(updated.body.endpoint.key, { set: true, hint }, "改配置不动密钥");
     assert.equal(updated.body.endpoint.contextWindow, 128_000, "没给的数值走默认");
 
-    // 非法地址被拒
+    // 非法地址 / 空模型 / 未知协议被拒
     assert.equal(
-      (await call(h.base, "/api/endpoints/deepseek", { method: "PUT", body: { baseUrl: "ftp://x", modelId: "m" } })).status,
+      (await call(h.base, "/api/endpoints/deepseek", {
+        method: "PUT",
+        body: { baseUrl: "ftp://x", models: [{ id: "m" }] },
+      })).status,
+      400,
+    );
+    assert.equal(
+      (await call(h.base, "/api/endpoints/deepseek", { method: "PUT", body: { baseUrl: "https://x", models: [] } })).status,
       400,
     );
     assert.equal(
       (await call(h.base, "/api/endpoints/deepseek", { method: "PUT", body: { baseUrl: "https://x", modelId: "" } })).status,
       400,
     );
-    assert.equal((await call(h.base, "/api/endpoints/nope", { method: "PUT", body: { baseUrl: "https://x", modelId: "m" } })).status, 404);
+    assert.equal(
+      (await call(h.base, "/api/endpoints/deepseek", {
+        method: "PUT",
+        body: { baseUrl: "https://x", protocol: "grpc", models: [{ id: "m" }] },
+      })).status,
+      400,
+    );
+    assert.equal(
+      (await call(h.base, "/api/endpoints/nope", { method: "PUT", body: { baseUrl: "https://x", models: [{ id: "m" }] } })).status,
+      404,
+    );
 
     // 默认模型指向被删的端点时一并清空
-    await call(h.base, "/api/settings", { method: "PATCH", body: { defaultModel: { provider: "deepseek", model: "deepseek-reasoner" } } });
+    await call(h.base, "/api/settings", { method: "PATCH", body: { defaultModel: { provider: "deepseek", model: "claude-opus-4-1" } } });
     const removed = await call(h.base, "/api/endpoints/deepseek", { method: "DELETE" });
     assert.equal(removed.status, 200);
     assert.equal(removed.body.endpoints.length, 1);
@@ -425,11 +474,113 @@ test("LLM 端点：增 / 改 / 删，密钥只进 keys.json，模型随端点出
     const keysAfter = JSON.parse(await readFile(h.keysFile, "utf8")) as Record<string, { key?: string }>;
     assert.equal(keysAfter.deepseek, undefined, "删端点连密钥一起清");
     assert.deepEqual(
-      (await call(h.base, "/api/models")).body.models.map((model: { provider: string }) => model.provider),
-      ["deepseek-2"],
+      (await call(h.base, "/api/models")).body.models.map((model: { provider: string; id: string }) => `${model.provider}/${model.id}`),
+      ["deepseek-2/m2"],
     );
   } finally {
     await h.close();
+  }
+});
+
+test("探测模型列表：按协议带鉴权头、支持复用已存密钥、上游错误 502 且不回显密钥", async () => {
+  const requests: { url: string; headers: Headers }[] = [];
+  const server = createServer((req, res) => {
+    requests.push({ url: req.url ?? "", headers: new Headers(req.headers as Record<string, string>) });
+    if (req.headers["x-api-key"] === "bad-key" || req.headers.authorization === "Bearer bad-key") {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "invalid key bad-key" } }));
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        data: [
+          {
+            id: "chat-only",
+            display_name: "Chat Only",
+            context_window: 128_000,
+            reasoning: true,
+            native_endpoints: ["/v1/chat/completions"],
+          },
+          { id: "responses-only", native_endpoints: ["/v1/responses"] },
+          { id: "messages-only", native_endpoints: ["/v1/messages"] },
+          { id: "all", native_endpoints: ["/v1/chat/completions", "/v1/responses", "/v1/messages"] },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  const upstream = `http://127.0.0.1:${port}`;
+  const h = await startHarness([], { withFaux: false });
+  try {
+    // OpenAI 兼容：GET {baseUrl}/models + Bearer；按协议过滤 native_endpoints
+    const chat = await call(h.base, "/api/endpoints/probe", {
+      method: "POST",
+      body: { baseUrl: `${upstream}/v1`, protocol: "openai-completions", apiKey: "sk-probe-secret" },
+    });
+    assert.equal(chat.status, 200);
+    assert.deepEqual(
+      chat.body.models.map((model: { id: string }) => model.id),
+      ["all", "chat-only"],
+    );
+    const chatOnly = chat.body.models.find((model: { id: string }) => model.id === "chat-only");
+    assert.equal(chatOnly.name, "Chat Only");
+    assert.equal(chatOnly.contextWindow, 128_000);
+    assert.equal(chatOnly.reasoning, true);
+    assert.equal(requests.at(-1)?.url, "/v1/models");
+    assert.equal(requests.at(-1)?.headers.get("authorization"), "Bearer sk-probe-secret");
+
+    // OpenAI Responses：过滤出支持 /responses 的
+    const responses = await call(h.base, "/api/endpoints/probe", {
+      method: "POST",
+      body: { baseUrl: `${upstream}/v1`, protocol: "openai-responses", apiKey: "sk-probe-secret" },
+    });
+    assert.deepEqual(
+      responses.body.models.map((model: { id: string }) => model.id),
+      ["all", "responses-only"],
+    );
+
+    // Anthropic Messages：baseUrl 是根（误填 /v1 也能兼容），走 x-api-key + anthropic-version，探测 /v1/models
+    const anthropic = await call(h.base, "/api/endpoints/probe", {
+      method: "POST",
+      body: { baseUrl: `${upstream}/v1/`, protocol: "anthropic-messages", apiKey: "sk-ant-secret" },
+    });
+    assert.equal(anthropic.status, 200);
+    assert.deepEqual(
+      anthropic.body.models.map((model: { id: string }) => model.id),
+      ["all", "messages-only"],
+    );
+    assert.equal(requests.at(-1)?.url, "/v1/models");
+    assert.equal(requests.at(-1)?.headers.get("x-api-key"), "sk-ant-secret");
+    assert.equal(requests.at(-1)?.headers.get("anthropic-version"), "2023-06-01");
+    assert.equal(requests.at(-1)?.headers.get("authorization"), null);
+
+    // 编辑已有端点：apiKey 省略 → 用 keys.json 里已存的密钥
+    await call(h.base, "/api/endpoints", {
+      method: "POST",
+      body: { name: "Stored", baseUrl: `${upstream}/v1`, models: [{ id: "chat-only" }], apiKey: "sk-stored-key" },
+    });
+    const reused = await call(h.base, "/api/endpoints/probe", {
+      method: "POST",
+      body: { baseUrl: `${upstream}/v1`, protocol: "openai-completions", endpointId: "stored" },
+    });
+    assert.equal(reused.status, 200);
+    assert.equal(requests.at(-1)?.headers.get("authorization"), "Bearer sk-stored-key");
+
+    // 上游 401：502 + 可读原因，且错误里不能回显密钥
+    const failed = await call(h.base, "/api/endpoints/probe", {
+      method: "POST",
+      body: { baseUrl: `${upstream}/v1`, protocol: "openai-completions", apiKey: "bad-key" },
+    });
+    assert.equal(failed.status, 502);
+    assert.match(failed.body.error, /HTTP 401/);
+    assert.match(failed.body.error, /invalid key \*\*\*/);
+    assert.equal(JSON.stringify(failed.body).includes("bad-key"), false);
+  } finally {
+    await h.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 

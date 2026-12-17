@@ -11,8 +11,11 @@ import type {
   DirListing,
   Drafts,
   EndpointInfo,
+  LlmEndpointModel,
+  LlmProtocol,
   MaskedAppKeys,
   ModelInfo,
+  ProbeModelInfo,
   ProjectSnapshot,
   ProjectSummary,
   SessionSnapshot,
@@ -95,13 +98,21 @@ export interface CreateSessionInput {
 export interface EndpointInput {
   id?: string;
   name?: string;
+  protocol?: LlmProtocol;
   baseUrl: string;
-  modelId: string;
-  modelName?: string;
+  models: LlmEndpointModel[];
   contextWindow?: number;
   maxTokens?: number;
   reasoning?: boolean;
   apiKey?: string;
+}
+
+/** 探测模型列表的请求体：`apiKey` 省略时用 `endpointId` 已保存的密钥。 */
+export interface ProbeEndpointInput {
+  baseUrl: string;
+  protocol?: LlmProtocol;
+  apiKey?: string;
+  endpointId?: string;
 }
 
 /**
@@ -215,6 +226,10 @@ export const api = {
   /** 新增端点；`id` 由服务端按名字生成。密钥只发不收。 */
   createEndpoint: (input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>
     request("/api/endpoints", { method: "POST", body: JSON.stringify(input) }),
+
+  /** 探测上游 `/models` 列表（服务端发请求，密钥不回传）；只读不写。 */
+  probeEndpoint: (input: ProbeEndpointInput): Promise<{ models: ProbeModelInfo[] }> =>
+    request("/api/endpoints/probe", { method: "POST", body: JSON.stringify(input) }),
 
   /** 改端点；`apiKey` 省略 = 保留原密钥，给空串 = 清除密钥。 */
   updateEndpoint: (id: string, input: EndpointInput): Promise<{ endpoint: EndpointInfo }> =>

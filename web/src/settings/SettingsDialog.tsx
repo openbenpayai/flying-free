@@ -2,7 +2,7 @@
  * 设置面板（原型 `div#settings`）：常规 / 模型 / 子代理 / 密钥 四个分区。
  *
  * - 常规：主题与发送按键是真的（localStorage）；内置工具开关写服务端设置；
- * - 模型：用户自己配的 LLM 端点（地址 + 模型 id + 密钥），就地管理；**不展示能力 / 费用**；
+ * - 模型：用户自己配的 LLM 端点（协议 + 地址 + 密钥 + 多个模型），支持探测模型列表；**不展示能力 / 费用**；
  * - 密钥：只管 TTS / 联网搜索（app-keys.json）——LLM 的密钥跟着端点走，在「模型」分区配；
  * - 子代理：说明 + 开关（spawn_subagents）。
  */
@@ -17,9 +17,9 @@ import {
   IconSliders,
 } from "../common/icons.tsx";
 import { THEMES } from "../data/themes.ts";
-import type { EndpointInput } from "../store/api.ts";
+import { api, type EndpointInput, type ProbeEndpointInput } from "../store/api.ts";
 import { useStudioStore } from "../store/studioStore.ts";
-import type { EndpointInfo } from "../store/protocol.ts";
+import type { EndpointInfo, LlmEndpointModel, LlmProtocol, ModelInfo, ProbeModelInfo } from "../store/protocol.ts";
 import { useUiStore, type SettingsTab } from "../store/uiStore.ts";
 
 const SETTINGS_TABS: { id: SettingsTab; label: string; icon: JSX.Element }[] = [
@@ -296,22 +296,61 @@ const GeneralPage = ({ theme, onPickTheme }: { theme: string; onPickTheme: (id: 
   );
 };
 
-/* ───────── 模型：用户自己配的 LLM 端点 ───────── */
+/* ───────── 模型：用户自己配的 LLM 端点（一个端点挂多个模型） ───────── */
+
+const PROTOCOLS: { value: LlmProtocol; label: string; placeholder: string; hint: string }[] = [
+  {
+    value: "openai-completions",
+    label: "OpenAI Chat Completions",
+    placeholder: "例如 https://api.deepseek.com/v1",
+    hint: "请求 {接口地址}/chat/completions，Bearer 鉴权",
+  },
+  {
+    value: "openai-responses",
+    label: "OpenAI Responses",
+    placeholder: "例如 https://api.openai.com/v1",
+    hint: "请求 {接口地址}/responses，Bearer 鉴权",
+  },
+  {
+    value: "anthropic-messages",
+    label: "Anthropic Messages",
+    placeholder: "例如 https://api.anthropic.com（不带 /v1）",
+    hint: "请求 {接口地址}/v1/messages，x-api-key 鉴权",
+  },
+];
+
+const protocolOption = (protocol: LlmProtocol): (typeof PROTOCOLS)[number] =>
+  PROTOCOLS.find((item) => item.value === protocol) ?? PROTOCOLS[0]!;
+
+const protocolLabel = (protocol: LlmProtocol): string => protocolOption(protocol).label;
+
+const formatWindow = (tokens: number): string =>
+  tokens >= 1_000_000
+    ? `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`
+    : `${Math.round(tokens / 1000)}k`;
 
 interface EndpointForm {
   name: string;
+  protocol: LlmProtocol;
   baseUrl: string;
-  modelId: string;
   apiKey: string;
+  models: LlmEndpointModel[];
 }
 
-const EMPTY_FORM: EndpointForm = { name: "", baseUrl: "", modelId: "", apiKey: "" };
+const EMPTY_FORM: EndpointForm = {
+  name: "",
+  protocol: "openai-completions",
+  baseUrl: "",
+  apiKey: "",
+  models: [],
+};
 
 const formOf = (endpoint: EndpointInfo): EndpointForm => ({
   name: endpoint.name ?? "",
+  protocol: endpoint.protocol,
   baseUrl: endpoint.baseUrl,
-  modelId: endpoint.modelId,
   apiKey: "",
+  models: endpoint.models.map((model) => ({ ...model })),
 });
 
 /** 一个端点的表单：新增时是空表单，编辑时带上原值。密钥只发不收。 */
@@ -332,16 +371,84 @@ const EndpointEditor = ({
   const [clearKey, setClearKey] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [probing, setProbing] = useState(false);
+  const [candidates, setCandidates] = useState<ProbeModelInfo[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [manualId, setManualId] = useState("");
 
-  const patch = (key: keyof EndpointForm, value: string): void =>
+  const patch = <K extends keyof EndpointForm>(key: K, value: EndpointForm[K]): void =>
     setForm((current) => ({ ...current, [key]: value }));
+
+  const selectedIds = new Set(form.models.map((model) => model.id));
+
+  const toggleModel = (model: LlmEndpointModel): void => {
+    setForm((current) => {
+      if (current.models.some((item) => item.id === model.id)) {
+        return { ...current, models: current.models.filter((item) => item.id !== model.id) };
+      }
+      return {
+        ...current,
+        models: [...current.models, { id: model.id, ...(model.name ? { name: model.name } : {}) }],
+      };
+    });
+  };
+
+  const addManualModel = (): void => {
+    const id = manualId.trim();
+    if (!id) return;
+    if (!selectedIds.has(id)) patch("models", [...form.models, { id }]);
+    setManualId("");
+  };
+
+  const keyword = query.trim().toLowerCase();
+  const filtered = (candidates ?? []).filter((model) => {
+    if (!keyword) return true;
+    return model.id.toLowerCase().includes(keyword) || (model.name ?? "").toLowerCase().includes(keyword);
+  });
+
+  /** 把当前筛选出来的候选都勾上（已选的保持不动）。 */
+  const selectVisible = (): void => {
+    setForm((current) => {
+      const known = new Set(current.models.map((model) => model.id));
+      const added = filtered
+        .filter((model) => !known.has(model.id))
+        .map((model) => ({ id: model.id, ...(model.name ? { name: model.name } : {}) }));
+      return added.length === 0 ? current : { ...current, models: [...current.models, ...added] };
+    });
+  };
+
+  const probe = (): void => {
+    setProbing(true);
+    setError(null);
+    const input: ProbeEndpointInput = {
+      baseUrl: form.baseUrl.trim(),
+      protocol: form.protocol,
+      // 编辑已有端点且没改密钥：让服务端用 keys.json 里已存的那份，密钥不回传
+      ...(clearKey
+        ? { apiKey: "" }
+        : form.apiKey.trim()
+          ? { apiKey: form.apiKey.trim() }
+          : endpoint
+            ? { endpointId: endpoint.id }
+            : {}),
+    };
+    void api
+      .probeEndpoint(input)
+      .then(({ models }) => {
+        setCandidates(models);
+        if (models.length === 0) setError("接口没有返回该协议可用的模型；可以在下面手动填模型 id");
+      })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setProbing(false));
+  };
 
   const submit = (): void => {
     setBusy(true);
     setError(null);
     const input: EndpointInput = {
+      protocol: form.protocol,
       baseUrl: form.baseUrl.trim(),
-      modelId: form.modelId.trim(),
+      models: form.models.map((model) => ({ id: model.id, ...(model.name ? { name: model.name } : {}) })),
       ...(form.name.trim() ? { name: form.name.trim() } : {}),
       // 留空 = 保留已保存的密钥（编辑）/ 不设密钥（新增）；勾了清除才发空串
       ...(clearKey ? { apiKey: "" } : form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
@@ -361,6 +468,7 @@ const EndpointEditor = ({
   };
 
   const id = endpoint ? `endpoint-${endpoint.id}` : "endpoint-new";
+  const option = protocolOption(form.protocol);
   return (
     <div className="endpoint-editor" data-endpoint-editor={endpoint?.id ?? "new"}>
       <div className="field-grid">
@@ -375,21 +483,31 @@ const EndpointEditor = ({
           />
         </div>
         <div className="field">
-          <label htmlFor={`${id}-model`}>模型 id</label>
-          <input
-            id={`${id}-model`}
-            value={form.modelId}
-            placeholder="例如 deepseek-chat"
-            spellCheck={false}
-            onChange={(event) => patch("modelId", event.target.value)}
-          />
+          <label htmlFor={`${id}-protocol`}>协议</label>
+          <select
+            id={`${id}-protocol`}
+            value={form.protocol}
+            onChange={(event) => {
+              patch("protocol", event.target.value as LlmProtocol);
+              // 候选列表是按协议过滤过的：换协议后要重新探测
+              setCandidates(null);
+              setError(null);
+            }}
+          >
+            {PROTOCOLS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+          <span className="hint">{option.hint}</span>
         </div>
         <div className="field is-wide">
-          <label htmlFor={`${id}-url`}>接口地址（OpenAI 兼容）</label>
+          <label htmlFor={`${id}-url`}>接口地址</label>
           <input
             id={`${id}-url`}
             value={form.baseUrl}
-            placeholder="例如 https://api.deepseek.com/v1"
+            placeholder={option.placeholder}
             spellCheck={false}
             onChange={(event) => patch("baseUrl", event.target.value)}
           />
@@ -419,17 +537,125 @@ const EndpointEditor = ({
             </label>
           ) : null}
         </div>
+
+        <div className="endpoint-probe">
+          <div className="endpoint-probe-bar">
+            <button
+              className="btn btn-sm"
+              type="button"
+              data-endpoint-probe
+              disabled={probing || !form.baseUrl.trim()}
+              onClick={probe}
+            >
+              {probing ? "探测中…" : "探测模型"}
+            </button>
+            <span className="hint">
+              {candidates === null
+                ? "填好协议、地址和密钥后探测，勾选要用的模型；探测不到也可以手动填 id"
+                : `探测到 ${candidates.length} 个模型，已选 ${form.models.length} 个`}
+            </span>
+          </div>
+
+          {form.models.length > 0 ? (
+            <div className="endpoint-selected" data-selected-models>
+              {form.models.map((model) => (
+                <span className="model-chip" data-selected-model={model.id} key={model.id}>
+                  <span>{model.id}</span>
+                  <button type="button" aria-label={`移除 ${model.id}`} onClick={() => toggleModel(model)}>
+                    <IconClose size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="hint">还没有选择模型（至少选一个才能保存）。</span>
+          )}
+
+          {candidates !== null ? (
+            <div className="probe-panel">
+              <div className="probe-toolbar">
+                <input
+                  data-probe-query
+                  value={query}
+                  placeholder={`搜索 ${candidates.length} 个模型…`}
+                  spellCheck={false}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+                <button type="button" className="btn btn-sm" disabled={filtered.length === 0} onClick={selectVisible}>
+                  全选当前列表
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={form.models.length === 0}
+                  onClick={() => patch("models", [])}
+                >
+                  清空已选
+                </button>
+              </div>
+              {filtered.length === 0 ? (
+                <div className="probe-empty">{candidates.length === 0 ? "没有可用的模型" : "没有匹配的模型"}</div>
+              ) : (
+                <div className="probe-list">
+                  {filtered.map((model) => (
+                    <label className="probe-item" key={model.id} data-probe-model={model.id}>
+                      <input type="checkbox" checked={selectedIds.has(model.id)} onChange={() => toggleModel(model)} />
+                      <span className="probe-item-main">
+                        <b>{model.id}</b>
+                        {model.name ? <span>{model.name}</span> : null}
+                      </span>
+                      <span className="probe-meta">
+                        {[
+                          model.contextWindow === undefined ? null : `${formatWindow(model.contextWindow)} 上下文`,
+                          model.reasoning ? "推理" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          <div className="endpoint-manual">
+            <input
+              id={`${id}-manual-model`}
+              value={manualId}
+              placeholder="手动填模型 id，例如 deepseek-chat"
+              spellCheck={false}
+              onChange={(event) => setManualId(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                addManualModel();
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-endpoint-add-model
+              disabled={!manualId.trim()}
+              onClick={addManualModel}
+            >
+              <IconPlus size={12} />
+              <span>加模型</span>
+            </button>
+          </div>
+
+          {error ? <span className="saved is-error">{error}</span> : null}
+        </div>
       </div>
       <div className="detail-foot">
         <button className="btn btn-sm" disabled={busy} onClick={onDone}>
           取消
         </button>
         <span className="spacer" />
-        {error ? <span className="saved is-error">{error}</span> : null}
         <button
           className="btn btn-primary"
           data-endpoint-save
-          disabled={busy || !form.baseUrl.trim() || !form.modelId.trim()}
+          disabled={busy || !form.baseUrl.trim() || form.models.length === 0}
           onClick={submit}
         >
           {endpoint ? "保存" : "添加"}
@@ -454,17 +680,32 @@ const ModelsPage = (): JSX.Element => {
   const remove = (endpoint: EndpointInfo): void => {
     setRemoving(endpoint.id);
     void deleteEndpoint(endpoint.id)
-      .then(() => showToast(`已删除 ${endpoint.name ?? endpoint.modelId}`))
+      .then(() => showToast(`已删除 ${endpoint.name ?? endpoint.id}`))
       .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "删除失败"))
       .finally(() => setRemoving(null));
   };
+
+  // 默认模型按端点（provider）分组；模型 id 里可能有任意字符，用 NUL 拼 key 避免歧义
+  const modelKey = (model: { provider: string; id: string }): string => `${model.provider}\u0000${model.id}`;
+  const currentKey = settings?.defaultModel
+    ? `${settings.defaultModel.provider}\u0000${settings.defaultModel.model}`
+    : "";
+  const groupMap = new Map<string, { provider: string; providerName: string; models: ModelInfo[] }>();
+  for (const model of models) {
+    const group = groupMap.get(model.provider);
+    if (group) group.models.push(model);
+    else groupMap.set(model.provider, { provider: model.provider, providerName: model.providerName, models: [model] });
+  }
+  const groups = [...groupMap.values()];
+  const currentAvailable = groups.some((group) => group.models.some((model) => modelKey(model) === currentKey));
 
   return (
     <div className="settings-page" data-settings-page="models">
       <section className="settings-group">
         <h3>LLM 端点</h3>
         <p className="settings-note">
-          模型完全由你自己配：填接口地址与模型 id，保存后新会话就能用。密钥只存在本机 keys.json，接口不会回传。
+          模型完全由你自己配：选协议、填接口地址与密钥，探测并勾选要用的模型（一个端点可以挂多个模型），保存后新会话就能用。
+          密钥只存在本机 keys.json，接口不会回传。
         </p>
         <div className="endpoint-list" id="endpointList">
           {endpoints.map((endpoint) => (
@@ -474,9 +715,12 @@ const ModelsPage = (): JSX.Element => {
               ) : (
                 <div className="endpoint-row">
                   <div className="endpoint-main">
-                    <b>{endpoint.name ?? endpoint.modelId}</b>
+                    <b>{endpoint.name ?? endpoint.id}</b>
                     <span>
-                      {endpoint.modelId} · {endpoint.baseUrl}
+                      {protocolLabel(endpoint.protocol)} · {endpoint.models.length} 个模型 · {endpoint.baseUrl}
+                    </span>
+                    <span className="endpoint-models" title={endpoint.models.map((model) => model.id).join(" / ")}>
+                      {endpoint.models.map((model) => model.id).join(" / ")}
                     </span>
                   </div>
                   <span className={`key-state${endpoint.key.set ? " is-set" : ""}`}>
@@ -526,21 +770,38 @@ const ModelsPage = (): JSX.Element => {
                   : "自动（第一个可用模型）"}
               </span>
             </div>
-            <div className="seg" id="defaultModelSeg">
-              {models.slice(0, 4).map((model) => (
-                <button
-                  key={`${model.provider}:${model.id}`}
-                  className={settings?.defaultModel?.model === model.id ? "is-active" : undefined}
-                  onClick={() => {
-                    void setDefaultModel(model.provider, model.id)
-                      .then(() => showToast(`默认模型：${model.name}`))
-                      .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "保存失败"));
-                  }}
-                >
-                  {model.name}
-                </button>
+            <select
+              className="settings-select"
+              id="defaultModelSelect"
+              aria-label="默认模型"
+              disabled={models.length === 0}
+              value={currentAvailable ? currentKey : ""}
+              onChange={(event) => {
+                const picked = models.find((model) => modelKey(model) === event.target.value);
+                if (!picked) return;
+                void setDefaultModel(picked.provider, picked.id)
+                  .then(() => showToast(`默认模型：${picked.name}`))
+                  .catch((cause: unknown) => showToast(cause instanceof Error ? cause.message : "保存失败"));
+              }}
+            >
+              {models.length === 0 ? <option value="">还没有可用模型</option> : null}
+              {models.length > 0 && !currentAvailable ? (
+                <option value="">
+                  {settings?.defaultModel
+                    ? `${settings.defaultModel.provider} / ${settings.defaultModel.model}（不可用）`
+                    : "自动（第一个可用模型）"}
+                </option>
+              ) : null}
+              {groups.map((group) => (
+                <optgroup key={group.provider} label={group.providerName}>
+                  {group.models.map((model) => (
+                    <option key={modelKey(model)} value={modelKey(model)}>
+                      {model.id === model.name ? model.id : `${model.name}（${model.id}）`}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
-            </div>
+            </select>
           </div>
         </div>
       </section>

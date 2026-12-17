@@ -107,8 +107,9 @@ describe("api", () => {
     await api.patchSettings({ workCwd: "/work" });
     await api.listDirs("/work");
     await api.createDir("/work", "新目录");
-    await api.createEndpoint({ baseUrl: "https://llm.example/v1", modelId: "m" });
-    await api.updateEndpoint("deepseek", { baseUrl: "https://llm.example/v2", modelId: "m" });
+    await api.createEndpoint({ baseUrl: "https://llm.example/v1", models: [{ id: "m" }] });
+    await api.updateEndpoint("deepseek", { baseUrl: "https://llm.example/v2", models: [{ id: "m" }] });
+    await api.probeEndpoint({ baseUrl: "https://llm.example/v1", protocol: "openai-completions", apiKey: "k" });
     await api.deleteEndpoint("deepseek");
     await api.updateAppKeys({ ttsKey: "sk-y" });
 
@@ -130,6 +131,7 @@ describe("api", () => {
       "POST /api/fs/dirs",
       "POST /api/endpoints",
       "PUT /api/endpoints/deepseek",
+      "POST /api/endpoints/probe",
       "DELETE /api/endpoints/deepseek",
       "PUT /api/settings/keys",
     ]);
@@ -139,8 +141,13 @@ describe("api", () => {
     expect(bodyOf("PATCH", "/api/projects/p1")).toEqual({ title: "改名", archived: true });
     expect(bodyOf("POST", "/api/projects")).toEqual({ title: "新项目" });
     expect(bodyOf("POST", "/api/fs/dirs")).toEqual({ path: "/work", name: "新目录" });
-    expect(bodyOf("POST", "/api/endpoints")).toEqual({ baseUrl: "https://llm.example/v1", modelId: "m" });
-    expect(bodyOf("PUT", "/api/endpoints/deepseek")).toEqual({ baseUrl: "https://llm.example/v2", modelId: "m" });
+    expect(bodyOf("POST", "/api/endpoints")).toEqual({ baseUrl: "https://llm.example/v1", models: [{ id: "m" }] });
+    expect(bodyOf("PUT", "/api/endpoints/deepseek")).toEqual({ baseUrl: "https://llm.example/v2", models: [{ id: "m" }] });
+    expect(bodyOf("POST", "/api/endpoints/probe")).toEqual({
+      baseUrl: "https://llm.example/v1",
+      protocol: "openai-completions",
+      apiKey: "k",
+    });
     expect(bodyOf("DELETE", "/api/endpoints/deepseek")).toBe(null);
   });
 

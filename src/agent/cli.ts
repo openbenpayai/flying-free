@@ -78,17 +78,19 @@ const main = async (): Promise<void> => {
       const keyEnv = flag("api-key-env") ?? "OPENAI_API_KEY";
       const apiKey = process.env[keyEnv];
       if (!apiKey) throw new Error(`环境变量 ${keyEnv} 没有值`);
+      const modelId = flag("model") ?? "gpt-4o-mini";
       models = createModelRegistry();
       registerCustomEndpoint(models, {
         id: "cli-custom",
+        protocol: "openai-completions",
         baseUrl,
         apiKey,
-        modelId: flag("model") ?? "gpt-4o-mini",
+        models: [{ id: modelId }],
         contextWindow: Number(flag("context-window") ?? 128_000),
         maxTokens: Number(flag("max-tokens") ?? 8192),
         reasoning: false,
       });
-      model = models.getModel("cli-custom", flag("model") ?? "gpt-4o-mini");
+      model = models.getModel("cli-custom", modelId);
     } else {
       // 创作台只用自配端点；CLI 保留 `--provider anthropic` 这条调试路径（显式注册内置 provider）
       models = createModelRegistry();

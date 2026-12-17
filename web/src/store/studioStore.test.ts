@@ -288,11 +288,11 @@ describe("studioStore", () => {
       const fetchMock = stubFetch((url, init) => {
         if (String(url) === "/api/models") return json({ models: [] });
         if (String(url) === "/api/endpoints" && (init?.method ?? "GET") === "GET") return json({ endpoints: [endpoint()] });
-        return json({ endpoint: endpoint({ modelId: "deepseek-reasoner" }) });
+        return json({ endpoint: endpoint({ models: [{ id: "deepseek-reasoner" }] }) });
       });
 
-      const created = await store().createEndpoint({ baseUrl: "https://api.deepseek.com/v1", modelId: "deepseek-chat" });
-      expect(created.modelId).toBe("deepseek-reasoner");
+      const created = await store().createEndpoint({ baseUrl: "https://api.deepseek.com/v1", models: [{ id: "deepseek-chat" }] });
+      expect(created.models[0]?.id).toBe("deepseek-reasoner");
       expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
         "/api/endpoints",
         "/api/models",

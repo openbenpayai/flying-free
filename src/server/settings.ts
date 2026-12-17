@@ -11,7 +11,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_MAX_TURNS } from "../agent/kernel.ts";
-import type { LlmEndpointConfig } from "../agent/models.ts";
+import { isLlmProtocol, type LlmEndpointConfig, type LlmEndpointModel } from "../agent/models.ts";
 
 export const defaultSettingsFile = (): string => join(homedir(), ".flying-free", "settings.json");
 export const defaultAppKeysFile = (): string => join(homedir(), ".flying-free", "app-keys.json");
@@ -90,18 +90,39 @@ export const nextEndpointId = (wanted: string, taken: Iterable<string>): string 
   return `${base}-${Date.now().toString(36)}`;
 };
 
+/**
+ * 端点模型列表：新结构 `models: [{ id, name? }]`；旧版单模型字段 `modelId` / `modelName` 读时归一成单元素列表。
+ * 同一 id 只留一条。
+ */
+const parseEndpointModels = (value: Record<string, unknown>): LlmEndpointModel[] => {
+  const list: LlmEndpointModel[] = [];
+  const seen = new Set<string>();
+  const add = (id: string | undefined, name?: string): void => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    list.push({ id, ...(name === undefined ? {} : { name }) });
+  };
+  if (Array.isArray(value.models)) {
+    for (const item of value.models) {
+      if (typeof item === "string") add(str(item));
+      else if (isRecord(item)) add(str(item.id), str(item.name));
+    }
+  }
+  if (list.length === 0) add(str(value.modelId), str(value.modelName));
+  return list;
+};
+
 const parseEndpoint = (value: unknown): LlmEndpointConfig | null => {
   if (!isRecord(value)) return null;
   const id = str(value.id);
   const baseUrl = str(value.baseUrl);
-  const modelId = str(value.modelId);
-  if (!id || !isEndpointId(id) || !baseUrl || !modelId) return null;
-  const modelName = str(value.modelName);
+  const models = parseEndpointModels(value);
+  if (!id || !isEndpointId(id) || !baseUrl || models.length === 0) return null;
   return {
     id,
     baseUrl,
-    modelId,
-    ...(modelName === undefined ? {} : { modelName }),
+    protocol: isLlmProtocol(value.protocol) ? value.protocol : "openai-completions",
+    models,
     contextWindow: num(value.contextWindow, 128_000),
     maxTokens: num(value.maxTokens, 8192),
     reasoning: value.reasoning === true,

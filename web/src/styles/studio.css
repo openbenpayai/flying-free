@@ -1311,6 +1311,22 @@ svg {
   color: var(--accent);
 }
 
+.model-list .model-group + .model-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.model-list .model-group-label {
+  padding: 4px 8px 2px;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .model-empty {
   display: flex;
   flex-direction: column;

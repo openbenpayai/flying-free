@@ -9,8 +9,10 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createModels, createProvider } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type ProviderAuth } from "@earendil-works/pi-ai";
+import * as anthropicMessages from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as openaiCompletions from "@earendil-works/pi-ai/api/openai-completions";
+import * as openaiResponses from "@earendil-works/pi-ai/api/openai-responses";
 import type { ClientIdentity, Credential, CredentialStore, Model, MutableModels, Provider } from "./types.ts";
 
 export const defaultKeysFile = (): string => join(homedir(), ".flying-free", "keys.json");
@@ -134,13 +136,26 @@ export const registerBuiltinProviders = async (models: MutableModels): Promise<P
   return providers;
 };
 
+/** 用户端点支持的协议（对应 pi-ai 的三套 API 适配器）。 */
+export const LLM_PROTOCOLS = ["openai-completions", "openai-responses", "anthropic-messages"] as const;
+export type LlmProtocol = (typeof LLM_PROTOCOLS)[number];
+export const isLlmProtocol = (value: unknown): value is LlmProtocol =>
+  typeof value === "string" && (LLM_PROTOCOLS as readonly string[]).includes(value);
+
+/** 端点下的一个模型：`id` 发给上游，`name` 只用于界面展示（省略就用 id）。 */
+export interface LlmEndpointModel {
+  id: string;
+  name?: string;
+}
+
 /** 一个用户自己配的 LLM 端点（设置 › 模型）。密钥不在这里，在 keys.json。 */
 export interface LlmEndpointConfig {
   id: string;
   name?: string;
+  protocol: LlmProtocol;
   baseUrl: string;
-  modelId: string;
-  modelName?: string;
+  /** 一个端点（地址 + 协议 + 密钥）对应多个模型。 */
+  models: LlmEndpointModel[];
   contextWindow: number;
   maxTokens: number;
   /** 必填：读设置与解析请求体时都会落成布尔值（`src/protocol-parity.ts` 核对前端镜像）。 */
@@ -151,10 +166,10 @@ export interface CustomEndpointConfig extends LlmEndpointConfig {
   apiKey: string;
 }
 
-const endpointModel = (config: LlmEndpointConfig) => ({
-  id: config.modelId,
-  name: config.modelName ?? config.modelId,
-  api: "openai-completions" as const,
+const endpointModel = <TApi extends LlmProtocol>(config: LlmEndpointConfig, entry: LlmEndpointModel, api: TApi) => ({
+  id: entry.id,
+  name: entry.name ?? entry.id,
+  api,
   provider: config.id,
   baseUrl: config.baseUrl,
   reasoning: config.reasoning,
@@ -164,27 +179,50 @@ const endpointModel = (config: LlmEndpointConfig) => ({
   maxTokens: config.maxTokens,
 });
 
+/** 把端点按协议挂到对应的 pi-ai 适配器；同一端点下的多个模型共享地址与鉴权。 */
+const createEndpointProvider = (config: LlmEndpointConfig, auth: ProviderAuth): Provider => {
+  const base = {
+    id: config.id,
+    ...(config.name === undefined ? {} : { name: config.name }),
+    baseUrl: config.baseUrl,
+    auth,
+  };
+  switch (config.protocol) {
+    case "openai-responses":
+      return createProvider({
+        ...base,
+        models: config.models.map((entry) => endpointModel(config, entry, "openai-responses")),
+        api: { "openai-responses": openaiResponses },
+      });
+    case "anthropic-messages":
+      return createProvider({
+        ...base,
+        models: config.models.map((entry) => endpointModel(config, entry, "anthropic-messages")),
+        api: { "anthropic-messages": anthropicMessages },
+      });
+    case "openai-completions":
+      return createProvider({
+        ...base,
+        models: config.models.map((entry) => endpointModel(config, entry, "openai-completions")),
+        api: { "openai-completions": openaiCompletions },
+      });
+  }
+};
+
 /**
  * 端点 provider：密钥在**请求时**从凭据存储读，改密钥不用重新注册。
  * 没存密钥也算"已配置"（本地 keyless 端点），只是请求不带鉴权头。
  */
 export const registerEndpointProvider = (models: MutableModels, config: LlmEndpointConfig): void => {
   models.setProvider(
-    createProvider({
-      id: config.id,
-      ...(config.name === undefined ? {} : { name: config.name }),
-      baseUrl: config.baseUrl,
-      auth: {
-        apiKey: {
-          name: "API Key",
-          resolve: async ({ credential }) => ({
-            auth: { apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "" },
-            source: "设置 › 模型",
-          }),
-        },
+    createEndpointProvider(config, {
+      apiKey: {
+        name: "API Key",
+        resolve: async ({ credential }) => ({
+          auth: { apiKey: credential?.type === "api_key" ? (credential.key ?? "") : "" },
+          source: "设置 › 模型",
+        }),
       },
-      models: [endpointModel(config)],
-      api: { "openai-completions": openaiCompletions },
     }),
   );
 };
@@ -192,18 +230,11 @@ export const registerEndpointProvider = (models: MutableModels, config: LlmEndpo
 /** 密钥直接给定的端点（CLI 的 `--base-url`、服务端的环境变量端点）。 */
 export const registerCustomEndpoint = (models: MutableModels, config: CustomEndpointConfig): void => {
   models.setProvider(
-    createProvider({
-      id: config.id,
-      ...(config.name === undefined ? {} : { name: config.name }),
-      baseUrl: config.baseUrl,
-      auth: {
-        apiKey: {
-          name: "API Key",
-          resolve: async () => ({ auth: { apiKey: config.apiKey }, source: "flying-free 设置页" }),
-        },
+    createEndpointProvider(config, {
+      apiKey: {
+        name: "API Key",
+        resolve: async () => ({ auth: { apiKey: config.apiKey }, source: "flying-free 设置页" }),
       },
-      models: [endpointModel(config)],
-      api: { "openai-completions": openaiCompletions },
     }),
   );
 };
