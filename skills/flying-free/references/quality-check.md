@@ -1,23 +1,27 @@
 # 自检与交付检查
 
-`inspect` 走的是和 `render` 完全相同的渲染路径（同一个 headless Chrome、同样的画幅、同样的时间推进与 seek），所以拼图里看到的问题，成片里一定存在；拼图干净，成片画面才可信。
+`preview_sheet`（MCP）和 `inspect`（CLI）走的是和导出（`render_video` / `render`）完全相同的渲染路径（同一个 headless Chrome、同样的画幅、同样的时间推进与 seek），所以拼图里看到的问题，成片里一定存在；拼图干净，成片画面才可信。
 
-## inspect 做什么
+## 自检怎么做
+
+- **MCP**：`preview_sheet({ project, frames: 6 })`。工具结果里同时有文字元数据（`width` / `durationMs` / `durationSource` / `timesMs` / `pageErrors` / `blockedRequests` / `warnings` / `outputPath`）和一张 **拼图图片**（`image` 内容，base64 JPEG）；拼图也会写到项目内 `preview.jpg`。**直接查看工具结果里的图片**，不需要再去读文件。
+- **CLI**：
 
 ```bash
 npx -y flying-free inspect <项目目录> --frames 6 --json
 ```
 
-- 按成片时长等间隔截 N 帧（1–12，默认 6，含 `t=0` 与最后一帧），拼成一张带时刻标签的 JPEG，写到项目内 `preview.jpg`（可用 `--output` 换项目内相对路径）。
-- 返回 JSON 字段：
-  - `width` / `height`：实际渲染画幅（来自 `--canvas` 或页面 `window.__ff.meta`，默认 1920×1080）。
-  - `durationMs` / `durationSource`：成片时长与来源（`ff` = `window.__ff.meta`；`data-duration` = `<html data-duration-ms>`；`animations` = 动画最晚结束 + 0.5s；`default` = 默认 5 秒）。
-  - `timesMs`：每一帧对应的时刻（毫秒）。
-  - `pageErrors`：未捕获异常与 `console.error`。
-  - `blockedRequests`：被拦截的外网请求地址。
-  - `warnings`：对上面几项的提醒（外网请求、页面报错、默认时长）。
-  - `output` / `outputPath`：拼图的相对 / 绝对路径。
-- **必须实际查看 `outputPath` 这张图**（用你的图片查看能力）。只看 JSON 不足以发现溢出、遮挡、文字截断等问题。
+按实际返回的元数据逐项看：
+
+- `width` / `height`：实际渲染画幅（来自 `--canvas` 或页面 `window.__ff.meta`，默认 1920×1080）。
+- `durationMs` / `durationSource`：成片时长与来源（`ff` = `window.__ff.meta`；`data-duration` = `<html data-duration-ms>`；`animations` = 动画最晚结束 + 0.5s；`default` = 默认 5 秒）。
+- `timesMs`：每一帧对应的时刻（毫秒）。
+- `pageErrors`：未捕获异常与 `console.error`。
+- `blockedRequests`：被拦截的外网请求地址。
+- `warnings`：对上面几项的提醒（外网请求、页面报错、默认时长）。
+- `output` / `outputPath`：拼图的相对 / 绝对路径（CLI 用宿主图片查看能力打开 `outputPath`；MCP 用返回的图片内容）。
+- 拼图按成片时长等间隔截 N 帧（1–12，默认 6，含 `t=0` 与最后一帧），带时刻标签。
+- **必须实际查看这张拼图**。只看文字元数据不足以发现溢出、遮挡、文字截断等问题。
 
 ## 看拼图逐项检查
 
@@ -63,18 +67,17 @@ npx -y flying-free inspect <项目目录> --frames 6 --json
 
 ## 修正循环
 
-1. 根据拼图和 JSON 列出具体问题（哪一帧、哪个区域、什么现象）。
-2. 只改 `page.html` 里受影响的代码，不整页重写；改完重新 `inspect`。
+1. 根据拼图和元数据列出具体问题（哪一帧、哪个区域、什么现象）。
+2. 只改 `page.html` 里受影响的代码（MCP 用 `edit_page`，CLI 用宿主编辑工具），不整页重写；改完重新自检。
 3. 每次修正后复看受影响的帧；一轮解决不了就换做法，避免在同一处反复微调。
 4. 通常 1–3 轮通过；通过标准是上面的清单全部满足。
 
 ## 导出后检查（用户要求成片时）
 
-```bash
-npx -y flying-free render <项目目录> --output result.mp4 --json
-```
+- MCP：`render_video({ project, output: "result.mp4" })`
+- CLI：`npx -y flying-free render <项目目录> --output result.mp4 --json`
 
-- [ ] `success` 为 `true`；记下 `width`、`height`、`fps`、`durationMs`、`bytes`、`outputPath`。
+- [ ] 成功返回（CLI `success` 为 `true`）；记下 `width`、`height`、`fps`、`durationMs`、`bytes`、`outputPath`。
 - [ ] `warnings` 为空；非空时先修页面再重新导出。
 - [ ] 成片规格与预期画幅、时长一致。
 - [ ] 向用户报告实测规格与文件路径，并说明可编辑项目在哪里（`page.html` / 项目目录）。
@@ -82,6 +85,6 @@ npx -y flying-free render <项目目录> --output result.mp4 --json
 
 ## 交付前最后一眼
 
-- [ ] 项目目录里 `page.html` 存在且是最新版；`preview.jpg` 是最后一次自检的图。
-- [ ] 没有遗留临时 / 半成品文件（`.export-*.mp4` 等临时文件由 CLI 清理；如果因中断留下了，可以删除）。
+- [ ] 项目目录里 `page.html` 存在且是最新版；`preview.jpg` 是最后一次自检的图（MCP 自检结果里的图片与它一致）。
+- [ ] 没有遗留临时 / 半成品文件（`.export-*.mp4` 等临时文件由 `render` / `render_video` 清理；如果因中断留下了，可以删除）。
 - [ ] 回复里给出：做了什么、画幅与时长、成片路径与规格（如有）、自检看到的最终效果、已知限制（例如无配音 / 数据待核对）。

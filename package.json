@@ -19,6 +19,7 @@
   "files": [
     "bin/",
     "dist/",
+    "skills/",
     "web/dist/"
   ],
   "engines": {
@@ -34,6 +35,7 @@
     "test:web": "vitest run --config web/vitest.config.ts",
     "test:web:watch": "vitest --config web/vitest.config.ts",
     "cli": "node --experimental-strip-types src/agent/cli.ts",
+    "mcp": "node --experimental-strip-types src/mcp/index.ts",
     "server": "node --experimental-strip-types src/server/index.ts",
     "dev:server": "node --experimental-strip-types --watch src/server/index.ts",
     "dev:web": "vite --config web/vite.config.ts",
@@ -87,6 +89,7 @@
     "files": [
       "electron/**/*",
       "src/**/*",
+      "skills/**/*",
       "web/dist/**/*",
       "package.json",
       "!**/*.test.ts",

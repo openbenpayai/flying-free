@@ -164,15 +164,22 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
     touch();
     options.onProgress?.({ phase, done, total, text });
   };
+  // 进入主 try 之前的提前失败也要清掉看门狗：否则 90 秒定时器会拖住长驻进程（如 MCP Server）
+  function bail(error: unknown): never {
+    clearTimeout(idleTimer);
+    throw error;
+  }
 
   let backend = options.backend;
   if (!backend) {
     const result = preflight();
     if (!result.ok || !result.deps) {
-      throw new ExportError(
-        "missing_deps",
-        `导出需要的外部依赖缺失：${result.missing.map((item) => item.name).join("、")}`,
-        result.missing.map((item) => `${item.name}：${item.hint}`).join("\n"),
+      bail(
+        new ExportError(
+          "missing_deps",
+          `导出需要的外部依赖缺失：${result.missing.map((item) => item.name).join("、")}`,
+          result.missing.map((item) => `${item.name}：${item.hint}`).join("\n"),
+        ),
       );
     }
     backend = systemBackend(result.deps, { noSandbox: process.env.FF_CHROME_NO_SANDBOX === "1" });
@@ -181,10 +188,13 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
   const entry = options.entry ?? PAGE_FILE;
   const entryPath = join(options.projectDir, entry);
   if (!existsSync(entryPath)) {
-    throw new ExportError("no_page", `项目里还没有 ${entry}，先让 agent 生成页面再导出。`);
+    bail(new ExportError("no_page", `项目里还没有 ${entry}，先让 agent 生成页面再导出。`));
   }
-  const output = options.output ?? (await defaultVideoFile(options.projectDir));
-  const outputPath = await resolveInside(options.projectDir, output);
+  const { output, outputPath } = await (async (): Promise<{ output: string; outputPath: string }> => {
+    const resolvedOutput = options.output ?? (await defaultVideoFile(options.projectDir));
+    const resolvedPath = await resolveInside(options.projectDir, resolvedOutput);
+    return { output: resolvedOutput, outputPath: resolvedPath };
+  })().catch((error: unknown) => bail(error));
   const url = pathToFileURL(entryPath).href;
 
   report("preflight", 0, 0, "打开页面…");

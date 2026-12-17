@@ -1,16 +1,16 @@
 # 页面协议（page.html）
 
-flying-free 的成品就是一个自包含的 HTML 页面 `<项目目录>/page.html`。截图自检（`inspect`）和视频导出（`render`）走同一条 Chrome 渲染路径，所以页面在自检拼图里什么样，成片就是什么样。
+flying-free 的成品就是一个自包含的 HTML 页面 `<项目目录>/page.html`。截图自检（MCP `preview_sheet` / CLI `inspect`）和视频导出（MCP `render_video` / CLI `render`）走同一条 Chrome 渲染路径，所以页面在自检拼图里什么样，成片就是什么样。
 
 ## 文件与目录
 
 ```text
 <项目目录>/
-├── .project.json     项目元信息（init 写入：id、title、template、canvas）
-├── page.html         页面入口（你写）
+├── .project.json     项目元信息（create_project / init 写入：id、title、template、canvas）
+├── page.html         页面入口（MCP write_page / edit_page 或宿主文件工具写入）
 ├── assets/           图片、音频等本地素材（相对路径引用）
-├── preview.jpg       inspect 产出的自检拼图
-└── <标题>.mp4        render 产出的成片
+├── preview.jpg       preview_sheet / inspect 产出的自检拼图
+└── <标题>.mp4        render_video / render 产出的成片
 ```
 
 - 样式、脚本、SVG、字体全部内联在 `page.html`；图片 / 音频放项目内（如 `assets/`），用相对路径引用。
@@ -102,4 +102,4 @@ window.__ff = {
 </html>
 ```
 
-写完后运行 `npx -y flying-free inspect <项目目录> --json` 并查看生成的拼图。
+写完后用 `preview_sheet`（MCP）或 `npx -y flying-free inspect <项目目录> --json`（CLI）自检并查看生成的拼图。

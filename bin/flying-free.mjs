@@ -56,6 +56,7 @@ const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可
                                          启动交互页面预览（本地静态服务）
   studio <目录> [--port 30140] [--no-open]
                                          在 flying-free 工作台打开项目
+  mcp                                    以 MCP Server（stdio）方式运行，供外部 Agent 调用
 
 子命令参数详情：npx flying-free <子命令> --help
 
@@ -78,25 +79,34 @@ let projectDir;
 let shouldOpen = !process.env.CI;
 const rawArgs = process.argv.slice(2);
 
-const SUBCOMMANDS = new Set(["doctor", "templates", "template", "init", "inspect", "render", "preview", "studio", "help"]);
+const SUBCOMMANDS = new Set(["doctor", "templates", "template", "init", "inspect", "render", "preview", "studio", "mcp", "help"]);
 
 /**
- * 子命令转发到 src/cli（源码仓库）或 dist/cli（npm 发布包）：
+ * 子命令转发到源码或编译产物：
+ * - `mcp` 走 src/mcp/index.ts（发布包 dist/mcp/index.js），stdio 必须保持干净；
+ * - 其余 CLI 子命令走 src/cli/index.ts（发布包 dist/cli/index.js）。
  * 发布包里 Node 不允许剥离 node_modules 下 .ts 的类型，所以发布包用编译产物。
  */
 const runSubcommand = (cliArgs) => {
-  const candidates = [
-    { file: join(packageRoot, "dist", "cli", "index.js"), args: [] },
-    { file: join(packageRoot, "src", "cli", "index.ts"), args: ["--experimental-strip-types"] },
-  ];
+  const isMcp = cliArgs[0] === "mcp";
+  const candidates = isMcp
+    ? [
+        { file: join(packageRoot, "dist", "mcp", "index.js"), args: [] },
+        { file: join(packageRoot, "src", "mcp", "index.ts"), args: ["--experimental-strip-types"] },
+      ]
+    : [
+        { file: join(packageRoot, "dist", "cli", "index.js"), args: [] },
+        { file: join(packageRoot, "src", "cli", "index.ts"), args: ["--experimental-strip-types"] },
+      ];
   const target = candidates.find((candidate) => existsSync(candidate.file));
   if (!target) {
     console.error(
-      "[flying-free] 包不完整：缺少 dist/cli/index.js（发布包）或 src/cli/index.ts（源码仓库）。请重新安装。",
+      `[flying-free] 包不完整：缺少 ${isMcp ? "dist/mcp/index.js（发布包）或 src/mcp/index.ts（源码仓库）" : "dist/cli/index.js（发布包）或 src/cli/index.ts（源码仓库）"}。请重新安装。`,
     );
     process.exit(1);
   }
-  const child = spawn(process.execPath, [...target.args, target.file, ...cliArgs], {
+  const forwarded = isMcp ? cliArgs.slice(1) : cliArgs;
+  const child = spawn(process.execPath, [...target.args, target.file, ...forwarded], {
     cwd: process.cwd(),
     env: process.env,
     stdio: "inherit",
