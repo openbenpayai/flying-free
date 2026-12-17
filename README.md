@@ -10,7 +10,7 @@
 
 ## 60 秒项目介绍视频
 
-https://github.com/user-attachments/assets/05f40359-abe0-48ea-929c-a66bea774869
+https://github.com/user-attachments/assets/3260e520-5cf2-4cfd-b726-3382b2cb3d78
 
 60 秒上手演示（1920×1080，H.264，带中文字幕提示）：先看成品效果，再从首次配置 AI 模型、新建项目并选模板开始，走完需求 → 选稿 → 生成 → 在画布预览里提修改意见 → 选画幅导出成片的完整流程。在 GitHub 上直接点播放，无需下载。
 
