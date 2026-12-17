@@ -1,13 +1,23 @@
 {
   "name": "flying-free",
   "version": "0.1.0",
-  "private": true,
   "description": "flying-free：用自然语言把知识、数据与想法变成可交互、可演示、可传播的可视化作品",
   "license": "MIT",
   "type": "module",
   "main": "electron/main.cjs",
+  "bin": {
+    "flying-free": "bin/flying-free.mjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "web/dist/"
+  ],
   "engines": {
     "node": ">=22.19.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p web/tsconfig.json",
@@ -20,6 +30,8 @@
     "dev:server": "node --experimental-strip-types --watch src/server/index.ts",
     "dev:web": "vite --config web/vite.config.ts",
     "build": "vite build --config web/vite.config.ts",
+    "build:server": "node scripts/build-server.mjs",
+    "prepack": "npm run build && npm run build:server",
     "start": "npm run build && npm run server",
     "electron:dev": "npm run desktop:check && npm run build && electron .",
     "electron:attach": "FLYING_FREE_ELECTRON_DEV_URL=http://127.0.0.1:5173 electron .",

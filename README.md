@@ -60,6 +60,26 @@ https://github.com/user-attachments/assets/05f40359-abe0-48ea-929c-a66bea774869
 
 ## 快速开始
 
+### npx 直接运行（无需克隆仓库）
+
+需要 Node ≥ 22.19。一条命令启动：从 npm 下载包、起本地服务，并自动在浏览器打开带访问令牌的地址（令牌每次启动随机生成；前端读到后存进 localStorage，再从地址栏抹掉）。
+
+```bash
+npx flying-free
+# 或者装成全局命令，之后直接 flying-free
+npm i -g flying-free
+```
+
+常用选项：
+
+```bash
+npx flying-free --port 30141            # 换端口（默认 30140，同环境变量 PORT）
+npx flying-free --no-open               # 只起服务，不自动开浏览器
+npx flying-free --project-dir ~/projects # 预设默认工作目录（同 FLYING_FREE_PROJECT_DIR）
+```
+
+`--help` 查看全部选项与环境变量。导出成片仍依赖本机工具：`ffmpeg`（含 `ffprobe`）与 Chrome / Chromium / Edge 之一（桌面版同样如此）。npx 版跑的是同一个本地服务，与桌面版共用设置和密钥（`~/.flying-free/`）。
+
 ### 桌面版（macOS，Apple Silicon）
 
 打好的安装包是 `release/flying-free-arm64.dmg`（约 120 MB，arm64）。CI 在打 `v*` tag 时自动构建并挂到 GitHub Release；本机也可以直接打：
