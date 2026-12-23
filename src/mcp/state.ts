@@ -676,7 +676,6 @@ export const getProjectResume = async (
   const title = (typeof brief?.title === "string" && brief.title.trim()) || meta.title || projectId;
   const freshness = await readVideoFreshness(projectDir, video);
   const remaining: string[] = [];
-  if (brief?.confirmed !== true) remaining.push("confirm_brief");
   const hasComposition = composition !== null && composition !== undefined;
   if (hasComposition && !compositionBuilt) remaining.push("build_composition");
   if (!hasComposition && pageContent === undefined) remaining.push("write_page");

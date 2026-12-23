@@ -243,7 +243,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 1. check_environment 确认 inspect / render 是否可用；按任务需要调用 list_skills / read_skill 读取创作能力文档（导演与叙事、视觉设计、动态设计、页面协议、动画技术、交互、内容准确性、质量检查等），不必全部读完，也不要为同一规范重复读取原文。
 2. create_project 建项目（ASCII 目录名）。
 3. save_brief 保存最终确认的创作方案（confirmed: true）。需要旁白时先按最终文案用 synth_voice 的 segments 一次批量合成：默认 Edge TTS，先以 rate 0.95、zh-CN-YunxiNeural 避免系统朗读的赶促感；拿到真实 durationMs / startMs 后再写页面。之后简单作品用 write_page 写单文件自包含的 page.html（改稿用 read_page + edit_page）；多幕作品用 manage_scenes 维护 scenes/ 与 composition.json，宿主生成或获取的图片 / 视频 / 音频用 manage_assets.import / import_batch 入库，字幕用 manage_captions，再用 build_composition 组装 page.html，按多画幅响应式规范编写。
-4. preview_sheet 整体截图自检：推荐直接传 preset（standard 为默认档；quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 quality / audit（engineering / layout / timeline / render 四层）、coverage、layoutIssues、audioTracks / missingAudio 与字幕时间；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1 后复检。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图。按档位与问题优先级收敛，通过即交付。
+4. preview_sheet 整体截图自检：推荐直接传 preset（standard 为默认档；quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 summary 的 status / coverage / issues（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ audio（需要完整 quality / audit / layoutIssues / audioTracks 时传 detail: "compact"）与字幕时间；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1 后复检。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图，确认后用 confirm_visual_review 记录视觉验收。按档位与问题优先级收敛，通过即交付。
 5. open_viewer 取得作品页面只读预览与交付链接交给用户；用户在页面里预览、切换比例 / 分辨率、导出 MP4、下载离线 HTML / 作品 ZIP / 源码 ZIP，页面会自动刷新作品、方向、资料与交付文件；修改回到本对话用 Agent 工具完成。
 6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，pass 或无阻塞警告直接交付，不追加分析或抽帧。
 7. 随时用 get_project_state 恢复项目上下文与已确认需求：返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么；list_projects 列出历史项目。
@@ -1182,7 +1182,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
     const projectDir = resolve(baseCwd, projectArg);
     const info = await stat(projectDir).catch(() => undefined);
     if (!info?.isDirectory()) return;
-    await recordToolPerf(projectDir, { tool, durationMs, textChars, images });
+    await withProjectWrite(projectDir, () =>
+      recordToolPerf(projectDir, { tool, durationMs, textChars, images }),
+    );
   };
 
   const toolError = (error: unknown): ToolResult => {    if (error instanceof McpToolError) {
@@ -1651,6 +1653,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         const detail = detailOf(args);
         let inspectArgs: Record<string, unknown> | undefined;
         if (args.inspect !== undefined) {
+          if (write === false) {
+            throw invalidArgs("write: false 只校验时间轴、不写 page.html，不能同时传 inspect；先 write: true 组装后再自检");
+          }
           if (typeof args.inspect !== "object" || args.inspect === null || Array.isArray(args.inspect)) {
             throw invalidArgs("inspect 需要是对象");
           }

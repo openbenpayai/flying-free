@@ -99,7 +99,7 @@ render(0);
 
 - `inspect` / `preview_sheet` 的 `uniform` 采样按成片时长等间隔截 N 帧（1–24，默认 6，含首帧和末帧），拼成一张带时刻标签的图；`scenes` 采样每幕取一个代表画面，`transitions` 采样每个转场边界前后各一帧（上限同为 24 帧，依赖页面 `window.__ff.scenes`）。MCP 需要同轮检查整体与局部时用 `preview_sheet.groups`（最多 8 组）一次打开作品页；每个动作关键点仍集中检查，不为单个元素反复截帧。
 - 短动画至少确认首帧、中段、末帧；分幕长视频优先 `sampling: "scenes"`（六幕以上尤其有用），再按需用 `sampling: "transitions"` 或 `timesMs` 检查转场，确认每一幕都出现过、进度条 / 高亮同步、没有白屏或元素堆叠。`coverage` 里 `omittedScenes` 非空时补查漏掉的幕。
-- 整体检查还会返回 `quality` / `audit`（engineering / layout / timeline / render 四层）与 `layoutIssues`；它们能发现时间轴冲突、缺失音频、文本越界等，但**不判断动画观感与节奏**，仍要实际看图。
+- 整体检查默认返回 summary：`issues` 已汇总四层全部阻塞问题（`status` / `coverage` / `audio` 也在其中）；需要完整 `quality` / `audit`（engineering / layout / timeline / render 四层）与 `layoutIssues` 时传 `detail: "compact"`。它们能发现时间轴冲突、缺失音频、文本越界等，但**不判断动画观感与节奏**，仍要实际看图。
 - 首帧（`t=0.0s`）必须是有意义的初始画面，不要空白、不要停在未触发的隐藏状态。
 - 末帧（最后一帧）应停在完整的结论 / 结果页，而不是动画中间的半透明状态。
 - **真实播放检查**：截图只看单帧，不能证明页面在作品页里能连续播放。交付前在 `open_viewer` 的作品页确认：HTML 预览自动从头播到最后一幕、分镜条高亮与画面同步、拖动进度 / 点击分镜能定位（而不是只停在第一帧）；导出后的 MP4 用同一套控制栏检查章节跳转。

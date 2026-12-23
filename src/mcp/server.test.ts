@@ -1172,7 +1172,7 @@ test("get_project_state resume：精简恢复摘要只来自实际记录，视�
   assert.equal(initial.quality.automatic, "unchecked");
   assert.equal(initial.quality.stale, false);
   assert.deepEqual(initial.visualReview, { confirmed: false });
-  assert.ok(initial.remaining.includes("confirm_brief"));
+  assert.ok(!initial.remaining.includes("confirm_brief"), "brief 可选，remaining 不推确认步骤");
   assert.ok(initial.remaining.includes("write_page"));
 
   await callTool(server, "save_brief", { project: "resume-check", title: "恢复摘要", confirmed: true });
@@ -1334,6 +1334,13 @@ test("build_composition inspect：组装成功后直接返回自检 summary 与�
   // inspect 参数不合法时在组装前拒绝
   const bad = await callTool(server, "build_composition", { project: "combo-check", inspect: { preset: "nope" } });
   assert.equal(bad.isError, true);
+  // write: false 只校验时间轴，不能顺带检查旧页面
+  const dryRun = await callTool(server, "build_composition", {
+    project: "combo-check",
+    write: false,
+    inspect: { preset: "quick" },
+  });
+  assert.equal(dryRun.isError, true);
 
   // 组装失败时只返回工程冲突，不执行自检
   await callTool(server, "create_project", { dir: "fail-combo" });
