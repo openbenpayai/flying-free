@@ -69,6 +69,14 @@ export interface TechnicalCheck {
   checks: TechnicalCheckItem[];
 }
 
+/** 导出分阶段耗时（毫秒）：总耗时 = 各阶段之和的近似值。 */
+export interface ExportTimings {
+  openMs: number;
+  renderMs: number;
+  encodeMs: number;
+  probeMs: number;
+}
+
 export interface ExportResult {
   /** 项目内相对路径 */
   mp4: string;
@@ -81,6 +89,8 @@ export interface ExportResult {
   durationSource: DurationSource;
   warnings: string[];
   elapsedMs: number;
+  /** 分阶段耗时：定位慢在哪一步（打开页面 / 逐帧渲染 / 编码 / 核对） */
+  timings?: ExportTimings;
   /** 导出开始时捕获的完整依赖指纹；成片与质量记录以此关联版本 */
   fingerprint: string;
   /** ffprobe 实测的技术检查：分辨率、帧率、时长与音轨 */
@@ -295,6 +305,7 @@ export interface ExportOptions {
 
 export const exportVideo = async (options: ExportOptions): Promise<ExportResult> => {
   const startedAt = Date.now();
+  const timings: ExportTimings = { openMs: 0, renderMs: 0, encodeMs: 0, probeMs: 0 };
   const fps = options.fps ?? EXPORT_FPS;
   // 在打开页面之前锁定依赖版本：导出期间继续改稿不会污染这份成片的版本关联。
   const projectFingerprint = await calculateProjectFingerprint(options.projectDir);
@@ -421,8 +432,10 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
       };
     }
 
+    timings.openMs = Date.now() - startedAt;
     encoder = backend.encode({ output: temporary, fps, durationMs: plan.durationMs, ...(audio === undefined ? {} : { audio }) });
     stage = "render";
+    const renderStartedAt = Date.now();
     const step = 1000 / fps;
     for (let frame = 0; frame < plan.totalFrames; frame += 1) {
       if (options.signal?.aborted) throw new ExportError("aborted", "导出已取消");
@@ -436,12 +449,17 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
       if (frame < plan.totalFrames - 1) await page.advance(step);
     }
 
+    timings.renderMs = Date.now() - renderStartedAt;
     report("encode", plan.totalFrames, plan.totalFrames, "编码中…");
     stage = "encode";
+    const encodeStartedAt = Date.now();
     await encoder.finish();
+    timings.encodeMs = Date.now() - encodeStartedAt;
     report("probe", 0, 0, "核对成片规格…");
     stage = "probe";
+    const probeStartedAt = Date.now();
     const measured = await backend.probe(temporary);
+    timings.probeMs = Date.now() - probeStartedAt;
     const technicalCheck = buildTechnicalCheck({
       expectedWidth: viewport.width,
       expectedHeight: viewport.height,
@@ -481,6 +499,7 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
       durationSource: plan.source,
       warnings,
       elapsedMs: Date.now() - startedAt,
+      timings,
       fingerprint: projectFingerprint.fingerprint,
       technicalCheck,
     };

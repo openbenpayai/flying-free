@@ -103,6 +103,7 @@ export interface DoctorReport {
   skills: { ok: boolean; count: number; dir: string | null };
   viewer: { ok: boolean; webDist: boolean };
   voice: {
+    /** 能否真的合成并测量旁白时长 */
     ok: boolean;
     defaultEngine: "edge";
     edge: true;
@@ -111,6 +112,10 @@ export interface DoctorReport {
     say: string | null;
     ffmpeg: string | null;
     ffprobe: string | null;
+    /** 不能合成时缺什么、怎么补；能合成时为空 */
+    blockers: string[];
+    /** 推荐怎么配：默认用什么引擎，什么情况下要配密钥 */
+    recommendation: string;
   };
   missing: string[];
   hints: string[];
@@ -164,6 +169,14 @@ export const doctorCommand = async (
     : process.platform === "darwin" && exists("/usr/bin/say")
       ? "/usr/bin/say"
       : null;
+  // 旁白就绪判断：缺什么当场说清楚，不要让 Agent 合成到一半才发现
+  const voiceBlockers: string[] = [];
+  if (deps.ffprobe === undefined) {
+    voiceBlockers.push("缺少 ffprobe：无法测量旁白真实时长（合成后没法按实测排时间轴）。安装 ffmpeg 或用 FF_FFPROBE_PATH 指定。");
+  }
+  if (deps.ffmpeg === undefined) {
+    voiceBlockers.push("缺少 ffmpeg：无法做响度处理与音频转换（可用 normalize: false 规避）。安装 ffmpeg 或用 FF_FFMPEG_PATH 指定。");
+  }
   return {
     success: nodeOk && inspectOk && renderOk && skills.ok,
     platform: `${process.platform}-${process.arch}`,
@@ -173,7 +186,7 @@ export const doctorCommand = async (
     skills,
     viewer: { ok: webDist, webDist },
     voice: {
-      ok: deps.ffmpeg !== undefined && deps.ffprobe !== undefined,
+      ok: voiceBlockers.length === 0,
       defaultEngine: "edge",
       edge: true,
       minimaxConfigured: Boolean(env.MINIMAX_API_KEY?.trim()),
@@ -181,6 +194,11 @@ export const doctorCommand = async (
       say: sayPath,
       ffmpeg: deps.ffmpeg ?? null,
       ffprobe: deps.ffprobe ?? null,
+      blockers: voiceBlockers,
+      recommendation:
+        voiceBlockers.length === 0
+          ? "Edge TTS 免密钥即可用（中文纪录片口吻建议 zh-CN-YunxiNeural）；需要指定音色或更强表现力时再配 MiniMax / 豆包密钥。"
+          : "旁白依赖未就绪：按 blockers 补齐后重试；不想装 ffmpeg 时可关闭响度处理，但没有 ffprobe 无法测量真实时长。",
     },
     missing,
     hints,
@@ -379,6 +397,8 @@ export interface InspectResult {
   audit: QualityAuditSummary;
   bytes: number;
   warnings: string[];
+  /** 本次自检总耗时（毫秒）：用来对照提速效果 */
+  elapsedMs: number;
   /** 结构化问题清单：一次调用就把要修的地方说清楚 */
   issues?: SheetIssue[];
   /** 问题处的原分辨率局部截图 */
@@ -390,6 +410,7 @@ export interface InspectResult {
 }
 
 export const inspectCommand = async (options: InspectOptions): Promise<InspectResult> => {
+  const startedAt = Date.now();
   const projectDir = resolve(options.projectDir);
   const info = await stat(projectDir).catch(() => undefined);
   if (!info?.isDirectory()) {
@@ -667,6 +688,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     audit,
     bytes: first.bytes,
     warnings,
+    elapsedMs: Date.now() - startedAt,
     ...(result.issues === undefined ? {} : { issues: result.issues }),
     ...(result.detailCrops === undefined ? {} : { detailCrops: result.detailCrops }),
     ...(result.preset === undefined ? {} : { preset: result.preset }),
@@ -705,6 +727,8 @@ export interface RenderCommandResult {
   durationSource: ExportResult["durationSource"];
   warnings: string[];
   elapsedMs: number;
+  /** 分阶段耗时：打开页面 / 逐帧渲染 / 编码 / 核对 */
+  timings?: ExportResult["timings"];
   /** 导出开始时捕获的完整依赖指纹 */
   fingerprint?: string;
   /** ffprobe 实测的技术检查：分辨率、帧率、时长与音轨 */
@@ -784,6 +808,7 @@ export const renderCommand = async (options: RenderCommandOptions): Promise<Rend
     durationSource: result.durationSource,
     warnings: result.warnings,
     elapsedMs: result.elapsedMs,
+    ...(result.timings === undefined ? {} : { timings: result.timings }),
     ...(result.fingerprint === undefined ? {} : { fingerprint: result.fingerprint }),
     technicalCheck: result.technicalCheck,
   };

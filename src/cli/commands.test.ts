@@ -629,3 +629,21 @@ test("skills/flying-free：不再出现已废弃的工具名", async () => {
     }
   }
 });
+
+test("doctor：旁白就绪单独判断，缺 ffprobe / ffmpeg 时给出可执行建议", async () => {
+  const root = packageRootOf();
+  // 只放行 chrome：ffmpeg / ffprobe 缺失
+  const exists = (path: string): boolean => path.includes("Chrome") || path.endsWith("/usr/bin/say");
+  const partial = await doctorCommand({ packageRoot: root, env: {}, exists, nodeVersion: "22.22.3" });
+
+  assert.equal(partial.voice.ok, false);
+  assert.equal(partial.voice.blockers.length, 2);
+  assert.match(partial.voice.blockers.join("\n"), /ffprobe/);
+  assert.match(partial.voice.blockers.join("\n"), /ffmpeg/);
+  assert.match(partial.voice.recommendation, /旁白依赖未就绪/);
+
+  const full = await doctorCommand({ packageRoot: root, env: {}, exists: () => true, nodeVersion: "22.22.3" });
+  assert.equal(full.voice.ok, true);
+  assert.deepEqual(full.voice.blockers, []);
+  assert.match(full.voice.recommendation, /Edge TTS 免密钥/);
+});

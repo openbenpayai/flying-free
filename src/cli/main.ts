@@ -376,6 +376,18 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
         `  分层：${layerLine}`,
         "  仍须实际查看拼图，检查构图、节奏、动效观感、声音与内容准确性。",
         `拼图：${result.outputPath}`,
+        `耗时：${(result.elapsedMs / 1000).toFixed(1)} 秒`,
+        ...(result.issues === undefined || result.issues.length === 0
+          ? []
+          : [
+              `问题清单（${result.issues.length} 项）：`,
+              ...result.issues
+                .slice(0, 12)
+                .map(
+                  (issue) =>
+                    `  [${issue.severity}] ${issue.type}${issue.timeMs === undefined ? "" : ` t=${issue.timeMs}ms`}${issue.selector === undefined ? "" : ` ${issue.selector}`}：${issue.message}`,
+                ),
+            ]),
         ...result.warnings.map((warning) => `注意：${warning}`),
       ];
       io.stdout(`${lines.join("\n")}\n`);
