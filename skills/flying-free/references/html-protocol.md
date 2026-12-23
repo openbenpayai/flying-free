@@ -9,6 +9,7 @@
 ├── page.html / brief.json / drafts/          成品页 / 已确认方案 / 方向草稿
 ├── assets/                                   素材；manifest.json 素材清单，narration.json 旁白清单
 ├── composition.json + scenes/<id>.html       多场景工程（可选）
+├── shared/                                   作品级公共资源（可选）：theme.css / motion.js / symbols.svg
 ├── captions/captions.json                    字幕唯一来源（可选）
 ├── preview.jpg / cover.jpg                   自检拼图 / 作品封面
 ├── .ff/                                      质量、导出、备份、版本状态（不要手改）
@@ -36,6 +37,7 @@
 - 场景源码可写 HTML 片段或完整 HTML：`<style>` 自动加 `#ff-scene-<id>` 作用域并重命名 keyframes，`<script>` 用 `window.__ffSceneRoot` 取本幕根节点；素材路径写项目根 `assets/...`（或 `../assets/...`，组装时规范化）。
 - 旁白由 `synth_voice` 写入 `assets/narration.json`（可用 `sceneId` 自动关联场景）；配乐 / 音效路径必须真实存在；字幕在 `captions/captions.json`（`manage_captions` 维护）。`build_composition` 把它们合并进统一时间轴，生成 `#ff-scene-<id>`、`window.__ff.scenes`、`captions`、`meta.audio` 与统一 `seek(ms)`。
 - 改 `scenes/`、`captions/`、`composition.json` 或素材后再 `build_composition`；**不要直接改生成的 `page.html`**（会被覆盖）。
+- 作品级公共资源放 `shared/`，组装时自动内联：`theme.css` 保持全局（不加 `#ff-scene-` 前缀，定义 `:root` 变量与公共类）；`motion.js` 在场景脚本之前执行；`symbols.svg` 的 `<symbol>` / `<defs>` 放进隐藏 SVG 容器，可被各幕 `<use href="#id" />` 引用（外层 `<svg>` 壳会被去掉）。
 - 冲突（缺旁白、`fixed` 溢出、字幕越界、超过 5 分钟等）时不覆盖现有 `page.html`，返回 `conflicts`。结构化修改前自动留存整项目版本；`manage_versions` 可手动快照 / 查看 / 整版恢复 / pin / prune（不含 MP4 与 `.ff` 缓存）。
 
 ## 画幅与交付规格

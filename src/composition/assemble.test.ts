@@ -64,6 +64,62 @@ test("parseSceneHtml：显式 body 外的脚本字符串和 HTML 注释不会破
   assert.match(parsed.scripts[0] ?? "", /<!-- not a comment -->/);
 });
 
+test("作品级公共资源：theme.css 不作用域化、motion.js 在场景脚本前、symbols.svg 去壳放进隐藏 SVG", () => {
+  const composition: Composition = { version: 1, durationMode: "extend", scenes: [], sounds: [] };
+  const timeline: Timeline = {
+    durationMode: "extend",
+    durationMs: 2000,
+    scenes: [
+      {
+        id: "hook",
+        name: "开场",
+        source: "scenes/hook.html",
+        startMs: 0,
+        endMs: 2000,
+        localDurationMs: 2000,
+        plannedDurationMs: 2000,
+        requiredDurationMs: 0,
+        narration: [],
+        previewAtMs: 500,
+        assets: [],
+      },
+    ],
+    voice: [],
+    sounds: [],
+    captions: [],
+    gapMs: 0,
+    conflicts: [],
+  };
+  const html = assemblePageHtml(
+    composition,
+    timeline,
+    new Map([
+      [
+        "hook",
+        '<div class="headline"><svg><use href="#shared-product" /></svg></div><script>window.__ffSceneRoot.__ffSeek = function () {};</script>',
+      ],
+    ]),
+    {
+      shared: {
+        themeCss: ":root { --ink: #080d14; }\n.headline { color: var(--ink); }",
+        motionJs: "window.__ffTestMotion = true;",
+        symbolsSvg:
+          '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="shared-product" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></symbol></svg>',
+      },
+    },
+  );
+
+  assert.match(html, /:root \{ --ink: #080d14; \}/, "主题 CSS 保持全局，不按场景加前缀");
+  assert.doesNotMatch(html, /#ff-scene-hook :root/);
+  const motionAt = html.indexOf("window.__ffTestMotion");
+  const sceneScriptAt = html.indexOf("window.__ffSceneRoot=root");
+  assert.ok(motionAt > 0 && sceneScriptAt > 0 && motionAt < sceneScriptAt, "公共脚本先于场景脚本执行");
+  assert.match(html, /aria-hidden="true" focusable="false" width="0" height="0"/);
+  assert.match(html, /<symbol id="shared-product"/);
+  assert.doesNotMatch(html, /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"><symbol/);
+  assert.match(html, /<use href="#shared-product" \/>/);
+});
+
 test("字幕默认样式：宽度按内容收缩、居中不靠负向位移，长句不会被挤成两行", () => {
   const composition: Composition = { version: 1, durationMode: "extend", scenes: [], sounds: [] };
   const timeline: Timeline = {

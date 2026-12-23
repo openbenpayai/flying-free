@@ -31,6 +31,51 @@ export interface AssembleResult {
   fingerprint?: string;
 }
 
+/** 作品级公共资源：AI 在创作之初为当前作品建立，组装时自动内联，不需每幕重复声明。 */
+export interface SharedResources {
+  /** shared/theme.css：作品级 CSS 变量、字体、公共类（不按场景作用域化） */
+  themeCss?: string;
+  /** shared/motion.js：作品级公共 JS / 缓动函数（在场景脚本之前执行） */
+  motionJs?: string;
+  /** shared/symbols.svg：作品级 SVG symbol 定义，可被各幕 <use href="#id" /> 引用 */
+  symbolsSvg?: string;
+}
+
+export const SHARED_THEME_FILE = "shared/theme.css";
+export const SHARED_MOTION_FILE = "shared/motion.js";
+export const SHARED_SYMBOLS_FILE = "shared/symbols.svg";
+
+const readOptionalText = async (projectDir: string, relativePath: string): Promise<string | undefined> => {
+  const file = join(projectDir, relativePath);
+  if (!existsSync(file)) return undefined;
+  try {
+    const text = await readFile(file, "utf8");
+    return text.trim() === "" ? undefined : text;
+  } catch {
+    return undefined;
+  }
+};
+
+export const readSharedResources = async (projectDir: string): Promise<SharedResources> => {
+  const [themeCss, motionJs, symbolsSvg] = await Promise.all([
+    readOptionalText(projectDir, SHARED_THEME_FILE),
+    readOptionalText(projectDir, SHARED_MOTION_FILE),
+    readOptionalText(projectDir, SHARED_SYMBOLS_FILE),
+  ]);
+  return {
+    ...(themeCss === undefined ? {} : { themeCss }),
+    ...(motionJs === undefined ? {} : { motionJs }),
+    ...(symbolsSvg === undefined ? {} : { symbolsSvg }),
+  };
+};
+
+/** symbols.svg 可以只写 <symbol>/<defs>，也可以带外层 <svg>：统一去掉外层壳再放进隐藏容器。 */
+const symbolsInner = (svg: string): string => {
+  const trimmed = svg.trim();
+  const matched = trimmed.match(/^<svg\b[^>]*>([\s\S]*)<\/svg>\s*$/i);
+  return (matched ? (matched[1] as string) : trimmed).trim();
+};
+
 type HtmlNode = DefaultTreeAdapterMap["node"];
 
 export const parseSceneHtml = (raw: string): { body: string; styles: string[]; scripts: string[] } => {
@@ -285,8 +330,14 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 .ff-scene[hidden] { display: none !important; }
 `;
 
-export const assemblePageHtml = (composition: Composition, timeline: Timeline, sceneSources: Map<string, string>): string => {
+export const assemblePageHtml = (
+  composition: Composition,
+  timeline: Timeline,
+  sceneSources: Map<string, string>,
+  options: { shared?: SharedResources } = {},
+): string => {
   const title = composition.title ?? "flying-free";
+  const shared = options.shared ?? {};
   const sceneCss: string[] = [];
   const sceneSections: string[] = [];
   const sceneScripts: string[] = [];
@@ -346,6 +397,15 @@ export const assemblePageHtml = (composition: Composition, timeline: Timeline, s
         }),
   };
 
+  const themeCss = shared.themeCss === undefined ? "" : `/* shared/theme.css */\n${shared.themeCss}\n`;
+  const motionBlock =
+    shared.motionJs === undefined ? "" : `<script>\n${shared.motionJs}\n</script>\n`;
+  const symbols = shared.symbolsSvg === undefined ? "" : symbolsInner(shared.symbolsSvg);
+  const symbolsBlock =
+    symbols === ""
+      ? ""
+      : `<svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">\n${symbols}\n</svg>\n`;
+
   return `<!doctype html>
 <html lang="zh-CN" data-duration-ms="${timeline.durationMs}">
 <head>
@@ -354,12 +414,12 @@ export const assemblePageHtml = (composition: Composition, timeline: Timeline, s
 <title>${escapeHtmlAttr(title)}</title>
 <style>
 ${BASE_STYLE}
-${sceneCss.join("\n")}
+${themeCss}${sceneCss.join("\n")}
 ${CAPTION_STYLE}
 </style>
 </head>
 <body>
-${sceneSections.join("\n")}
+${symbolsBlock}${sceneSections.join("\n")}
 <div id="ff-captions" hidden><span id="ff-captions-text"></span></div>
 <script>
 window.__ff = {
@@ -374,7 +434,7 @@ window.__ff = {
 window.__ff.scenes = ${escapeScriptJson(scenesMeta)};
 window.__ff.captions = ${escapeScriptJson(timeline.captions)};
 </script>
-${sceneScripts.map((script) => `<script>\n${script}\n</script>`).join("\n")}
+${motionBlock}${sceneScripts.map((script) => `<script>\n${script}\n</script>`).join("\n")}
 <script>
 ${SEEK_SCRIPT}
 </script>
@@ -436,7 +496,8 @@ export const assembleComposition = async (
       warnings,
     };
   }
-  const html = assemblePageHtml(composition, timeline, sources);
+  const shared = await readSharedResources(projectDir);
+  const html = assemblePageHtml(composition, timeline, sources, { shared });
   if (options.write !== false) {
     await atomicWriteFile(join(projectDir, PAGE_FILE), html);
   }
