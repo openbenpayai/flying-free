@@ -64,22 +64,100 @@ const extractMetaSource = (html: string): string | undefined => {
   return undefined;
 };
 
+/** 跳过从 start 开始的字符串 / 模板字面量，返回结束引号之后的位置。 */
+const skipQuoted = (source: string, start: number): number => {
+  const quote = source[start];
+  let index = start + 1;
+  while (index < source.length) {
+    const char = source[index];
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === quote) return index + 1;
+    index += 1;
+  }
+  return source.length;
+};
+
+/**
+ * 读取对象字面量源码中**顶层**属性的值源码。
+ * 只匹配根对象第一层的 key，不会把嵌套对象（例如 audio.voice[].durationMs）里的同名键当成顶层字段。
+ */
+const findTopLevelProperty = (source: string, key: string): string | undefined => {
+  if (source[0] !== "{") return undefined;
+  let index = 1;
+  while (index < source.length) {
+    while (index < source.length && /[\s,]/.test(source[index] as string)) index += 1;
+    if (index >= source.length || source[index] === "}") return undefined;
+    let name: string;
+    const char = source[index] as string;
+    if (char === '"' || char === "'" || char === "`") {
+      const end = skipQuoted(source, index);
+      name = source.slice(index + 1, Math.max(index + 1, end - 1));
+      index = end;
+    } else {
+      const start = index;
+      while (index < source.length && /[A-Za-z0-9_$]/.test(source[index] as string)) index += 1;
+      if (index === start) {
+        index += 1;
+        continue;
+      }
+      name = source.slice(start, index);
+    }
+    while (index < source.length && /\s/.test(source[index] as string)) index += 1;
+    if (source[index] !== ":") {
+      // 不是普通键值对（例如方法简写 / 计算属性）：跳到本层下一个分隔符
+      let depth = 0;
+      while (index < source.length) {
+        const current = source[index] as string;
+        if (current === '"' || current === "'" || current === "`") {
+          index = skipQuoted(source, index);
+          continue;
+        }
+        if (current === "{" || current === "[" || current === "(") depth += 1;
+        else if (current === "}" || current === "]" || current === ")") {
+          if (depth === 0) break;
+          depth -= 1;
+        } else if (current === "," && depth === 0) break;
+        index += 1;
+      }
+      continue;
+    }
+    index += 1;
+    while (index < source.length && /\s/.test(source[index] as string)) index += 1;
+    const valueStart = index;
+    let depth = 0;
+    while (index < source.length) {
+      const current = source[index] as string;
+      if (current === '"' || current === "'" || current === "`") {
+        index = skipQuoted(source, index);
+        continue;
+      }
+      if (current === "{" || current === "[" || current === "(") depth += 1;
+      else if (current === "}" || current === "]" || current === ")") {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if (current === "," && depth === 0) break;
+      index += 1;
+    }
+    if (name === key) return source.slice(valueStart, index).trim();
+  }
+  return undefined;
+};
+
 const extractAudioSection = (metaSource: string): string => {
-  const match = /\b["']?audio["']?\s*:\s*\{/.exec(metaSource);
-  if (!match) return "";
-  const braceStart = metaSource.indexOf("{", match.index);
-  if (braceStart < 0) return "";
-  const braceEnd = matchingBrace(metaSource, braceStart);
-  return braceEnd < 0 ? metaSource.slice(braceStart) : metaSource.slice(braceStart, braceEnd + 1);
+  const value = findTopLevelProperty(metaSource, "audio");
+  return value !== undefined && value.startsWith("{") ? value : "";
 };
 
 export const readStaticPageInfo = (html: string): StaticPageInfo => {
   const metaSource = extractMetaSource(html);
   let durationMs: number | undefined;
   if (metaSource !== undefined) {
-    const explicit = /\b["']?durationMs["']?\s*:\s*(\d+)\b/.exec(metaSource);
-    if (explicit) {
-      const value = Number(explicit[1]);
+    const explicit = findTopLevelProperty(metaSource, "durationMs");
+    if (explicit !== undefined && /^\d+$/.test(explicit)) {
+      const value = Number(explicit);
       if (Number.isSafeInteger(value) && value > 0) durationMs = value;
     }
   }

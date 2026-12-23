@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { inspectCommand, renderCommand, type InspectResult } from "./commands.ts";
+import { readStaticPageInfo } from "./page-static.ts";
 import { buildCommand, checkCommand, lintCommand, timelineCommand } from "./static.ts";
 import { summarizeQualityIssues } from "./summary.ts";
 import type { SheetOptions, SheetResult } from "../render/sheet.ts";
@@ -72,6 +73,25 @@ const fakeSheet = async (over: Partial<SheetResult> = {}): Promise<SheetResult> 
 
 const fakeInspectResult = async (projectDir: string, options: Partial<Parameters<typeof inspectCommand>[0]> = {}): Promise<InspectResult> =>
   await inspectCommand({ projectDir, frames: 3, runSheet: () => fakeSheet(), ...options });
+
+test("readStaticPageInfo：只读取 meta 顶层 durationMs，不会把音频时长当成作品时长", () => {
+  const audioFirst = readStaticPageInfo(
+    `<!doctype html><html><body><script>window.__ff = { meta: { audio: { voice: [{ id: "v1", path: "assets/voice.mp3", durationMs: 1200 }] }, durationMs: 4200 } };</script></body></html>`,
+  );
+  assert.equal(audioFirst.durationMs, 4200);
+  assert.deepEqual(audioFirst.audioPaths, ["assets/voice.mp3"]);
+
+  const audioOnly = readStaticPageInfo(
+    `<!doctype html><html><body><script>window.__ff = { meta: { audio: { voice: [{ id: "v1", path: "assets/voice.mp3", durationMs: 1200 }] } } };</script></body></html>`,
+  );
+  assert.equal(audioOnly.durationMs, undefined, "音频时长不能冒充作品时长");
+  assert.deepEqual(audioOnly.audioPaths, ["assets/voice.mp3"]);
+
+  const attrOnly = readStaticPageInfo(
+    `<!doctype html><html data-duration-ms="5000"><body><script>window.__ff = { meta: { audio: { voice: [{ path: "assets/voice.mp3", durationMs: 900 }] } } };</script></body></html>`,
+  );
+  assert.equal(attrOnly.durationMs, 5000, "meta 里只有音频时长时回退到 data-duration-ms");
+});
 
 test("lint：单页静态检查发现音频引用与字幕越界，不修改任何工程文件", async () => {
   const dir = await tmp("ff-lint-page-");
