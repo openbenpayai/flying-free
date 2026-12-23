@@ -79,3 +79,25 @@ test("只备份自检通过的有效页面；有页面错误或拦截请求的�
   assert.equal(restored?.content.toString("utf8"), v1);
   assert.equal(restored?.previousPreserved, false);
 });
+
+test("依赖指纹：自检产物（拼图 / 局部截图 / 封面）不改变指纹，作品内容改变才变", async () => {
+  const { calculateProjectFingerprint } = await import("./fingerprint.ts");
+  const dir = await mkdtemp(join(tmpdir(), "ff-fingerprint-"));
+  await writeFile(join(dir, "page.html"), "<!doctype html>");
+  await mkdir(join(dir, "assets"), { recursive: true });
+  await writeFile(join(dir, "assets", "voice.mp3"), "voice");
+
+  const before = await calculateProjectFingerprint(dir);
+
+  // 自检产物全部写一遍：指纹必须不变，否则刚导出的成片会被误标过期
+  for (const name of ["preview.jpg", "preview-detail.jpg", "preview-crop-1.jpg", "cover.jpg"]) {
+    await writeFile(join(dir, name), "jpeg");
+  }
+  const afterPreview = await calculateProjectFingerprint(dir);
+  assert.equal(afterPreview.fingerprint, before.fingerprint, "自检产物不参与依赖指纹");
+
+  // 作品内容变了才算变
+  await writeFile(join(dir, "page.html"), "<!doctype html><h1>改过</h1>");
+  const afterEdit = await calculateProjectFingerprint(dir);
+  assert.notEqual(afterEdit.fingerprint, before.fingerprint, "改页面要改变指纹");
+});

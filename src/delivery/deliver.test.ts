@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { buildStandaloneHtml } from "./deliver.ts";
+import { buildSourceZip, buildStandaloneHtml } from "./deliver.ts";
 
 const project = async (files: Record<string, string | Buffer>): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "ff-deliver-"));
@@ -52,4 +52,26 @@ window.__ff = {
   assert.ok(result.skipped.includes("assets/missing.ogg"));
   assert.equal(result.html.split('data-ff-player="1"').length - 1, 1, "下载 HTML 也注入一次播放运行时");
   assert.deepEqual((await readdir(dir)).sort(), ["assets", "page.html"], "只读，不在项目里写文件");
+});
+
+test("源码 ZIP：自检产物（拼图 / 局部截图 / 封面）不进包，作品内容照常打包", async () => {
+  const dir = await project({
+    "page.html": "<!doctype html>",
+    "brief.json": "{}",
+    "assets/voice.mp3": "voice",
+    "preview.jpg": "sheet",
+    "preview-detail.jpg": "detail",
+    "preview-crop-1.jpg": "crop",
+    "preview-crop-2.jpg": "crop",
+    "preview-transition.jpg": "group",
+    "cover.jpg": "cover",
+  });
+
+  const { files } = await buildSourceZip(dir);
+
+  for (const name of ["preview.jpg", "preview-detail.jpg", "preview-crop-1.jpg", "preview-crop-2.jpg", "preview-transition.jpg", "cover.jpg"]) {
+    assert.ok(!files.includes(name), `${name} 是自检产物，不该进源码包`);
+  }
+  assert.ok(files.includes("page.html"));
+  assert.ok(files.includes("assets/voice.mp3"));
 });

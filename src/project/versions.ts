@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWriteFile, atomicWriteJson } from "../shared/fs.ts";
+import { isPreviewArtifact } from "../artifacts.ts";
 import { calculateProjectFingerprint, listFingerprintFiles } from "./fingerprint.ts";
 
 export const VERSIONS_DIR = join(".ff", "versions");
@@ -107,13 +108,7 @@ const writeIndex = (projectDir: string, versions: ProjectVersion[]): Promise<voi
 
 const sourceFilesOf = async (projectDir: string): Promise<string[]> => {
   const { files } = await listFingerprintFiles(projectDir);
-  const visible = files.filter(
-    (file) =>
-      !file.toLowerCase().endsWith(".zip") &&
-      file !== "preview.jpg" &&
-      file !== "preview-detail.jpg" &&
-      file !== "cover.jpg",
-  );
+  const visible = files.filter((file) => !file.toLowerCase().endsWith(".zip") && !isPreviewArtifact(file));
   if (
     !visible.includes(".project.json") &&
     (await stat(join(projectDir, ".project.json")).catch(() => undefined))?.isFile() === true

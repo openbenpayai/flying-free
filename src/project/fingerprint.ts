@@ -7,9 +7,9 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
+import { isPreviewArtifact } from "../artifacts.ts";
 
 const SKIP_DIRS = new Set([".ff", ".git", "node_modules"]);
-const SKIP_ROOT_FILES = new Set(["preview.jpg", "preview-detail.jpg", "cover.jpg"]);
 const SKIP_EXTENSIONS = new Set([".mp4", ".mov", ".m4v", ".webm", ".tmp", ".log"]);
 const MAX_FILES = 5000;
 const MAX_FILE_BYTES = 512 * 1024 * 1024;
@@ -28,7 +28,7 @@ const skipPath = (relativePath: string, root = false): boolean => {
   if (parts.some((part) => part.startsWith(".") && part !== ".")) return true;
   if (parts.some((part) => SKIP_DIRS.has(part))) return true;
   const name = parts[parts.length - 1] ?? "";
-  if (root && SKIP_ROOT_FILES.has(name)) return true;
+  if (root && isPreviewArtifact(name)) return true;
   if (name.startsWith(".ff-") || name.includes(".tmp-")) return true;
   return SKIP_EXTENSIONS.has(extname(name).toLowerCase());
 };

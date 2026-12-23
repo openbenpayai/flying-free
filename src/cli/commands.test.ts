@@ -3,7 +3,7 @@
  * 截图与导出都注入假实现，不起 Chrome / ffmpeg。
  */
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -721,6 +721,40 @@ test("inspect：局部截图写成项目内文件，JSON 里只留路径与字�
   assert.ok(!serialized.includes("type\":\"Buffer"), "JSON 里不能出现 Buffer 序列化对象");
   assert.ok(serialized.length < 20_000, `JSON 体积要小（实际 ${serialized.length} 字节）`);
   assert.equal(result.issues?.[0]?.cropIndex, 0, "问题要带局部截图序号");
+});
+
+test("inspect：局部截图落盘失败时撤掉对应 cropIndex，编号不会指错图；上一轮多余截图会被清掉", async () => {
+  const dir = await tempDir("ff-cli-crop-align-");
+  // 上一轮留下 3 张，这次只出 2 张：第 3 张要清掉
+  for (const name of ["preview-crop-1.jpg", "preview-crop-3.jpg"]) {
+    await writeFile(join(dir, name), "stale");
+  }
+  // 第 2 张写不进去（同名目录占位）
+  await mkdir(join(dir, "preview-crop-2.jpg"), { recursive: true });
+
+  const result = await inspectCommand({
+    projectDir: dir,
+    preset: "refine",
+    runSheet: async () =>
+      sheetResult({
+        preset: "refine",
+        issues: [
+          { type: "caption_orphan", severity: "P1", message: "a", timeMs: 100, selector: "#a", cropIndex: 0 },
+          { type: "caption_orphan", severity: "P1", message: "b", timeMs: 200, selector: "#b", cropIndex: 1 },
+        ],
+        detailCrops: [
+          { timeMs: 100, selector: "#a", clip: { x: 0, y: 0, width: 40, height: 20 }, image: Buffer.from("crop-a") },
+          { timeMs: 200, selector: "#b", clip: { x: 0, y: 0, width: 40, height: 20 }, image: Buffer.from("crop-b") },
+        ],
+      }),
+  });
+
+  assert.equal(result.detailCrops?.length, 1, "只有成功落盘的那张进结果");
+  assert.equal(result.detailCrops?.[0]?.cropIndex, 0);
+  assert.equal(result.issues?.[0]?.cropIndex, 0, "写成功的问题保留序号");
+  assert.equal(result.issues?.[1]?.cropIndex, undefined, "写失败的问题不能再指向一张不存在的图");
+  assert.equal(await readFile(join(dir, "preview-crop-1.jpg"), "utf8"), "crop-a");
+  await assert.rejects(readFile(join(dir, "preview-crop-3.jpg"), "utf8"), "上一轮多余的局部截图要清掉");
 });
 
 test("inspect：preset 与 sampling / timesMs / groups 互斥，在截图前就报错", async () => {

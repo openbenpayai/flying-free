@@ -1987,20 +1987,29 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             }
           }),
         );
-        const describedCrops = crops.map((crop, index) => ({
+        // 只有真的读到了图片才继续保留 cropIndex：否则编号会指向一张没有返回的图
+        const readableCrops = crops.filter((_, index) => cropImages[index] !== undefined);
+        const readableCropIndexes = new Set(readableCrops.map((crop) => crop.cropIndex));
+        const describedCrops = readableCrops.map((crop) => ({
           timeMs: crop.timeMs,
           selector: crop.selector,
           ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
           clip: crop.clip,
           bytes: crop.bytes,
+          cropIndex: crop.cropIndex,
           output: crop.output,
           outputPath: crop.outputPath,
-          ...(cropImages[index] === undefined ? {} : {}),
         }));
+        const reportedIssues = result.issues?.map((issue) => {
+          if (issue.cropIndex === undefined || readableCropIndexes.has(issue.cropIndex)) return issue;
+          const { cropIndex: _dropped, ...rest } = issue;
+          return rest;
+        });
         const payload =
           detail === "full"
             ? {
                 ...result,
+                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
                 ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
                 image: withImage(images[0]?.length ?? result.bytes),
                 ...(previewUrl === undefined ? {} : { previewUrl }),
@@ -2025,7 +2034,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 ...(result.preset === undefined ? {} : { preset: result.preset }),
                 ...(result.include === undefined ? {} : { include: result.include }),
                 ...(result.presetNotes === undefined ? {} : { presetNotes: result.presetNotes }),
-                ...(result.issues === undefined ? {} : { issues: result.issues }),
+                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
                 ...(describedCrops.length === 0 ? {} : { detailCrops: describedCrops }),
                 audioTracks: result.audioTracks,
                 missingAudio: result.missingAudio,

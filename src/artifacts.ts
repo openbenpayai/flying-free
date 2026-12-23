@@ -10,6 +10,26 @@ import { join } from "node:path";
 
 export const PAGE_FILE = "page.html";
 
+/** 自检产出的预览图：拼图、定点拼图、问题处局部截图与作品封面。 */
+export const COVER_IMAGE = "cover.jpg";
+export const PREVIEW_IMAGE = "preview.jpg";
+export const PREVIEW_DETAIL_IMAGE = "preview-detail.jpg";
+
+/**
+ * 自检预览图（项目根目录）：`preview.jpg`、`preview-detail.jpg`、`preview-crop-<n>.jpg`、`cover.jpg`。
+ *
+ * 它们是工具产物，不是作品内容：不参与依赖指纹（否则一次自检就会把刚导出的成片标成过期）、
+ * 不进版本快照、也不进交付 ZIP。
+ */
+export const isPreviewArtifact = (name: string): boolean =>
+  name === COVER_IMAGE ||
+  name === PREVIEW_IMAGE ||
+  name === PREVIEW_DETAIL_IMAGE ||
+  /^preview-crop-\d+\.jpg$/.test(name) ||
+  // 多组自检生成的 preview-<组名>.jpg / preview-detail-<组名>.jpg（组名由工具按分组名生成）
+  /^preview-(?!crop-)[A-Za-z0-9_-]+\.jpg$/.test(name) ||
+  /^preview-detail-[A-Za-z0-9_-]+\.jpg$/.test(name);
+
 /** 没有可用标题时的成片名（不含扩展名）。 */
 export const FALLBACK_VIDEO_TITLE = "成片";
 /** 文件名主干最多保留多少个字符：太长的用户原话截断，免得超出常见文件系统 255 字节上限。 */

@@ -7,7 +7,7 @@
  * - 每个函数返回可 JSON 序列化的结果对象，打印与退出码交给 `main.ts`。
  */
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadGuides, type Guide } from "../skills/index.ts";
@@ -31,6 +31,7 @@ import {
   previewSheet,
   SHEET_DEFAULT_FRAMES,
   SHEET_MAX_FRAMES,
+  SHEET_MAX_CROPS,
   SHEET_MAX_GROUPS,
   SHEET_SAMPLINGS,
   type SheetAudioTrack,
@@ -377,6 +378,8 @@ export interface InspectDetailCrop {
   selector: string;
   sceneId?: string;
   clip: { x: number; y: number; width: number; height: number };
+  /** 该截图在本次自检里的原始序号（0 开始）；issues[].cropIndex 指的就是它 */
+  cropIndex: number;
   /** 项目内相对路径，例如 preview-crop-1.jpg */
   output: string;
   outputPath: string;
@@ -693,6 +696,8 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
 
   // 问题处的局部截图：写成文件，JSON 里只留路径与字节数（二进制不进 JSON）
   const detailCrops: InspectDetailCrop[] = [];
+  // 文件名按原始序号走：某张写失败也不会让后面所有图的序号前移，cropIndex 才不会指错图
+  const writtenCropIndexes = new Set<number>();
   if (result.detailCrops !== undefined) {
     for (let index = 0; index < result.detailCrops.length; index += 1) {
       const crop = result.detailCrops[index] as SheetDetailCrop;
@@ -700,20 +705,37 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
       try {
         const outputPath = await resolveInside(projectDir, output);
         await writeFile(outputPath, crop.image);
+        writtenCropIndexes.add(index);
         detailCrops.push({
           timeMs: crop.timeMs,
           selector: crop.selector,
           ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
           clip: crop.clip,
+          cropIndex: index,
           output,
           outputPath,
           bytes: crop.image.length,
         });
       } catch {
-        // 单张局部截图写失败不影响整次自检；问题清单里仍保留 cropIndex 之外的定位信息
+        // 单张局部截图写失败不影响整次自检；问题清单里的 cropIndex 仍指向原始序号
       }
     }
   }
+  // 上一轮自检可能留下更多局部截图（这次只出 1 张、上次出 3 张）：多出来的要清掉，免得看到过期图
+  if (result.detailCrops !== undefined) {
+    for (let index = result.detailCrops.length; index < SHEET_MAX_CROPS; index += 1) {
+      const stale = await resolveInside(projectDir, `preview-crop-${index + 1}.jpg`).catch(() => undefined);
+      if (stale === undefined || !existsSync(stale)) continue;
+      await rm(stale, { force: true }).catch(() => undefined);
+    }
+  }
+  // 没能落盘的局部截图，其 cropIndex 要撤掉，否则模型会去找一张不存在的图
+  const issues = result.issues?.map((issue) => {
+    if (issue.cropIndex === undefined) return issue;
+    if (writtenCropIndexes.has(issue.cropIndex)) return issue;
+    const { cropIndex: _dropped, ...rest } = issue;
+    return rest;
+  });
 
   // 作品封面：只对正式页面（page.html）写 cover.jpg，草稿自检不覆盖正式作品封面
   let cover: string | undefined;
@@ -766,7 +788,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     bytes: first.bytes,
     warnings,
     elapsedMs: Date.now() - startedAt,
-    ...(result.issues === undefined ? {} : { issues: result.issues }),
+    ...(issues === undefined ? {} : { issues }),
     ...(detailCrops.length === 0 ? {} : { detailCrops }),
     ...(result.preset === undefined ? {} : { preset: result.preset }),
     ...(result.include === undefined ? {} : { include: result.include }),

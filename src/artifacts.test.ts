@@ -7,7 +7,7 @@ import { mkdtemp, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { defaultVideoFile, findVideoFile, videoFileName, videoTitleOf } from "./artifacts.ts";
+import { defaultVideoFile, findVideoFile, isPreviewArtifact, videoFileName, videoTitleOf } from "./artifacts.ts";
 
 const tempDir = (): Promise<string> => mkdtemp(join(tmpdir(), "ff-artifacts-"));
 
@@ -53,4 +53,21 @@ test("findVideoFile：根目录 mp4 里取最新的；隐藏 / 临时文件不�
   const later = new Date(Date.now() + 60_000);
   await utimes(join(dir, "年度报告.mp4"), later, later);
   assert.equal(await findVideoFile(dir), "年度报告.mp4");
+});
+
+test("isPreviewArtifact：自检产物（拼图 / 定点 / 局部截图 / 封面）不算作品内容", () => {
+  for (const name of [
+    "preview.jpg",
+    "preview-detail.jpg",
+    "preview-crop-1.jpg",
+    "preview-crop-12.jpg",
+    "preview-group-2.jpg",
+    "preview-detail-same-3.jpg",
+    "cover.jpg",
+  ]) {
+    assert.equal(isPreviewArtifact(name), true, `${name} 应视为自检产物`);
+  }
+  for (const name of ["page.html", "brief.json", "assets/voice.mp3", "preview-crop-x.jpg", "preview.jpg.bak"]) {
+    assert.equal(isPreviewArtifact(name), false, `${name} 不应被视为自检产物`);
+  }
 });

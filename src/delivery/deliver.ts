@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { PAGE_FILE } from "../artifacts.ts";
+import { isPreviewArtifact, PAGE_FILE } from "../artifacts.ts";
 import { resolveInside } from "../shared/path-guard.ts";
 import { injectPlayerRuntime } from "../viewer/player-runtime.ts";
 import { createZip, type ZipEntry } from "./zip.ts";
@@ -171,7 +171,6 @@ export const buildStandaloneHtml = async (projectDir: string): Promise<Standalon
 
 const SKIP_DIRS = new Set([".ff", ".git", "node_modules"]);
 const SKIP_SUFFIXES = [".mp4", ".mov", ".m4v", ".webm", ".zip"];
-const SKIP_ROOT = new Set([PAGE_FILE, "preview.jpg", "preview-detail.jpg", "cover.jpg"]);
 
 const walk = async (projectDir: string, relativeDir: string, filter: (path: string) => boolean): Promise<string[]> => {
   const { readdir } = await import("node:fs/promises");
@@ -214,7 +213,7 @@ export const buildSourceZip = async (projectDir: string): Promise<{ buffer: Buff
     projectDir,
     "",
     (relative) =>
-      !SKIP_ROOT.has(relative) &&
+      !isPreviewArtifact(relative) &&
       !SKIP_SUFFIXES.some((suffix) => relative.toLowerCase().endsWith(suffix)) &&
       !relative.endsWith(".log") &&
       !relative.endsWith(".tmp"),
