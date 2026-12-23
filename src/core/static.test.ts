@@ -389,6 +389,35 @@ test("check：默认 standard 一次调用完成静态 + 运行时检查，返�
   await assert.rejects(() => checkCommand({ projectDir: dir, preset: "nope" }), /--preset/);
 });
 
+test("check：--entry 草稿只静态检查草稿入口，不因 page.html 缺失或失效误判", async () => {
+  const dir = await tmp("ff-check-entry-");
+  await writeFiles(dir, {
+    ".project.json": JSON.stringify({ id: "draft-check", title: "草稿", createdAt: 1, updatedAt: 1 }),
+    "drafts/A.html": '<!doctype html><html data-duration-ms="4000"><body><h1>draft A</h1></body></html>',
+    "page.html": `<!doctype html><html data-duration-ms="5000"><body>
+      <script>window.__ff = { meta: { durationMs: 5000, audio: { voice: [{ id: "v1", path: "assets/missing.mp3", startMs: 0 }] } } };</script>
+    </body></html>`,
+  });
+  const result = await checkCommand({
+    projectDir: dir,
+    entry: "drafts/A.html",
+    runInspect: async (options) =>
+      await inspectCommand({
+        ...options,
+        runSheet: () => fakeSheet({ entry: options.entry ?? "page.html", durationMs: 4000 }),
+      }),
+  });
+  assert.equal(result.entry, "drafts/A.html");
+  assert.equal(result.status, "pass");
+  assert.equal(result.ok, true);
+  assert.equal(result.issueCount, 0, "不能把 page.html 的音频缺失算到草稿检查上");
+
+  const lint = await lintCommand({ projectDir: dir, entry: "drafts/A.html" });
+  assert.equal(lint.ok, true);
+  assert.equal(lint.page, "drafts/A.html");
+  assert.equal(lint.mode, "page");
+});
+
 test("check：合并静态 lint 问题且不重复（项目配置损坏时 check 也能报出）", async () => {
   const dir = await tmp("ff-check-static-merge-");
   await writeFiles(dir, {

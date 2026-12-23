@@ -98,8 +98,9 @@ const COMMAND_HELP: Record<string, string> = {
   init: `用法：npx -y flying-free init <目录> [--canvas 16:9|9:16|1:1|4:5] [--title <标题>] [--json]
 初始化项目目录并写入 .project.json（项目元信息）。目录名即项目 id：需以字母数字开头，只含字母数字 . _ -。
 目录已存在时只更新传入的字段，不覆盖已有页面和素材。`,
-  lint: `用法：npx -y flying-free lint [目录] [--detail summary|full] [--json]
+  lint: `用法：npx -y flying-free lint [目录] [--detail summary|full] [--entry page.html] [--json]
 静态检查工程配置、composition / 场景源码、素材清单、音频引用与时间轴冲突；不启动 Chrome，不写入任何工程文件。
+--entry 指定静态检查的入口页面（默认 page.html）；草稿检查可传 drafts/A.html。
 默认返回摘要（status / 计数 / 精简 issues）；--detail full 附带完整 QualityIssue 与 timeline。存在阻塞错误时退出码 1，普通警告不阻塞。`,
   timeline: `用法：npx -y flying-free timeline [目录] [--detail summary|full] [--json]
 只读分析多场景工程时间轴：各幕起止与时长、旁白 / 配乐 / 音效轨道、字幕与冲突。
@@ -716,7 +717,7 @@ const lintText = (result: LintResult): string => {
 };
 
 const runLint = async (rest: readonly string[], io: CliIo): Promise<number> => {
-  const args = parseArgv(rest, { value: ["detail"], boolean: ["json", "help"], aliases: { j: "json", h: "help" } });
+  const args = parseArgv(rest, { value: ["detail", "entry"], boolean: ["json", "help"], aliases: { j: "json", h: "help" } });
   const json = args.flags.json === true;
   try {
     if (wantsHelp(args)) {
@@ -726,7 +727,11 @@ const runLint = async (rest: readonly string[], io: CliIo): Promise<number> => {
     assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
     const detail = parseDetailOption(args.values.detail) ?? "summary";
     const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
-    const result = await lintCommand({ projectDir, detail });
+    const result = await lintCommand({
+      projectDir,
+      detail,
+      ...(args.values.entry === undefined ? {} : { entry: args.values.entry }),
+    });
     if (json) emitJson(io, result);
     else io.stdout(lintText(result));
     return result.ok ? 0 : 1;

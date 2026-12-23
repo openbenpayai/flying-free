@@ -131,6 +131,8 @@ const isFileInside = async (projectDir: string, relativePath: string): Promise<"
 export interface LintOptions {
   projectDir: string;
   detail?: CommandDetail;
+  /** 入口页面（项目内相对路径），默认 page.html；草稿自检可传 drafts/A.html */
+  entry?: string;
 }
 
 export interface LintResult {
@@ -204,7 +206,16 @@ export const lintCommand = async (options: LintOptions): Promise<LintResult> => 
   const issues: QualityIssue[] = [...engineering.issues];
   const timeline = engineering.timeline;
   const compositionExists = engineering.compositionExists;
-  const pagePath = join(projectDir, PAGE_FILE);
+  const entry = (options.entry ?? PAGE_FILE).replaceAll("\\", "/").replace(/^\.\//, "");
+  let pagePath: string;
+  try {
+    pagePath = await resolveInside(projectDir, entry);
+  } catch (error) {
+    throw new CliError(errorMessage(error), {
+      code: "invalid_entry",
+      hint: "entry 必须是项目目录内的相对路径，例如 page.html 或 drafts/A.html",
+    });
+  }
   const pageExists = existsSync(pagePath);
   const pageHtml = pageExists ? await readFile(pagePath, "utf8").catch(() => undefined) : undefined;
 
@@ -217,8 +228,8 @@ export const lintCommand = async (options: LintOptions): Promise<LintResult> => 
       check: "project-config",
       code: "no_page",
       severity: "error",
-      message: `项目里既没有 ${PAGE_FILE} 也没有 composition.json；先写出页面或建立多场景工程`,
-      path: PAGE_FILE,
+      message: `项目里既没有 ${entry} 也没有 composition.json；先写出页面或建立多场景工程`,
+      path: entry,
     });
   }
 
@@ -328,7 +339,7 @@ export const lintCommand = async (options: LintOptions): Promise<LintResult> => 
     project: basename(projectDir),
     dir: projectDir,
     mode: compositionExists ? ("composition" as const) : pageExists ? ("page" as const) : ("empty" as const),
-    page: pageExists ? PAGE_FILE : null,
+    page: pageExists ? entry : null,
     pageExists,
     compositionExists,
     errorCount,
@@ -620,12 +631,13 @@ export const checkCommand = async (options: CheckCommandOptions): Promise<CheckC
   }
   const preset: SheetPreset = presetValue;
   const runInspect = options.runInspect ?? inspectCommand;
+  const entry = options.entry ?? PAGE_FILE;
   // 静态检查（配置 / 素材 / 音频引用 / 时间轴 / 字幕）不启动 Chrome；与运行时审计合并去重
-  const staticCheck = await lintCommand({ projectDir, detail: "full" });
+  const staticCheck = await lintCommand({ projectDir, detail: "full", entry });
   const result = await runInspect({
     projectDir,
     preset,
-    ...(options.entry === undefined ? {} : { entry: options.entry }),
+    entry,
     ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
   });
   const mergedQuality = mergeQualityReportIssues(result.quality, staticCheck.issues as QualityIssue[]);
