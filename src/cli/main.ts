@@ -379,18 +379,50 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
         `  分层：${layerLine}`,
         "  仍须实际查看拼图，检查构图、节奏、动效观感、声音与内容准确性。",
         `拼图：${result.outputPath}`,
-        `耗时：${(result.elapsedMs / 1000).toFixed(1)} 秒`,
-        ...(result.issues === undefined || result.issues.length === 0
+        ...(result.detailCrops === undefined || result.detailCrops.length === 0
           ? []
           : [
-              `问题清单（${result.issues.length} 项）：`,
-              ...result.issues
-                .slice(0, 12)
-                .map(
-                  (issue) =>
-                    `  [${issue.severity}] ${issue.type}${issue.timeMs === undefined ? "" : ` t=${issue.timeMs}ms`}${issue.selector === undefined ? "" : ` ${issue.selector}`}：${issue.message}`,
-                ),
+              `问题处局部截图（${result.detailCrops.length} 张）：`,
+              ...result.detailCrops.map(
+                (crop) =>
+                  `  ${crop.output} ${crop.clip.width}×${crop.clip.height} t=${crop.timeMs}ms ${crop.selector}`,
+              ),
             ]),
+        ...(result.presetNotes === undefined || result.presetNotes.length === 0
+          ? []
+          : result.presetNotes.map((note) => `预设降级：${note}`)),
+        `耗时：${(result.elapsedMs / 1000).toFixed(1)} 秒${
+          result.timings === undefined
+            ? ""
+            : `（打开页面 ${(result.timings.openMs / 1000).toFixed(1)}s · 审计 ${(result.timings.auditMs / 1000).toFixed(1)}s · 截帧 ${(result.timings.shotsMs / 1000).toFixed(1)}s · 局部 ${(result.timings.cropsMs / 1000).toFixed(1)}s · 拼图 ${(result.timings.sheetsMs / 1000).toFixed(1)}s）`
+        }`,
+        ...(result.issues === undefined || result.issues.length === 0
+          ? []
+          : (() => {
+              // 同一处问题会在每一帧重复报（静态排版问题尤其明显），文本里按类型 + 位置折叠并标注影响帧数
+              const grouped = new Map<string, { issue: (typeof result.issues)[number]; times: number[] }>();
+              for (const issue of result.issues) {
+                const key = `${issue.type}\u0000${issue.selector ?? ""}\u0000${issue.text ?? ""}\u0000${issue.message}`;
+                const entry = grouped.get(key);
+                if (entry === undefined) {
+                  grouped.set(key, { issue, times: issue.timeMs === undefined ? [] : [issue.timeMs] });
+                } else if (issue.timeMs !== undefined) {
+                  entry.times.push(issue.timeMs);
+                }
+              }
+              return [
+                `问题清单（${result.issues.length} 项，${grouped.size} 处）：`,
+                ...[...grouped.values()].slice(0, 12).map(({ issue, times }) => {
+                  const where =
+                    issue.selector === undefined
+                      ? ""
+                      : ` ${issue.selector}${times.length > 0 ? `（${times.length} 帧，首帧 t=${times[0]}ms）` : ""}`;
+                  const crop = issue.cropIndex === undefined ? "" : ` → 局部图 ${issue.cropIndex + 1}`;
+                  return `  [${issue.severity}] ${issue.type}${where}：${issue.message}${crop}`;
+                }),
+                ...(grouped.size > 12 ? [`  ……另有 ${grouped.size - 12} 处，完整清单见 --json`] : []),
+              ];
+            })()),
         ...result.warnings.map((warning) => `注意：${warning}`),
       ];
       io.stdout(`${lines.join("\n")}\n`);
