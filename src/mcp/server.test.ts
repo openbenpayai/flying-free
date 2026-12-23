@@ -566,6 +566,86 @@ test("synth_voice：caption 与朗读文本分离，sceneId 自动关联场景�
   assert.equal(singleCaptions.cues[0]?.text, "你好，世界");
 });
 
+test("synth_audio：程序化生成 WAV 并自动登记素材库，同 id 可替换，非法参数被拒绝", async () => {
+  const cwd = await tempDir("ff-mcp-procedural-audio-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+  await callTool(server, "create_project", { dir: "sound-check" });
+  const { stat: fsStat } = await import("node:fs/promises");
+  const projectDir = join(cwd, "sound-check");
+
+  const first = okJson<{
+    asset: { id: string; path: string; kind: string; bytes: number; durationMs?: number; tags?: string[] };
+    spec: { kind: string; style: string; durationMs: number; seed: number; sampleRate: number };
+  }>(
+    await callTool(server, "synth_audio", {
+      project: "sound-check",
+      kind: "sfx",
+      style: "whoosh",
+      durationMs: 250,
+      seed: 7,
+      id: "whoosh-intro",
+    }),
+  );
+  assert.equal(first.asset.id, "whoosh-intro");
+  assert.equal(first.asset.path, "assets/audio/whoosh-intro.wav");
+  assert.equal(first.asset.kind, "audio");
+  assert.equal(first.asset.durationMs, 250);
+  assert.ok(first.asset.bytes > 44);
+  assert.deepEqual(first.spec, { kind: "sfx", style: "whoosh", durationMs: 250, seed: 7, sampleRate: 44100 });
+  const wav = await readFile(join(projectDir, "assets", "audio", "whoosh-intro.wav"));
+  assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+  assert.equal(wav.length, first.asset.bytes);
+  assert.ok((await fsStat(join(projectDir, "assets", "audio", "whoosh-intro.wav"))).isFile());
+
+  const manifest = JSON.parse(await readFile(join(projectDir, "assets", "manifest.json"), "utf8")) as {
+    assets: Array<{ id: string; path: string; durationMs?: number }>;
+  };
+  const tracked = manifest.assets.find((item) => item.id === "whoosh-intro");
+  assert.equal(tracked?.path, "assets/audio/whoosh-intro.wav");
+  assert.equal(tracked?.durationMs, 250);
+
+  // 同 id 默认替换：保留路径，更新内容与时长
+  const replaced = okJson<{ asset: { id: string; path: string; bytes: number; durationMs?: number } }>(
+    await callTool(server, "synth_audio", {
+      project: "sound-check",
+      kind: "sfx",
+      style: "whoosh",
+      durationMs: 500,
+      seed: 8,
+      id: "whoosh-intro",
+    }),
+  );
+  assert.equal(replaced.asset.path, "assets/audio/whoosh-intro.wav");
+  assert.equal(replaced.asset.durationMs, 500);
+  assert.notEqual(replaced.asset.bytes, first.asset.bytes);
+
+  // 配乐默认时长 20s；省略 durationMs 也可以
+  const bed = okJson<{ asset: { path: string; durationMs?: number } }>(
+    await callTool(server, "synth_audio", {
+      project: "sound-check",
+      kind: "ambience",
+      style: "cinematic-pulse",
+      durationMs: 300,
+    }),
+  );
+  assert.ok(bed.asset.path.startsWith("assets/audio/"));
+  assert.equal(bed.asset.durationMs, 300);
+
+  const badStyle = await callTool(server, "synth_audio", {
+    project: "sound-check",
+    kind: "sfx",
+    style: "low-drone",
+  });
+  assert.equal(badStyle.isError, true);
+  const badDuration = await callTool(server, "synth_audio", {
+    project: "sound-check",
+    kind: "sfx",
+    style: "click",
+    durationMs: 50,
+  });
+  assert.equal(badDuration.isError, true);
+});
+
 test("manage_assets import_batch：一次导入多项，compact / full 按需返回，失败保持 manifest 与文件不变", async () => {
   const cwd = await tempDir("ff-mcp-assets-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd });

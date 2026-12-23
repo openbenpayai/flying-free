@@ -44,6 +44,7 @@ import { validateArguments } from "./schema.ts";
 import { createViewerService, type ViewerService } from "../viewer/server.ts";
 import { ensureVideoCover } from "../render/cover.ts";
 import type { VoiceSegmentInput } from "../audio/tts.ts";
+import { AMBIENCE_STYLES, SFX_STYLES, generateProceduralAudio } from "../audio/procedural.ts";
 import { isResolution } from "../render/specs.ts";
 import {
   isSheetPreset,
@@ -77,6 +78,7 @@ import {
   importAssets,
   inspectAssetLibrary,
   readAssetManifest,
+  registerGeneratedAssets,
   removeAsset,
   replaceAsset,
   type AssetRecord,
@@ -228,7 +230,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。
 - 简单作品继续直接写单文件 page.html；多幕作品或需要逐幕精修时，用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html（可传 inspect: { preset: "standard" } 在组装成功后直接自检并返回 summary 与拼图）。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。作品级公共资源可放 shared/theme.css（全局主题，不按场景作用域化）、shared/motion.js（场景脚本前执行的公共 JS）、shared/symbols.svg（SVG symbol，组装为隐藏容器，各幕可用 <use href="#id"> 复用），build_composition 自动内联。
 - 素材（图片 / 视频 / 音频 / 字体）由宿主自行生成或获取后，通过 manage_assets.import 复制进项目并登记稳定 id；多项新素材一次用 manage_assets.import_batch 原子入库（失败时 manifest 与文件保持不变）。replace 保留 id 与全部引用；list / inspect 查缺失、哈希不一致与未登记引用。flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥。
-- 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
+- 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴，可用 synth_audio（ambience 配乐 / sfx 音效，确定性 WAV，自动登记素材库）程序化生成后再引用其 path。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
 - preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
@@ -896,6 +898,40 @@ export const TOOLS: readonly ToolDefinition[] = [
         detail: DETAIL_PROP,
       },
       required: ["project"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "synth_audio",
+    description:
+      "程序化生成配乐或音效（确定性 PCM WAV，无第三方模型 / API / 密钥）：输出到 assets/audio/ 并自动登记素材库，返回 asset（id / path / durationMs / bytes）。kind=ambience 作配乐：low-drone 低频氛围 / cinematic-pulse 电影感脉冲 / soft-synth 柔和合成器 / minimal-beat 极简节奏 / ambient-texture 环境纹理 / ethereal 空灵氛围；kind=sfx 作点缀：whoosh 掠过 / impact 撞击 / click 点击 / beep 提示 / rise 上升 / transition 转场。同参数同 seed 输出完全一致；改长度 / 强度 / 节奏 / 基频 / 音色用参数，不要写合成脚本。生成的 WAV 可在 manage_scenes.configure 的 music.path 或 sounds[].path 直接引用。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        kind: { type: "string", enum: ["ambience", "sfx"], description: "ambience 配乐 / sfx 音效" },
+        style: { type: "string", enum: [...AMBIENCE_STYLES, ...SFX_STYLES], description: "声音风格（ambience 与 sfx 各 6 种，见工具说明）" },
+        durationMs: {
+          type: "integer",
+          minimum: 100,
+          maximum: 300000,
+          description: "时长（毫秒）；省略按风格默认（ambience 20000；sfx：whoosh 650 / impact 800 / click 140 / beep 220 / rise 1200 / transition 1000）",
+        },
+        intensity: { type: "number", minimum: 0, maximum: 1, description: "调制 / 冲击强度；默认 ambience 0.4、sfx 0.75" },
+        volume: { type: "number", minimum: 0, maximum: 2, description: "整体音量，默认 1" },
+        pace: { type: "number", minimum: 0.25, maximum: 4, description: "节奏倍率，默认 1" },
+        tone: {
+          type: "number",
+          minimum: 20,
+          maximum: 4000,
+          description: "基频 Hz；省略按风格默认（low-drone 55 / cinematic-pulse 98 / soft-synth 196 / minimal-beat 120 / ethereal 330 / impact 70 / beep 880 / rise 220 等）",
+        },
+        seed: { type: "integer", minimum: 0, maximum: 2147483647, description: "随机种子（噪声与随机相位），默认 42" },
+        id: { type: "string", description: "素材 id（可选；同 id 默认覆盖替换并保留引用）" },
+        replace: { type: "boolean", description: "同 id 或同内容已存在时是否替换，默认 true" },
+        detail: DETAIL_PROP,
+      },
+      required: ["project", "kind", "style"],
       additionalProperties: false,
     },
   },
@@ -2242,6 +2278,65 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               ),
           ],
         };
+      }
+
+      case "synth_audio": {
+        const projectDir = await resolveProjectDir(cwd, requireString(args, "project"));
+        const kindValue = requireString(args, "kind");
+        if (kindValue !== "ambience" && kindValue !== "sfx") throw invalidArgs("kind 只能是 ambience 或 sfx");
+        const kind = kindValue as "ambience" | "sfx";
+        const style = requireString(args, "style");
+        const durationMs = optionalNumber(args, "durationMs");
+        const intensity = optionalNumber(args, "intensity");
+        const volume = optionalNumber(args, "volume");
+        const pace = optionalNumber(args, "pace");
+        const tone = optionalNumber(args, "tone");
+        const seed = optionalNumber(args, "seed");
+        const id = optionalString(args, "id");
+        const replace = args.replace !== false;
+        const detail = detailOf(args);
+        let generated: ReturnType<typeof generateProceduralAudio>;
+        try {
+          generated = generateProceduralAudio({
+            kind,
+            style,
+            ...(durationMs === undefined ? {} : { durationMs }),
+            ...(intensity === undefined ? {} : { intensity }),
+            ...(volume === undefined ? {} : { volume }),
+            ...(pace === undefined ? {} : { pace }),
+            ...(tone === undefined ? {} : { tone }),
+            ...(seed === undefined ? {} : { seed }),
+          });
+        } catch (error) {
+          throw new McpToolError("INVALID_ARGS", error instanceof Error ? error.message : String(error));
+        }
+        const asset = await withProjectWrite(projectDir, async () => {
+          await protectProjectBeforeChange(projectDir, "生成音频素材前自动留存");
+          const record = await importAsset(projectDir, {
+            content: generated.wav,
+            filename: `${kind === "ambience" ? "bgm" : "sfx"}-${style}.wav`,
+            kind: "audio",
+            tags: ["procedural", kind, style],
+            ...(id === undefined ? {} : { id }),
+            replace,
+          });
+          const [registered] = await registerGeneratedAssets(projectDir, [
+            { path: record.path, id: record.id, durationMs: generated.durationMs },
+          ]);
+          return registered ?? record;
+        });
+        const spec = {
+          kind: generated.kind,
+          style: generated.style,
+          durationMs: generated.durationMs,
+          sampleRate: generated.sampleRate,
+          seed: generated.seed,
+        };
+        const payload =
+          detail === "full"
+            ? { success: true, project: basename(projectDir), asset, spec }
+            : { success: true, project: basename(projectDir), asset: compactAsset(asset), spec };
+        return { content: [{ type: "text", text: jsonText(payload) }] };
       }
 
       case "render_video": {

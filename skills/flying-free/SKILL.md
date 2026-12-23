@@ -85,7 +85,7 @@ open_viewer 交付 → 按需导出 MP4
 
 **声明播放协议**：`window.__ff.mode`、`window.__ff.scenes` 分镜表、`seek` / `goToScene` / `reset`，让播放器能自动播放、显示分镜导航、支持拖动（`build_composition` 生成的页面自动声明）。不要自己写悬浮播放控件。
 
-**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（有 composition 时自动加入该幕旁白引用），并传 `generateCaptions: true` 一次生成 `captions/captions.json`，旁白、字幕与场景归属不用分开录入。配乐与音效在 `manage_scenes.configure` 声明。字幕后改可用 `manage_captions`：`generate` 从旁白按句切分，`upsert` 手工改字不重跑 TTS。
+**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（有 composition 时自动加入该幕旁白引用），并传 `generateCaptions: true` 一次生成 `captions/captions.json`，旁白、字幕与场景归属不用分开录入。配乐与音效可用 `synth_audio` 程序化生成（`ambience`：low-drone / cinematic-pulse / soft-synth / minimal-beat / ambient-texture / ethereal；`sfx`：whoosh / impact / click / beep / rise / transition；支持 durationMs / intensity / volume / pace / tone / seed），确定性 WAV 自动登记素材库，再在 `manage_scenes.configure` 的 `music` / `sounds` 中引用路径。字幕后改可用 `manage_captions`：`generate` 从旁白按句切分，`upsert` 手工改字不重跑 TTS。
 
 **数据与文献**：只用用户提供或核实过的来源；缺失的标注「待核对」，不编造数据、文献或图表编号。
 
@@ -130,7 +130,7 @@ open_viewer 交付 → 按需导出 MP4
 
 ## 工具选择
 
-1. 有 flying-free MCP 工具（`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`、`confirm_visual_review`、`list_skills`、`check_environment`、`read_skill`、`create_project`、`read_page`、`write_page`、`edit_page`、`restore_page`、`synth_voice`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）→ **优先用 MCP**，完整流程以 MCP 为准。
+1. 有 flying-free MCP 工具（`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`、`confirm_visual_review`、`list_skills`、`check_environment`、`read_skill`、`create_project`、`read_page`、`write_page`、`edit_page`、`restore_page`、`synth_voice`、`synth_audio`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）→ **优先用 MCP**，完整流程以 MCP 为准。
 2. 没有 MCP 但有终端 → 用 CLI（`npx -y flying-free <子命令>`），见文末命令速查。
 3. 都没有 → 提示用户安装配置。
 4. **不要对同一个操作重复调用 MCP 和 CLI。**
