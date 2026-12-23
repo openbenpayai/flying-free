@@ -44,7 +44,7 @@ export interface SheetPage {
   /** 把动画时间轴定位到 ms：自检的画面必须和导出逐帧一致 */
   seek(ms: number): Promise<void>;
   advance(ms: number): Promise<void>;
-  screenshot(options?: { quality?: number }): Promise<Buffer>;
+  screenshot(options?: { quality?: number; clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   close(): Promise<void>;
 }
 
@@ -65,6 +65,10 @@ export interface SheetOptions {
   projectDir: string;
   /** 入口页面，默认 `page.html` */
   entry?: string;
+  /** 验收预设：quick / standard / refine，一次展开成整体 + 首尾 + 转场采样 */
+  preset?: SheetPreset;
+  /** 预设里各采样是否启用；显式传了 groups / sampling / timesMs 时忽略 */
+  include?: SheetIncludeOptions;
   /** 截几帧（1–24，默认 6），含首帧与末帧；只用于 uniform 采样 */
   frames?: number;
   /** 指定截图时刻（毫秒，1–24 个，自动排序去重）；与 frames 互斥 */
@@ -158,6 +162,49 @@ export interface SheetGroupResult {
   image: Buffer;
 }
 
+/** 自检预设：一次调用覆盖验收需要的采样组合，不用 Agent 自己拼 groups。 */
+export const SHEET_PRESETS = ["quick", "standard", "refine"] as const;
+export type SheetPreset = (typeof SHEET_PRESETS)[number];
+
+export const isSheetPreset = (value: unknown): value is SheetPreset =>
+  typeof value === "string" && (SHEET_PRESETS as readonly string[]).includes(value);
+
+/** 单个结构化问题：给 Agent 直接判断，不用自己从拼图里找。 */
+export interface SheetIssue {
+  type: SheetLayoutIssueCode | "page_error" | "blocked_request" | "missing_audio" | "duration_default";
+  severity: "P0" | "P1" | "warning";
+  message: string;
+  timeMs?: number;
+  sceneId?: string;
+  selector?: string;
+  text?: string;
+  /** 该问题在原分辨率下的局部截图（JPEG），只在请求 include.detailCrops 时给出 */
+  crop?: Buffer;
+}
+
+/** 问题处的高清局部截图（原分辨率裁剪，不是拼图）。 */
+export interface SheetDetailCrop {
+  timeMs: number;
+  selector: string;
+  sceneId?: string;
+  /** 页面像素坐标 */
+  clip: { x: number; y: number; width: number; height: number };
+  image: Buffer;
+}
+
+export interface SheetIncludeOptions {
+  /** 全片整体拼图（默认 true） */
+  overview?: boolean;
+  /** 转场前后关键帧（默认 standard / refine 开启） */
+  transitions?: boolean;
+  /** 首帧与末帧单独一组（默认 true） */
+  firstLast?: boolean;
+  /** 首尾帧与转场处的画面检测：疑似空白帧（默认 true） */
+  blankFrames?: boolean;
+  /** 为每个布局问题补一张原分辨率局部截图（默认 false，refine 预设开启） */
+  detailCrops?: boolean;
+}
+
 export interface SheetResult {
   entry: string;
   /** 页面视口（导出画幅） */
@@ -192,6 +239,12 @@ export interface SheetResult {
   cover?: Buffer;
   /** 多组预览时按请求顺序返回各组的独立拼图；顶层字段等于第一组。 */
   groups?: SheetGroupResult[];
+  /** 结构化问题清单：一次调用就把要修的地方说清楚 */
+  issues?: SheetIssue[];
+  /** 问题处的原分辨率局部截图 */
+  detailCrops?: SheetDetailCrop[];
+  /** 实际生效的预设 */
+  preset?: SheetPreset;
 }
 
 /** 取样时刻：含 t=0 与成片末尾（末帧 = 动画跑完的最终画面）。 */
@@ -762,32 +815,153 @@ const normalizeGroup = (
   };
 };
 
-const normalizeGroups = (options: SheetOptions): NormalizedGroup[] => {
+/** 预设展开成采样组：把「整体 + 首尾 + 转场」固定下来，Agent 不用每次自己拼。 */
+export const presetGroups = (preset: SheetPreset, include: SheetIncludeOptions = {}): SheetGroupOptions[] => {
+  const wantOverview = include.overview !== false;
+  const wantTransitions = include.transitions ?? preset !== "quick";
+  const wantFirstLast = include.firstLast !== false;
+  const groups: SheetGroupOptions[] = [];
+  if (wantOverview) {
+    groups.push({
+      name: "整体",
+      sampling: "uniform",
+      frames: preset === "quick" ? SHEET_DEFAULT_FRAMES : preset === "refine" ? 12 : 9,
+    });
+  }
+  if (wantFirstLast) {
+    // 首帧偏暗、末帧被转场吃掉是最高频的两类问题，单独成组放大看
+    groups.push({ name: "首尾", sampling: "uniform", frames: 2 });
+  }
+  if (wantTransitions) {
+    groups.push({ name: "转场", sampling: "transitions" });
+  }
+  if (groups.length === 0) {
+    throw new Error("include 把整体、首尾与转场都关掉了，至少留一组采样");
+  }
+  return groups.slice(0, SHEET_MAX_GROUPS);
+};
+
+const normalizeGroups = (options: SheetOptions): { groups: NormalizedGroup[]; preset?: SheetPreset } => {
   if (options.groups !== undefined) {
     if (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined) {
       throw new Error("groups 与顶层 sampling / frames / timesMs 不能同时传入");
     }
+    if (options.preset !== undefined) {
+      throw new Error("preset 与 groups 不能同时传入；要精细控制采样请只用 groups");
+    }
     if (options.groups.length < 1 || options.groups.length > SHEET_MAX_GROUPS) {
       throw new Error(`groups 要包含 1–${SHEET_MAX_GROUPS} 组（收到 ${options.groups.length} 组）`);
     }
-    return options.groups.map((group, index) => normalizeGroup(group, index, options.groups?.length ?? 0));
+    return {
+      groups: options.groups.map((group, index) => normalizeGroup(group, index, options.groups?.length ?? 0)),
+      // CLI 会把 preset 展开成 groups 再传进来，这里保留预设名以便结果里回显
+      ...(options.preset === undefined ? {} : { preset: options.preset }),
+    };
   }
-  return [
-    normalizeGroup(
-      {
-        name: "整体",
-        ...(options.sampling === undefined ? {} : { sampling: options.sampling }),
-        ...(options.frames === undefined ? {} : { frames: options.frames }),
-        ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }),
-      },
-      0,
-      1,
-    ),
-  ];
+  if (options.preset !== undefined) {
+    if (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined) {
+      throw new Error("preset 与顶层 sampling / frames / timesMs 不能同时传入；要精细控制请改用 groups");
+    }
+    const expanded = presetGroups(options.preset, options.include);
+    return {
+      groups: expanded.map((group, index) => normalizeGroup(group, index, expanded.length)),
+      preset: options.preset,
+    };
+  }
+  return {
+    groups: [
+      normalizeGroup(
+        {
+          name: "整体",
+          ...(options.sampling === undefined ? {} : { sampling: options.sampling }),
+          ...(options.frames === undefined ? {} : { frames: options.frames }),
+          ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }),
+        },
+        0,
+        1,
+      ),
+    ],
+  };
+};
+
+/** 把布局问题、页面报错、音频缺失汇成一份结构化清单，Agent 直接照着改。 */
+export const issuesOf = (input: {
+  layoutIssues: readonly SheetLayoutIssue[];
+  pageErrors: readonly string[];
+  blockedRequests: readonly string[];
+  missingAudio: readonly string[];
+  durationSource: DurationSource;
+}): SheetIssue[] => {
+  const issues: SheetIssue[] = [];
+  const severityOf = (code: SheetLayoutIssueCode): SheetIssue["severity"] => {
+    if (code === "possible_blank_frame") return "warning";
+    if (code === "caption_orphan") return "P1";
+    return "P0";
+  };
+  const messageOf: Record<SheetLayoutIssueCode, string> = {
+    root_overflow: "根页面出现滚动溢出",
+    content_outside_viewport: "可见内容越出视口",
+    clipped_text: "文本被 overflow hidden / clip 裁切",
+    caption_orphan: "字幕末行只剩一两个字（孤字换行）",
+    possible_blank_frame: "这一帧几乎没有可见内容，疑似空白帧",
+  };
+  for (const item of input.layoutIssues) {
+    issues.push({
+      type: item.code,
+      severity: severityOf(item.code),
+      message: messageOf[item.code],
+      timeMs: item.timeMs,
+      ...(item.sceneId === undefined ? {} : { sceneId: item.sceneId }),
+      selector: item.selector,
+      ...(item.text === undefined ? {} : { text: item.text }),
+    });
+  }
+  for (const message of new Set(input.pageErrors)) {
+    issues.push({ type: "page_error", severity: "P0", message });
+  }
+  for (const request of new Set(input.blockedRequests)) {
+    issues.push({ type: "blocked_request", severity: "P0", message: `页面引用了被拦截的外网请求：${request}` });
+  }
+  for (const path of new Set(input.missingAudio)) {
+    issues.push({ type: "missing_audio", severity: "P0", message: `页面声明的音频不存在：${path}` });
+  }
+  if (input.durationSource === "default") {
+    issues.push({
+      type: "duration_default",
+      severity: "P1",
+      message: "页面没有声明时长或有限动画，导出会退回默认 5 秒",
+    });
+  }
+  return issues;
+};
+
+const CROP_PADDING = 24;
+const CROP_MAX_SIDE = 1200;
+/** 小于这个尺寸的问题矩形不单独出图（放大也看不出什么）。 */
+const CROP_MIN_SIDE = 16;
+const CROP_QUALITY = 90;
+/** 一次最多补几张问题局部截图：够定位即可，不要变成又一堆图。 */
+export const SHEET_MAX_CROPS = 6;
+
+/** 把问题矩形扩成带留白的裁剪框，并夹在视口内。 */
+export const cropClipOf = (
+  rect: SheetRect | undefined,
+  viewport: { width: number; height: number },
+): { x: number; y: number; width: number; height: number } | undefined => {
+  // 太小的矩形（单个标点、图标边角）放大也看不出问题，不值得占一张图
+  if (!rect || rect.width < CROP_MIN_SIDE || rect.height < CROP_MIN_SIDE) return undefined;
+  const x = Math.max(0, Math.floor(rect.left - CROP_PADDING));
+  const y = Math.max(0, Math.floor(rect.top - CROP_PADDING));
+  const right = Math.min(viewport.width, Math.ceil(rect.right + CROP_PADDING));
+  const bottom = Math.min(viewport.height, Math.ceil(rect.bottom + CROP_PADDING));
+  const width = Math.max(1, right - x);
+  const height = Math.max(1, bottom - y);
+  return { x, y, width: Math.min(width, CROP_MAX_SIDE), height: Math.min(height, CROP_MAX_SIDE) };
 };
 
 export const previewSheet = async (options: SheetOptions): Promise<SheetResult> => {
-  const requestedGroups = normalizeGroups(options);
+  const normalized = normalizeGroups(options);
+  const requestedGroups = normalized.groups;
   const entry = options.entry ?? PAGE_FILE;
   const entryPath = await resolveInside(options.projectDir, entry);
   if (!existsSync(entryPath)) throw new Error(`项目里还没有 ${entry}，先写出页面再自检。`);
@@ -809,6 +983,9 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
     let cover: Buffer | undefined;
     const allLayoutIssues: SheetLayoutIssue[] = [];
     let layoutAuditError: string | undefined;
+    const detailCrops: SheetDetailCrop[] = [];
+    const wantCrops =
+      options.include?.detailCrops === true || (options.include?.detailCrops === undefined && options.preset === "refine");
     try {
       info = await page.info();
       // 页面自己声明了画布（window.__ff.meta）且调用方没指定画幅：按页面的来（与导出一致）
@@ -864,6 +1041,30 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
         await page.seek(Math.round(plan.durationMs * COVER_AT_RATIO));
         cover = await page.screenshot({ quality: COVER_QUALITY });
       }
+      /* 问题处的原分辨率局部截图：让 Agent 一次调用就能看清细节，不用再自己写截图脚本 */
+      if (wantCrops && allLayoutIssues.length > 0) {
+        const seenCrop = new Set<string>();
+        for (const issue of allLayoutIssues) {
+          if (detailCrops.length >= SHEET_MAX_CROPS) break;
+          const key = `${issue.timeMs}\u0000${issue.selector}`;
+          if (seenCrop.has(key)) continue;
+          seenCrop.add(key);
+          const clip = cropClipOf(issue.rect, viewport);
+          if (clip === undefined) continue;
+          await page.seek(issue.timeMs);
+          try {
+            detailCrops.push({
+              timeMs: issue.timeMs,
+              selector: issue.selector,
+              ...(issue.sceneId === undefined ? {} : { sceneId: issue.sceneId }),
+              clip,
+              image: await page.screenshot({ quality: CROP_QUALITY, clip }),
+            });
+          } catch {
+            // 局部截图失败不影响整体自检结果，拼图与问题清单仍然可用
+          }
+        }
+      }
       blockedRequests = [...page.blockedRequests];
       pageErrors = [...page.pageErrors];
     } finally {
@@ -911,6 +1112,13 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
     }
 
     const first = groups[0] as SheetGroupResult;
+    const issues = issuesOf({
+      layoutIssues: allLayoutIssues,
+      pageErrors,
+      blockedRequests,
+      missingAudio: audio.missing,
+      durationSource: plan.source,
+    });
     return {
       entry,
       width: viewport.width,
@@ -930,7 +1138,10 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       coverage: first.coverage,
       image: first.image,
       ...(cover === undefined ? {} : { cover }),
-      ...(options.groups === undefined ? {} : { groups }),
+      ...(options.groups === undefined && normalized.preset === undefined ? {} : { groups }),
+      issues,
+      ...(detailCrops.length === 0 ? {} : { detailCrops }),
+      ...(normalized.preset === undefined ? {} : { preset: normalized.preset }),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

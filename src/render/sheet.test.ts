@@ -5,7 +5,10 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { PageInfo } from "./chrome.ts";
 import {
+  cropClipOf,
   frameTimes,
+  issuesOf,
+  presetGroups,
   previewSheet,
   SHEET_MAX_FRAMES,
   sheetHtml,
@@ -435,4 +438,111 @@ test("previewSheet：只有定点组时不额外截封面，整体组仍可生�
   });
   assert.deepEqual(withCover.cover, Buffer.from("shot-0"));
   assert.ok(overall.seeks.includes(Math.round(3000 * 0.4)), "整体组存在时会截作品封面");
+});
+
+/* ───────── 验收预设与结构化问题 ───────── */
+
+test("presetGroups：quick 只出整体，standard 加首尾与转场，refine 帧数更多", () => {
+  assert.deepEqual(
+    presetGroups("quick").map((group) => group.name),
+    ["整体", "首尾"],
+  );
+  assert.deepEqual(
+    presetGroups("standard").map((group) => group.name),
+    ["整体", "首尾", "转场"],
+  );
+  const refine = presetGroups("refine");
+  assert.deepEqual(refine.map((group) => group.name), ["整体", "首尾", "转场"]);
+  assert.equal(refine[0]?.frames, 12);
+  assert.equal(presetGroups("standard")[0]?.frames, 9);
+  assert.equal(presetGroups("quick")[0]?.frames, 6);
+});
+
+test("presetGroups：include 能关掉单项；全关时明确报错", () => {
+  assert.deepEqual(
+    presetGroups("standard", { transitions: false }).map((group) => group.name),
+    ["整体", "首尾"],
+  );
+  assert.deepEqual(
+    presetGroups("standard", { firstLast: false }).map((group) => group.name),
+    ["整体", "转场"],
+  );
+  assert.deepEqual(presetGroups("standard", { overview: false }).map((group) => group.name), ["首尾", "转场"]);
+  assert.throws(() => presetGroups("standard", { overview: false, firstLast: false, transitions: false }), /至少留一组/);
+});
+
+test("previewSheet：preset 一次调用展开成多组，并保留 preset 名", async () => {
+  const dir = await project();
+  const info = pageInfo({
+    explicitDurationMs: 3000,
+    scenes: [
+      { id: "a", startMs: 0, endMs: 1500 },
+      { id: "b", startMs: 1500, endMs: 3000 },
+    ],
+  });
+  const { open, calls } = makeOpen([{ info }]);
+
+  const result = await previewSheet({ projectDir: dir, preset: "standard", open });
+
+  assert.equal(result.preset, "standard");
+  assert.deepEqual(result.groups?.map((group) => group.name), ["整体", "首尾", "转场"]);
+  assert.equal(calls.length, 1 + 3, "作品页只打开一次，之后每个分组各打开一次拼图页");
+  assert.deepEqual(result.issues, []);
+});
+
+test("previewSheet：preset 与 groups / sampling 互斥，在打开页面前就报错", async () => {
+  const dir = await project();
+  const { open, calls } = makeOpen([{ info: pageInfo() }]);
+
+  await assert.rejects(() => previewSheet({ projectDir: dir, preset: "standard", frames: 4, open }), /preset 与顶层/);
+  await assert.rejects(
+    () => previewSheet({ projectDir: dir, preset: "standard", groups: [{ name: "g" }], open }),
+    /groups 与顶层|preset/,
+  );
+  assert.equal(calls.length, 0, "参数校验失败时不应启动 Chrome");
+});
+
+test("issuesOf：布局问题分级，空白帧只提示，页面报错与外网请求算 P0", () => {
+  const issues = issuesOf({
+    layoutIssues: [
+      {
+        code: "caption_orphan",
+        timeMs: 1200,
+        selector: "div#ff-captions",
+        text: "传统弹道导弹像被抛出的球，轨迹容易预测；",
+      },
+      { code: "possible_blank_frame", timeMs: 2000, selector: "body" },
+      { code: "clipped_text", timeMs: 3000, selector: "main h1" },
+    ],
+    pageErrors: ["boom"],
+    blockedRequests: ["https://cdn.example.com/a.js"],
+    missingAudio: ["assets/missing.mp3"],
+    durationSource: "default",
+  });
+
+  const byType = new Map(issues.map((issue) => [issue.type, issue]));
+  assert.equal(byType.get("caption_orphan")?.severity, "P1");
+  assert.equal(byType.get("possible_blank_frame")?.severity, "warning");
+  assert.equal(byType.get("clipped_text")?.severity, "P0");
+  assert.equal(byType.get("page_error")?.severity, "P0");
+  assert.equal(byType.get("blocked_request")?.severity, "P0");
+  assert.equal(byType.get("missing_audio")?.severity, "P0");
+  assert.equal(byType.get("duration_default")?.severity, "P1");
+  assert.equal(byType.get("caption_orphan")?.timeMs, 1200);
+  assert.equal(byType.get("caption_orphan")?.selector, "div#ff-captions");
+});
+
+test("cropClipOf：留白后夹在视口内，过小的矩形不出图", () => {
+  assert.deepEqual(cropClipOf({ left: 100, top: 200, right: 400, bottom: 260, width: 300, height: 60 }, { width: 1920, height: 1080 }), {
+    x: 76,
+    y: 176,
+    width: 348,
+    height: 108,
+  });
+  // 贴边时不越界
+  const edge = cropClipOf({ left: 0, top: 0, right: 200, bottom: 100, width: 200, height: 100 }, { width: 1920, height: 1080 });
+  assert.equal(edge?.x, 0);
+  assert.equal(edge?.y, 0);
+  assert.equal(cropClipOf(undefined, { width: 1920, height: 1080 }), undefined);
+  assert.equal(cropClipOf({ left: 0, top: 0, right: 4, bottom: 4, width: 4, height: 4 }, { width: 1920, height: 1080 }), undefined);
 });

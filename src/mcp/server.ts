@@ -45,7 +45,16 @@ import { createViewerService, type ViewerService } from "../viewer/server.ts";
 import { ensureVideoCover } from "../render/cover.ts";
 import type { VoiceSegmentInput } from "../audio/tts.ts";
 import { isResolution } from "../render/specs.ts";
-import { isSheetSampling, SHEET_MAX_FRAMES, SHEET_SAMPLINGS, type SheetSampling } from "../render/sheet.ts";
+import {
+  isSheetPreset,
+  isSheetSampling,
+  SHEET_MAX_FRAMES,
+  SHEET_PRESETS,
+  SHEET_SAMPLINGS,
+  type SheetIncludeOptions,
+  type SheetPreset,
+  type SheetSampling,
+} from "../render/sheet.ts";
 import { backupValidPageBeforeChange, restorePageBackup } from "../project/backup.ts";
 import {
   CompositionError,
@@ -718,11 +727,29 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "preview_sheet",
     description:
-      "截图自检：用与导出相同的 headless Chrome 渲染路径，按 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），也可用 timesMs 指定局部时刻并直接返回拼图图片。groups 可在一次打开作品页中同时覆盖整体与重点局部，最多 8 组并分别返回拼图与独立输出路径。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。必须实际查看图片，发现问题局部修改后复检；自动审计和图片通过都不代表可以跳过视觉验收。默认 compact 保留验收所需字段，完整诊断传 detail: \"full\"。可用 path 指定草稿入口。",
+      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可关掉其中某项。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 compact 保留验收所需字段，完整诊断传 detail: \"full\"。可用 path 指定草稿入口。",
     inputSchema: {
       type: "object",
       properties: {
         project: PROJECT_PROP,
+        preset: {
+          type: "string",
+          enum: [...SHEET_PRESETS],
+          description:
+            "验收预设，推荐默认使用：quick（整体 6 帧）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。与 sampling / frames / timesMs / groups 互斥",
+        },
+        include: {
+          type: "object",
+          description: "preset 下各采样开关：overview 整体、firstLast 首尾、transitions 转场、blankFrames 空帧检测、detailCrops 问题处局部截图；省略按 preset 默认",
+          properties: {
+            overview: { type: "boolean" },
+            firstLast: { type: "boolean" },
+            transitions: { type: "boolean" },
+            blankFrames: { type: "boolean" },
+            detailCrops: { type: "boolean" },
+          },
+          additionalProperties: false,
+        },
         sampling: {
           type: "string",
           enum: [...SHEET_SAMPLINGS],
@@ -1839,6 +1866,30 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
       case "preview_sheet": {
         const project = requireString(args, "project");
         const detail = detailOf(args);
+        const presetValue = optionalString(args, "preset");
+        let preset: SheetPreset | undefined;
+        if (presetValue !== undefined) {
+          if (!isSheetPreset(presetValue)) {
+            throw invalidArgs(`参数 preset 可选 ${SHEET_PRESETS.join(" / ")}`);
+          }
+          preset = presetValue;
+        }
+        let include: SheetIncludeOptions | undefined;
+        const rawInclude = args.include;
+        if (rawInclude !== undefined) {
+          if (rawInclude === null || typeof rawInclude !== "object" || Array.isArray(rawInclude)) {
+            throw invalidArgs("参数 include 需要是对象");
+          }
+          const item = rawInclude as Record<string, unknown>;
+          const flags: SheetIncludeOptions = {};
+          for (const key of ["overview", "firstLast", "transitions", "blankFrames", "detailCrops"] as const) {
+            const value = item[key];
+            if (value === undefined || value === null) continue;
+            if (typeof value !== "boolean") throw invalidArgs(`参数 include.${key} 需要是布尔值`);
+            flags[key] = value;
+          }
+          include = flags;
+        }
         const frames = optionalPositiveInt(args, "frames");
         const timesMs = optionalIntegerArray(args, "timesMs");
         const samplingValue = optionalString(args, "sampling");
@@ -1888,6 +1939,8 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         sendProgress(progressToken, 0, undefined, "正在截图自检…");
         const result = await commands.inspect({
           projectDir,
+          ...(preset === undefined ? {} : { preset }),
+          ...(include === undefined ? {} : { include }),
           ...(groups === undefined ? {} : { groups }),
           ...(sampling === undefined ? {} : { sampling }),
           ...(frames === undefined ? {} : { frames }),
@@ -1897,7 +1950,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           ...(output === undefined ? {} : { output }),
         });
         const hasOverall =
-          timesMs === undefined && (groups === undefined || groups.some((group) => group.timesMs === undefined));
+          timesMs === undefined &&
+          (groups === undefined || groups.some((group) => group.timesMs === undefined)) &&
+          include?.overview !== false;
         if (hasOverall) {
           await recordQualityCheck(projectDir, result.entry, {
             pageErrors: result.pageErrors,
@@ -1945,6 +2000,19 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 sampling: result.sampling,
                 coverage: result.coverage,
                 layoutIssues: result.layoutIssues,
+                ...(result.preset === undefined ? {} : { preset: result.preset }),
+                ...(result.issues === undefined ? {} : { issues: result.issues }),
+                ...(result.detailCrops === undefined
+                  ? {}
+                  : {
+                      detailCrops: result.detailCrops.map((crop) => ({
+                        timeMs: crop.timeMs,
+                        selector: crop.selector,
+                        ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
+                        clip: crop.clip,
+                        bytes: crop.image.length,
+                      })),
+                    }),
                 audioTracks: result.audioTracks,
                 missingAudio: result.missingAudio,
                 blockedRequests: result.blockedRequests,

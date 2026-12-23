@@ -499,10 +499,14 @@ export class ChromePage {
    *
    * **不用 `fromSurface: false` 兜底**：它按 2 倍尺寸取图（640×360 的视口出来是 1280×720），
    * 混进成片会静默产出错误分辨率，比失败更糟。实在取不到帧就如实报错。
+   *
+   * 传 `clip` 时只取该矩形区域，按页面像素（CSS px）给出；用于自检把疑似问题处放大看，
+   * 不改变 `fromSurface` 的语义，所以不会引入 2 倍尺寸的问题。
    */
-  async screenshot(options: { quality?: number } = {}): Promise<Buffer> {
+  async screenshot(options: { quality?: number; clip?: { x: number; y: number; width: number; height: number } } = {}): Promise<Buffer> {
     const extra: Record<string, unknown> = {};
     if (process.env.FF_SHOT_OPTIMIZE === "1") extra.optimizeForSpeed = true;
+    if (options.clip !== undefined) extra.clip = { ...options.clip, scale: 1 };
     if (process.env.FF_SHOT_NUDGE === "1") await this.evaluate("document.body ? document.body.offsetHeight : 0");
     if (process.env.FF_SHOT_NUDGE === "2") await this.connection.send("Page.bringToFront");
     const capture = async (fromSurface: boolean, timeoutMs: number): Promise<Buffer> => {

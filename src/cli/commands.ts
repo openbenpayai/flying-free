@@ -28,6 +28,7 @@ import {
 import { isResolution, RESOLUTIONS, specKeyOf, specOfSize, specSizeOf, type Resolution } from "../render/specs.ts";
 import {
   isSheetSampling,
+  presetGroups,
   previewSheet,
   SHEET_DEFAULT_FRAMES,
   SHEET_MAX_FRAMES,
@@ -35,10 +36,15 @@ import {
   SHEET_SAMPLINGS,
   type SheetAudioTrack,
   type SheetCoverage,
+  type SheetDetailCrop,
   type SheetGroupOptions,
+  type SheetGroupResult,
+  type SheetIncludeOptions,
+  type SheetIssue,
   type SheetLayoutIssue,
   type SheetOptions,
   type SheetResult,
+  type SheetPreset,
   type SheetSampling,
 } from "../render/sheet.ts";
 import {
@@ -301,6 +307,10 @@ export const initCommand = async (options: InitOptions): Promise<InitResult> => 
 export interface InspectOptions {
   projectDir: string;
   frames?: number;
+  /** 验收预设：quick / standard / refine，一次展开整体 + 首尾 + 转场采样 */
+  preset?: SheetPreset;
+  /** 预设里各采样是否启用 */
+  include?: SheetIncludeOptions;
   /** 指定截图时刻（毫秒）；与 frames 互斥 */
   timesMs?: number[];
   /** 一次采样多组整体 / 局部画面；与顶层 sampling / frames / timesMs 互斥 */
@@ -326,6 +336,8 @@ export interface InspectGroupResult {
   targeted: boolean;
   output: string;
   outputPath: string;
+  /** 该组拼图的 JPEG 字节；MCP 直接返回给模型看 */
+  image: Buffer;
   width: number;
   height: number;
   frames: number;
@@ -367,6 +379,12 @@ export interface InspectResult {
   audit: QualityAuditSummary;
   bytes: number;
   warnings: string[];
+  /** 结构化问题清单：一次调用就把要修的地方说清楚 */
+  issues?: SheetIssue[];
+  /** 问题处的原分辨率局部截图 */
+  detailCrops?: SheetDetailCrop[];
+  /** 实际生效的验收预设 */
+  preset?: SheetPreset;
   /** 多组采样时按请求顺序返回每组拼图与独立输出路径。 */
   groups?: InspectGroupResult[];
 }
@@ -425,8 +443,15 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   };
 
   const grouped = options.groups !== undefined;
+  const presetMode = options.preset !== undefined;
+  if (grouped && presetMode) {
+    throw new CliError("preset 与 groups 不能同时传入；要精细控制采样请只用 groups", { code: "invalid_args" });
+  }
   if (grouped && (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined)) {
     throw new CliError("groups 与顶层 sampling / frames / timesMs 不能同时传入", { code: "invalid_args" });
+  }
+  if (presetMode && (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined)) {
+    throw new CliError("preset 与顶层 sampling / frames / timesMs 不能同时传入", { code: "invalid_args" });
   }
   if (options.groups !== undefined && (options.groups.length < 1 || options.groups.length > SHEET_MAX_GROUPS)) {
     throw new CliError(`groups 要包含 1–${SHEET_MAX_GROUPS} 组（收到 ${options.groups.length} 组）`, {
@@ -435,9 +460,23 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   }
   const singleSampling = grouped ? "uniform" : options.sampling ?? "uniform";
   const singleTargeted = options.timesMs !== undefined;
-  const validatedGroups = grouped
-    ? (options.groups ?? []).map((group, index) => validateGroup(group, `第 ${index + 1} 组：`))
-    : [validateGroup({ ...(options.sampling === undefined ? {} : { sampling: options.sampling }), ...(options.frames === undefined ? {} : { frames: options.frames }), ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }) }, "")];
+  // preset 与 groups 都按「多组」走：preset 先展开成整体 / 首尾 / 转场，再统一校验与出图
+  const multiGroup = grouped || presetMode;
+  const requestedGroups: readonly InspectSheetGroupOptions[] = grouped
+    ? (options.groups ?? [])
+    : presetMode
+      ? presetGroups(options.preset as SheetPreset, options.include)
+      : [
+          {
+            name: "整体",
+            ...(options.sampling === undefined ? {} : { sampling: options.sampling }),
+            ...(options.frames === undefined ? {} : { frames: options.frames }),
+            ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }),
+          },
+        ];
+  const validatedGroups = requestedGroups.map((group, index) =>
+    validateGroup(group, multiGroup ? `第 ${index + 1} 组（${group.name ?? ""}）：` : ""),
+  );
   if (options.canvas !== undefined && !isCanvas(options.canvas)) {
     throw new CliError(`不支持的画幅：${options.canvas}（可选 ${CANVAS_VALUES.join(" / ")}）`, {
       code: "invalid_canvas",
@@ -456,7 +495,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   const usedOutputs = new Set<string>();
   for (let index = 0; index < validatedGroups.length; index += 1) {
     const group = validatedGroups[index] as ReturnType<typeof validateGroup>;
-    const source = grouped ? options.groups?.[index] : undefined;
+    const source = requestedGroups[index];
     const explicit = source?.output ?? (index === 0 ? options.output : undefined);
     let output =
       explicit ??
@@ -490,65 +529,48 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   const runSheet = options.runSheet ?? previewSheet;
   let result: SheetResult;
   try {
-    result = await runSheet(
-      grouped
+    result = await runSheet({
+      projectDir,
+      ...(multiGroup
         ? {
-            projectDir,
-            groups: (options.groups ?? []).map(({ output: _output, ...group }) => group),
-            ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
-            ...(options.entry === undefined ? {} : { entry: options.entry }),
+            groups: requestedGroups.map(({ output: _output, ...group }) => group),
+            ...(presetMode ? { preset: options.preset as SheetPreset } : {}),
+            ...(options.include === undefined ? {} : { include: options.include }),
           }
         : {
-            projectDir,
             sampling: singleSampling,
             ...(singleTargeted
               ? { timesMs: options.timesMs, includeCover: false }
               : singleSampling === "uniform"
                 ? { frames: options.frames ?? SHEET_DEFAULT_FRAMES }
                 : {}),
-            ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
-            ...(options.entry === undefined ? {} : { entry: options.entry }),
-          },
-    );
+          }),
+      ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
+      ...(options.entry === undefined ? {} : { entry: options.entry }),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const code = message.includes("还没有 page.html") ? "no_page" : "inspect_failed";
     throw new CliError(message, { code });
   }
 
+  const singleGroupResult = (name: string, targeted: boolean): SheetGroupResult => ({
+    name,
+    targeted,
+    sampling: result.coverage.sampling,
+    frames: result.frames,
+    timesMs: result.timesMs,
+    coverage: result.coverage,
+    layoutIssues: result.layoutIssues,
+    ...(result.layoutAuditError === undefined ? {} : { layoutAuditError: result.layoutAuditError }),
+    image: result.image,
+  });
   const renderedGroups =
-    grouped && result.groups
+    multiGroup && result.groups
       ? result.groups
-      : grouped
-        ? [
-            {
-              name: options.groups?.[0]?.name?.trim() || "第 1 组",
-              targeted: validatedGroups[0]?.targeted ?? false,
-              sampling: result.coverage.sampling,
-              frames: result.frames,
-              timesMs: result.timesMs,
-              coverage: result.coverage,
-              layoutIssues: result.layoutIssues,
-              ...(result.layoutAuditError === undefined ? {} : { layoutAuditError: result.layoutAuditError }),
-              image: result.image,
-            },
-          ]
-        : [
-            {
-              name: "整体",
-              targeted: singleTargeted,
-              sampling: result.coverage.sampling,
-              frames: result.frames,
-              timesMs: result.timesMs,
-              coverage: result.coverage,
-              layoutIssues: result.layoutIssues,
-              ...(result.layoutAuditError === undefined ? {} : { layoutAuditError: result.layoutAuditError }),
-              image: result.image,
-            },
-          ];
-  if (grouped && result.groups === undefined && renderedGroups.length !== validatedGroups.length) {
-    throw new CliError("预览实现没有返回完整的分组拼图", { code: "inspect_failed" });
-  }
+      : multiGroup
+        ? [singleGroupResult(requestedGroups[0]?.name?.trim() || "第 1 组", validatedGroups[0]?.targeted ?? false)]
+        : [singleGroupResult("整体", singleTargeted)];
   if (renderedGroups.length !== outputs.length) {
     throw new CliError("预览实现返回的分组数量与请求不一致", { code: "inspect_failed" });
   }
@@ -589,6 +611,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
       sampling: group.coverage.sampling,
       coverage: group.coverage,
       layoutIssues: group.layoutIssues,
+      image: group.image,
       bytes: group.image.length,
       warnings: warningsFor(result),
     });
@@ -614,7 +637,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   ).values()];
   const quality = await buildQualityReport({
     projectDir,
-    sheet: grouped ? { ...result, layoutIssues: uniqueLayoutIssues } : result,
+    sheet: multiGroup ? { ...result, layoutIssues: uniqueLayoutIssues } : result,
   });
   const audit = summarizeQualityReport(quality);
   const first = groupResults[0] as InspectGroupResult;
@@ -644,7 +667,10 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     audit,
     bytes: first.bytes,
     warnings,
-    ...(grouped ? { groups: groupResults } : {}),
+    ...(result.issues === undefined ? {} : { issues: result.issues }),
+    ...(result.detailCrops === undefined ? {} : { detailCrops: result.detailCrops }),
+    ...(result.preset === undefined ? {} : { preset: result.preset }),
+    ...(grouped || result.preset !== undefined ? { groups: groupResults } : {}),
   };
 };
 

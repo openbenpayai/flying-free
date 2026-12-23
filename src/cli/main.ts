@@ -22,7 +22,15 @@ import { CliError } from "./errors.ts";
 import { openBrowser } from "./open.ts";
 import { startPreviewServer } from "./preview.ts";
 import type { ExportProgress } from "../render/export.ts";
-import { isSheetSampling, SHEET_MAX_FRAMES, SHEET_SAMPLINGS, type SheetSampling } from "../render/sheet.ts";
+import {
+  isSheetPreset,
+  isSheetSampling,
+  SHEET_MAX_FRAMES,
+  SHEET_PRESETS,
+  SHEET_SAMPLINGS,
+  type SheetPreset,
+  type SheetSampling,
+} from "../render/sheet.ts";
 
 export interface CliIo {
   stdout: (text: string) => void;
@@ -286,7 +294,7 @@ const QUALITY_STATUS_LABEL: Record<string, string> = {
 
 const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> => {
   const args = parseArgv(rest, {
-    value: ["sampling", "frames", "times-ms", "canvas", "entry", "output"],
+    value: ["preset", "sampling", "frames", "times-ms", "canvas", "entry", "output"],
     boolean: ["json", "help"],
     aliases: { j: "json", h: "help" },
   });
@@ -305,6 +313,15 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
           code: "invalid_args",
         });
       }
+    }
+    let preset: SheetPreset | undefined;
+    if (args.values.preset !== undefined) {
+      if (!isSheetPreset(args.values.preset)) {
+        throw new CliError(`--preset 只能是 ${SHEET_PRESETS.join(" / ")}（收到 ${args.values.preset}）`, {
+          code: "invalid_args",
+        });
+      }
+      preset = args.values.preset;
     }
     let sampling: SheetSampling | undefined;
     if (args.values.sampling !== undefined) {
@@ -328,6 +345,7 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
     const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
     const result = await inspectCommand({
       projectDir,
+      ...(preset === undefined ? {} : { preset }),
       ...(sampling === undefined ? {} : { sampling }),
       ...(frames === undefined ? {} : { frames }),
       ...(timesMs === undefined ? {} : { timesMs }),
