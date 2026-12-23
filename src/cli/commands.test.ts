@@ -115,6 +115,10 @@ test("init：写入 .project.json；默认画幅；已存在时只更新传入�
   assert.equal(again.created, false);
   assert.equal(again.title, "勾股定理");
   assert.equal(again.canvas, "9:16");
+  // 省略画幅时保留已有画幅（不会被重置回 16:9）
+  const titleOnly = await initCommand({ cwd: root, target: "pythagorean", title: "勾股定理（新）", packageRoot: packageRootOf() });
+  assert.equal(titleOnly.canvas, "9:16");
+  assert.equal(titleOnly.title, "勾股定理（新）");
 
   await assert.rejects(
     () => initCommand({ cwd: root, target: "勾股定理", packageRoot: packageRootOf() }),
@@ -618,7 +622,22 @@ test("skills/flying-free：不再出现已废弃的工具名", async () => {
   }
   // 这些名字是早期通用能力写法或已被替代的工具：文档必须用真实工具名，
   // 否则模型会去调用不存在的工具。
-  const retired = ["ask_choice", "web_search", "web_fetch", "read_file", "write_file", "edit_file"];
+  const retired = [
+    "ask_choice",
+    "web_search",
+    "web_fetch",
+    "read_file",
+    "write_file",
+    "edit_file",
+    // 已合并进新工具的旧入口名：文档必须直接教新名字，避免模型调用不存在的工具
+    "list_skills",
+    "list_projects",
+    "get_project_state",
+    "create_project",
+    "save_brief",
+    "write_page",
+    "edit_page",
+  ];
   for (const file of files) {
     const text = await readFile(file, "utf8");
     for (const name of retired) {
