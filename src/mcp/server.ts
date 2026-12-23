@@ -121,6 +121,7 @@ import {
   saveDrafts,
 } from "./state.ts";
 import { QUALITY_REPORT_FILE, summarizeInspect } from "./summary.ts";
+import { PERF_FILE, readToolPerf, recordToolPerf } from "./perf.ts";
 
 /* ───────── JSON-RPC / MCP 类型 ───────── */
 
@@ -230,7 +231,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
-- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining），不要重读整个工程。不要把内部检查次数、报错堆栈全部展示给用户。
+- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
 - 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
 - preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
@@ -642,9 +643,9 @@ export const TOOLS: readonly ToolDefinition[] = [
         project: PROJECT_PROP,
         detail: {
           type: "string",
-          enum: ["resume"],
+          enum: ["resume", "perf"],
           description:
-            "resume：只返回继续工作所需的精简摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining）；不传返回完整项目状态",
+            "resume：只返回继续工作所需的精简摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，并附带 perf 摘要）；perf：返回全流程性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）；不传返回完整项目状态",
         },
       },
       required: ["project"],
@@ -1125,8 +1126,30 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
     });
   };
 
-  const toolError = (error: unknown): ToolResult => {
-    if (error instanceof McpToolError) {
+  /** 记录带 project 参数的调用耗时 / 返回文本量到 `.ff/perf.json`（仅统计已有项目，失败不影响工具结果）。 */
+  const recordPerfOf = async (
+    baseCwd: string,
+    tool: string,
+    args: Record<string, unknown>,
+    durationMs: number,
+    textChars: number,
+    images: number,
+  ): Promise<void> => {
+    const rawProject =
+      typeof args.project === "string" && args.project.trim() !== ""
+        ? args.project
+        : tool === "create_project" && typeof args.dir === "string" && args.dir.trim() !== ""
+          ? args.dir
+          : undefined;
+    const projectArg = rawProject;
+    if (projectArg === undefined) return;
+    const projectDir = resolve(baseCwd, projectArg);
+    const info = await stat(projectDir).catch(() => undefined);
+    if (!info?.isDirectory()) return;
+    await recordToolPerf(projectDir, { tool, durationMs, textChars, images });
+  };
+
+  const toolError = (error: unknown): ToolResult => {    if (error instanceof McpToolError) {
       return {
         content: [
           {
@@ -1699,8 +1722,36 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         const projectDir = await resolveProjectDir(cwd, project);
         const projectId = basename(projectDir);
         if (args.detail === "resume") {
-          const resume = await getProjectResume(projectDir, projectId, { previewUrl: previewUrlOf(projectDir) });
-          return { content: [{ type: "text", text: jsonText(resume) }] };
+          const [resume, perf] = await Promise.all([
+            getProjectResume(projectDir, projectId, { previewUrl: previewUrlOf(projectDir) }),
+            readToolPerf(projectDir),
+          ]);
+          return {
+            content: [
+              {
+                type: "text",
+                text: jsonText({
+                  ...resume,
+                  perf: {
+                    calls: perf.calls,
+                    wallMs: perf.wallMs,
+                    toolMs: perf.toolMs,
+                    thinkMs: perf.thinkMs,
+                    textChars: perf.textChars,
+                    images: perf.images,
+                  },
+                }),
+              },
+            ],
+          };
+        }
+        if (args.detail === "perf") {
+          const perf = await readToolPerf(projectDir);
+          return {
+            content: [
+              { type: "text", text: jsonText({ success: true, project: projectId, file: PERF_FILE, ...perf }) },
+            ],
+          };
         }
         const [payload, composition, versions, assetLibrary, fingerprint] = await Promise.all([
           getProjectState(projectDir, projectId, { previewUrl: previewUrlOf(projectDir) }),
@@ -2571,12 +2622,19 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         const validation = validateArguments(args, tool.inputSchema);
         if (validation) return toolError(new McpToolError("INVALID_ARGS", validation));
         const meta = asObject(params._meta);
+        const startedAt = Date.now();
+        let toolResult: ToolResult;
         try {
-          return await runTool(name, args, meta.progressToken);
+          toolResult = await runTool(name, args, meta.progressToken);
         } catch (error) {
+          await recordPerfOf(cwd, name, args, Date.now() - startedAt, 0, 0).catch(() => undefined);
           if (error instanceof RpcError) throw error;
           return toolError(error);
         }
+        const textChars = toolResult.content.reduce((sum, item) => (item.type === "text" ? sum + item.text.length : sum), 0);
+        const images = toolResult.content.filter((item) => item.type === "image").length;
+        await recordPerfOf(cwd, name, args, Date.now() - startedAt, textChars, images).catch(() => undefined);
+        return toolResult;
       }
 
       case "resources/list":

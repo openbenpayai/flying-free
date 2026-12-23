@@ -137,7 +137,7 @@ open_viewer 交付 → 按需导出 MP4
 
 `preview_sheet` 默认 `detail: "summary"`，只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`；需要更多字段传 `detail: "compact"`。其他工具默认返回 compact，只保留执行与验收所需字段；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`。完整自检报告始终保存在工程目录 `.ff/quality-report.json`，需要再读。`read_skill` 默认返回摘要与关键点，完整原文传 `detail: "full"` 或读 Resource。
 
-**恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。上下文压缩或隔一段时间回来优先传 `detail: "resume"`：只返回 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality`（`automatic` + `stale`，来自实际记录）/ `visualReview` / `remaining`，不必重读整个工程；没有 `confirm_visual_review` 记录时 `visual_review` 不会默认通过。
+**恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。上下文压缩或隔一段时间回来优先传 `detail: "resume"`：只返回 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality`（`automatic` + `stale`，来自实际记录）/ `visualReview` / `remaining` 与 `perf` 摘要，不必重读整个工程；没有 `confirm_visual_review` 记录时 `visual_review` 不会默认通过。需要完整性能统计时传 `detail: "perf"`（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间，也保存在 `.ff/perf.json`）。
 
 **改坏了**：`restore_page` 回到上次有效作品备份；整项目回退用 `manage_versions.restore`（恢复前自动留存）。两者之后都要重新 `preview_sheet`。
 

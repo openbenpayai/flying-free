@@ -1133,6 +1133,42 @@ test("get_project_state resume：精简恢复摘要只来自实际记录，视�
   assert.equal(invalid.isError, true);
 });
 
+test("get_project_state perf：记录每个项目工具调用的耗时、返回文本量与图片数，并在 resume 返回摘要", async () => {
+  const cwd = await tempDir("ff-mcp-perf-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { inspect: fakeInspect } });
+  await callTool(server, "create_project", { dir: "perf-check" });
+  await callTool(server, "write_page", { project: "perf-check", content: "<!doctype html><h1>性能</h1>" });
+  await callTool(server, "preview_sheet", { project: "perf-check", frames: 2 });
+
+  const perf = okJson<{
+    file: string;
+    calls: number;
+    toolMs: number;
+    wallMs: number;
+    thinkMs: number;
+    textChars: number;
+    images: number;
+    byTool: Record<string, { calls: number; durationMs: number; textChars: number; images: number }>;
+  }>(await callTool(server, "get_project_state", { project: "perf-check", detail: "perf" }));
+  assert.equal(perf.file, ".ff/perf.json");
+  assert.ok(perf.calls >= 3);
+  assert.ok(perf.toolMs >= 0);
+  assert.ok(perf.wallMs >= perf.thinkMs);
+  assert.ok(perf.textChars > 0);
+  assert.ok(perf.images >= 1);
+  assert.ok((perf.byTool.write_page?.calls ?? 0) >= 1);
+  assert.ok((perf.byTool.preview_sheet?.textChars ?? 0) > 0);
+  assert.ok((perf.byTool.preview_sheet?.images ?? 0) >= 1);
+  assert.ok((await stat(join(cwd, "perf-check", ".ff", "perf.json"))).isFile());
+
+  const resume = okJson<{
+    perf: { calls: number; wallMs: number; toolMs: number; thinkMs: number; textChars: number; images: number };
+  }>(await callTool(server, "get_project_state", { project: "perf-check", detail: "resume" }));
+  assert.ok(resume.perf.calls >= 3);
+  assert.ok(resume.perf.textChars > 0);
+  assert.ok(resume.perf.images >= 1);
+});
+
 test("get_project_state resume：多幕工程识别未组装 / 已组装与时长、场景数", async () => {
   const cwd = await tempDir("ff-mcp-resume-comp-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { inspect: fakeInspect } });
