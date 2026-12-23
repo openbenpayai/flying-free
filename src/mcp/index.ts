@@ -25,7 +25,8 @@ const USAGE = `用法：npx flying-free mcp
 }
 
 能力：
-  Tools      项目与产物  get_project_state / list_projects / save_brief / save_drafts / open_viewer
+  Tools      项目与产物  get_project_state / list_projects / save_brief / save_drafts / open_viewer /
+                         confirm_visual_review
              页面与声音  list_skills / check_environment / read_skill / create_project / read_page /
                          write_page / edit_page / restore_page / preview_sheet / synth_voice / render_video
              工程管理    manage_scenes / manage_assets / manage_versions / manage_captions /

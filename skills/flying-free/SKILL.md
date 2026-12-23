@@ -106,7 +106,7 @@ open_viewer 交付 → 按需导出 MP4
 
 返回结果里 **`issues` 是结构化问题清单**（`type` / `severity` / `timeMs` / `selector` / `text`），照着改就行，不用自己从拼图里找问题。问题处的原分辨率局部截图会作为**独立图片**接在拼图之后返回，`issues` 里带 `cropIndex` 的问题对应第 `cropIndex+1` 张局部图，同时写到 `preview-crop-<n>.jpg`——需要看清细节时直接看这些图，不要自己再写截图脚本。`layout` 层已自动检测字幕末行孤字（`caption_orphan`，P1）与疑似空白帧（`possible_blank_frame`，仅提示——黑场可能是刻意设计；它按"是否真的画出内容"判断，纯 CSS 画面不会被误判）。同时运行 engineering / layout / timeline / render 四层审计，写入 `.ff/quality.json`；返回的 `timings` 给出本次自检各阶段耗时。
 
-**必须实际查看返回的图片再判断。** 自动审计通过不代表可以跳过视觉验收；它不判断构图、节奏、动效观感、声音表现与内容准确性。
+**必须实际查看返回的图片再判断。** 自动审计通过不代表可以跳过视觉验收；它不判断构图、节奏、动效观感、声音表现与内容准确性。实际看过图并确认无阻塞问题后调用 `confirm_visual_review` 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。
 
 档位与预算（用于收敛，不是服务端拦截）：
 
@@ -130,14 +130,14 @@ open_viewer 交付 → 按需导出 MP4
 
 ## 工具选择
 
-1. 有 flying-free MCP 工具（`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`、`list_skills`、`check_environment`、`read_skill`、`create_project`、`read_page`、`write_page`、`edit_page`、`restore_page`、`synth_voice`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）→ **优先用 MCP**，完整流程以 MCP 为准。
+1. 有 flying-free MCP 工具（`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`、`confirm_visual_review`、`list_skills`、`check_environment`、`read_skill`、`create_project`、`read_page`、`write_page`、`edit_page`、`restore_page`、`synth_voice`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）→ **优先用 MCP**，完整流程以 MCP 为准。
 2. 没有 MCP 但有终端 → 用 CLI（`npx -y flying-free <子命令>`），见文末命令速查。
 3. 都没有 → 提示用户安装配置。
 4. **不要对同一个操作重复调用 MCP 和 CLI。**
 
 `preview_sheet` 默认 `detail: "summary"`，只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`；需要更多字段传 `detail: "compact"`。其他工具默认返回 compact，只保留执行与验收所需字段；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`。完整自检报告始终保存在工程目录 `.ff/quality-report.json`，需要再读。`read_skill` 默认返回摘要与关键点，完整原文传 `detail: "full"` 或读 Resource。
 
-**恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。先看 `brief` 再对照产物与 `quality` 决定下一步。
+**恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。上下文压缩或隔一段时间回来优先传 `detail: "resume"`：只返回 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality`（`automatic` + `stale`，来自实际记录）/ `visualReview` / `remaining`，不必重读整个工程；没有 `confirm_visual_review` 记录时 `visual_review` 不会默认通过。
 
 **改坏了**：`restore_page` 回到上次有效作品备份；整项目回退用 `manage_versions.restore`（恢复前自动留存）。两者之后都要重新 `preview_sheet`。
 

@@ -959,6 +959,113 @@ test("preview_sheet：默认 summary 精简返回，汇总四层问题并把完�
   assert.ok(compactMeta.layoutIssues && compactMeta.layoutIssues.length > 0);
 });
 
+test("get_project_state resume：精简恢复摘要只来自实际记录，视觉验收需显式确认且改动后过期", async () => {
+  const cwd = await tempDir("ff-mcp-resume-");
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: fakeInspect, render: fakeRender },
+  });
+  await callTool(server, "create_project", { dir: "resume-check", title: "恢复摘要" });
+
+  type Resume = {
+    success: boolean;
+    briefConfirmed: boolean;
+    durationMs: number | null;
+    scenes: number | null;
+    voiceReady: boolean;
+    audioReady: boolean;
+    compositionBuilt: boolean;
+    quality: { automatic: string; stale: boolean; checkedAt?: number };
+    visualReview: { confirmed: boolean; stale?: boolean; confirmedAt?: number };
+    remaining: string[];
+  };
+  const resume = async (): Promise<Resume> =>
+    okJson<Resume>(await callTool(server, "get_project_state", { project: "resume-check", detail: "resume" }));
+
+  const initial = await resume();
+  assert.equal(initial.success, true);
+  assert.equal(initial.briefConfirmed, false);
+  assert.equal(initial.durationMs, null);
+  assert.equal(initial.scenes, null);
+  assert.equal(initial.voiceReady, false);
+  assert.equal(initial.audioReady, true);
+  assert.equal(initial.compositionBuilt, false);
+  assert.equal(initial.quality.automatic, "unchecked");
+  assert.equal(initial.quality.stale, false);
+  assert.deepEqual(initial.visualReview, { confirmed: false });
+  assert.ok(initial.remaining.includes("confirm_brief"));
+  assert.ok(initial.remaining.includes("write_page"));
+
+  await callTool(server, "save_brief", { project: "resume-check", title: "恢复摘要", confirmed: true });
+  await callTool(server, "write_page", { project: "resume-check", content: "<!doctype html><h1>V1</h1>" });
+  const beforeCheck = await resume();
+  assert.equal(beforeCheck.briefConfirmed, true);
+  assert.ok(beforeCheck.remaining.includes("preview_sheet"));
+  assert.ok(beforeCheck.remaining.includes("visual_review"));
+
+  await callTool(server, "preview_sheet", { project: "resume-check", frames: 2 });
+  const afterCheck = await resume();
+  assert.equal(afterCheck.quality.automatic, "pass");
+  assert.equal(afterCheck.quality.stale, false);
+  assert.equal(afterCheck.durationMs, 5000);
+  assert.equal(afterCheck.visualReview.confirmed, false, "自动审计通过不等于视觉验收通过");
+  assert.ok(afterCheck.remaining.includes("visual_review"));
+  assert.ok(afterCheck.remaining.includes("render_video"));
+
+  const confirmed = okJson<{ visualReview: { confirmed: boolean; confirmedAt?: number; note?: string } }>(
+    await callTool(server, "confirm_visual_review", { project: "resume-check", note: "构图与字幕已查看" }),
+  );
+  assert.equal(confirmed.visualReview.confirmed, true);
+  assert.equal(confirmed.visualReview.note, "构图与字幕已查看");
+  const afterConfirm = await resume();
+  assert.equal(afterConfirm.visualReview.confirmed, true);
+  assert.ok(!afterConfirm.remaining.includes("visual_review"));
+
+  // 页面一改：质量与视觉验收都过期
+  await callTool(server, "edit_page", { project: "resume-check", old_text: "V1", new_text: "V2" });
+  const stale = await resume();
+  assert.equal(stale.quality.stale, true);
+  assert.equal(stale.visualReview.confirmed, false);
+  assert.equal(stale.visualReview.stale, true);
+  assert.ok(stale.remaining.includes("preview_sheet"));
+  assert.ok(stale.remaining.includes("visual_review"));
+
+  const invalid = await callTool(server, "get_project_state", { project: "resume-check", detail: "nope" });
+  assert.equal(invalid.isError, true);
+});
+
+test("get_project_state resume：多幕工程识别未组装 / 已组装与时长、场景数", async () => {
+  const cwd = await tempDir("ff-mcp-resume-comp-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { inspect: fakeInspect } });
+  await callTool(server, "create_project", { dir: "multi-scene" });
+  await callTool(server, "manage_scenes", {
+    project: "multi-scene",
+    action: "upsert",
+    id: "intro",
+    name: "开场",
+    durationMs: 2000,
+    html: "<div class='intro'>开场</div>",
+  });
+  type Resume = {
+    scenes: number | null;
+    compositionBuilt: boolean;
+    durationMs: number | null;
+    remaining: string[];
+  };
+  const before = okJson<Resume>(await callTool(server, "get_project_state", { project: "multi-scene", detail: "resume" }));
+  assert.equal(before.scenes, 1);
+  assert.equal(before.compositionBuilt, false);
+  assert.equal(before.durationMs, 2000);
+  assert.ok(before.remaining.includes("build_composition"));
+
+  const built = await callTool(server, "build_composition", { project: "multi-scene" });
+  assert.equal(built.isError, undefined);
+  const after = okJson<Resume>(await callTool(server, "get_project_state", { project: "multi-scene", detail: "resume" }));
+  assert.equal(after.compositionBuilt, true);
+  assert.ok(!after.remaining.includes("build_composition"));
+});
+
 test("preview_sheet：path 参数用于草稿页自检，传给 inspectCommand 作为入口", async () => {
   const cwd = await tempDir("ff-mcp-draft-inspect-");
   let seenEntry: string | undefined;

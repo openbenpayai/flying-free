@@ -26,6 +26,8 @@ import {
 } from "../project/project.ts";
 import { specOfSize } from "../render/specs.ts";
 import { calculateProjectFingerprint } from "../project/fingerprint.ts";
+import { readComposition } from "../composition/composition.ts";
+import { buildTimeline, readNarrationManifest, type Timeline } from "../composition/timeline.ts";
 import {
   QUALITY_LAYERS,
   type QualityAuditSummary,
@@ -518,6 +520,189 @@ export const getProjectState = async (
       selectedDraft,
     },
     quality,
+    ...(options.previewUrl === undefined ? {} : { previewUrl: options.previewUrl }),
+  };
+};
+
+/* ───────── 视觉验收记录（.ff/visual-review.json） ───────── */
+
+export const VISUAL_REVIEW_FILE = join(".ff", "visual-review.json");
+
+export interface VisualReviewState {
+  confirmed: boolean;
+  stale?: boolean;
+  confirmedAt?: number;
+  note?: string;
+}
+
+interface VisualReviewRecord {
+  fingerprint: string;
+  confirmedAt: number;
+  note?: string;
+}
+
+const readVisualReviewRecord = async (projectDir: string): Promise<VisualReviewRecord | null> => {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(projectDir, VISUAL_REVIEW_FILE), "utf8"));
+    if (!isRecord(parsed)) return null;
+    if (typeof parsed.fingerprint !== "string" || parsed.fingerprint === "") return null;
+    if (typeof parsed.confirmedAt !== "number" || !Number.isFinite(parsed.confirmedAt)) return null;
+    return {
+      fingerprint: parsed.fingerprint,
+      confirmedAt: parsed.confirmedAt,
+      ...(typeof parsed.note === "string" && parsed.note.trim() !== "" ? { note: parsed.note.trim() } : {}),
+    };
+  } catch {
+    return null;
+  }
+};
+
+/** 视觉验收状态来自实际记录：没记录过或项目已改动都视为未确认。 */
+export const readVisualReview = async (projectDir: string): Promise<VisualReviewState> => {
+  const record = await readVisualReviewRecord(projectDir);
+  if (!record) return { confirmed: false };
+  const current = (await calculateProjectFingerprint(projectDir)).fingerprint;
+  if (record.fingerprint !== current) {
+    return {
+      confirmed: false,
+      stale: true,
+      confirmedAt: record.confirmedAt,
+      ...(record.note === undefined ? {} : { note: record.note }),
+    };
+  }
+  return {
+    confirmed: true,
+    confirmedAt: record.confirmedAt,
+    ...(record.note === undefined ? {} : { note: record.note }),
+  };
+};
+
+export const recordVisualReview = async (projectDir: string, note?: string): Promise<VisualReviewState> => {
+  const fingerprint = (await calculateProjectFingerprint(projectDir)).fingerprint;
+  const confirmedAt = Date.now();
+  const trimmed = note?.trim();
+  await writeJsonAtomic(join(projectDir, VISUAL_REVIEW_FILE), {
+    version: 1,
+    fingerprint,
+    confirmedAt,
+    ...(trimmed ? { note: trimmed } : {}),
+  });
+  return { confirmed: true, confirmedAt, ...(trimmed ? { note: trimmed } : {}) };
+};
+
+/* ───────── 恢复工作用的精简摘要 ───────── */
+
+export interface ProjectResume {
+  success: true;
+  project: string;
+  title: string;
+  briefConfirmed: boolean;
+  durationMs: number | null;
+  scenes: number | null;
+  voiceReady: boolean;
+  audioReady: boolean;
+  compositionBuilt: boolean;
+  quality: {
+    automatic: "pass" | "warning" | "fail" | "unchecked";
+    stale: boolean;
+    checkedAt?: number;
+  };
+  visualReview: VisualReviewState;
+  remaining: string[];
+  previewUrl?: string;
+}
+
+const statusFromRecord = (record: QualityRecord): "pass" | "warning" | "fail" =>
+  record.audit?.overall ?? (record.errors > 0 ? "fail" : record.warnings > 0 ? "warning" : "pass");
+
+const fileExists = (projectDir: string, relativePath: string): boolean => {
+  try {
+    return existsSync(join(projectDir, normalizeProjectPath(relativePath)));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * 上下文压缩 / 隔一段时间回来时用：不返回完整 brief 与时间轴，只回答
+ * 「做到哪一步、哪些资源就绪、自动质量与视觉验收什么状态、还剩什么」。
+ */
+export const getProjectResume = async (
+  projectDir: string,
+  projectId: string,
+  options: { previewUrl?: string } = {},
+): Promise<ProjectResume> => {
+  const [brief, meta, video, qualityState, qualityRecord, visualReview, composition, manifest, pageContent] =
+    await Promise.all([
+      readBrief(projectDir),
+      readProjectMeta(projectDir, projectId),
+      findVideoFile(projectDir),
+      readQualityState(projectDir),
+      readQualityRecord(projectDir),
+      readVisualReview(projectDir),
+      readComposition(projectDir),
+      readNarrationManifest(projectDir),
+      readFile(join(projectDir, PAGE_FILE), "utf8").catch(() => undefined),
+    ]);
+  let timeline: Timeline | undefined;
+  if (composition) {
+    try {
+      timeline = await buildTimeline(projectDir, composition);
+    } catch {
+      timeline = undefined;
+    }
+  }
+  const voicePaths = timeline ? timeline.voice.map((voice) => voice.path) : manifest.segments.map((segment) => segment.file);
+  const audioPaths = timeline
+    ? [
+        ...timeline.voice.map((voice) => voice.path),
+        ...(timeline.music === undefined ? [] : [timeline.music.path]),
+        ...timeline.sounds.map((sound) => sound.path),
+      ]
+    : manifest.segments.map((segment) => segment.file);
+  const voiceReady = voicePaths.length > 0 && voicePaths.every((path) => fileExists(projectDir, path));
+  const audioReady = audioPaths.every((path) => fileExists(projectDir, path));
+  const compositionBuilt =
+    composition !== undefined &&
+    composition !== null &&
+    composition.scenes.length > 0 &&
+    pageContent !== undefined &&
+    composition.scenes.every((scene) => pageContent.includes(`id="ff-scene-${scene.id}"`));
+  const automatic: ProjectResume["quality"]["automatic"] = qualityState.checked
+    ? (qualityState.audit?.overall ?? (qualityRecord ? statusFromRecord(qualityRecord) : "unchecked"))
+    : qualityRecord
+      ? statusFromRecord(qualityRecord)
+      : "unchecked";
+  const title = (typeof brief?.title === "string" && brief.title.trim()) || meta.title || projectId;
+  const freshness = await readVideoFreshness(projectDir, video);
+  const remaining: string[] = [];
+  if (brief?.confirmed !== true) remaining.push("confirm_brief");
+  const hasComposition = composition !== null && composition !== undefined;
+  if (hasComposition && !compositionBuilt) remaining.push("build_composition");
+  if (!hasComposition && pageContent === undefined) remaining.push("write_page");
+  if (pageContent !== undefined) {
+    if (!qualityState.checked) remaining.push("preview_sheet");
+    else if (automatic === "fail") remaining.push("fix_issues");
+    if (!visualReview.confirmed) remaining.push("visual_review");
+    if (video === null || freshness.stale) remaining.push("render_video");
+  }
+  return {
+    success: true,
+    project: projectId,
+    title,
+    briefConfirmed: brief?.confirmed === true,
+    durationMs: timeline?.durationMs ?? qualityRecord?.durationMs ?? null,
+    scenes: composition ? composition.scenes.length : null,
+    voiceReady,
+    audioReady,
+    compositionBuilt,
+    quality: {
+      automatic,
+      stale: qualityState.stale === true,
+      ...(qualityRecord === null ? {} : { checkedAt: qualityRecord.checkedAt }),
+    },
+    visualReview,
+    remaining,
     ...(options.previewUrl === undefined ? {} : { previewUrl: options.previewUrl }),
   };
 };
