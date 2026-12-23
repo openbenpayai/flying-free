@@ -79,7 +79,7 @@ open_viewer 交付 → 按需导出 MP4
 
 **建项目与保存方案**：`create_project({ dir, canvas, title })`（`dir` 用 ASCII，同时是项目 id），然后 `save_brief` 写入最终确认的方案——`confirmed: true`（用户确认）或 `confirmedBy: "delegated"`（用户授权自定）。方案改动但没重新确认时，服务端会自动清除确认状态。
 
-**写页面**：简单作品直接 `write_page` 写单文件自包含的 `page.html`；改稿先 `read_page` 再 `edit_page` 精确替换。**多幕 / 长片 / 需要逐幕精修**用 `manage_scenes` 维护 `composition.json` + `scenes/<id>.html`，再用 `build_composition` 组装——组装时可同时传 `inspect: { preset: "standard" }`（或 `{ timesMs: [...] }`）在组装成功后直接自检并返回 summary 与拼图，组装失败则不执行自检。改第 5 幕只写第 5 幕，重新组装会覆盖生成的 `page.html`，所以持续修改要改源文件再组装。总时长上限 5 分钟。多幕作品可在 `shared/` 放作品级公共资源：`theme.css`（全局 CSS 变量 / 字体 / 公共类，不按场景作用域化）、`motion.js`（场景脚本前执行的公共 JS）、`symbols.svg`（`<symbol>` 定义，组装成隐藏 SVG，各幕用 `<use href="#id" />` 复用），`build_composition` 会自动内联，不必每幕重复声明。
+**写页面**：简单作品直接 `write_page` 写单文件自包含的 `page.html`；改稿先 `read_page` 再 `edit_page` 精确替换。**多幕 / 长片 / 需要逐幕精修**用 `manage_scenes` 维护 `composition.json` + `scenes/<id>.html`，再用 `build_composition` 组装——组装时可同时传 `inspect: { preset: "standard" }`（或 `{ timesMs: [...] }`）在组装成功后直接自检并返回 summary 与拼图，组装失败则不执行自检。改第 5 幕只写第 5 幕，重新组装会覆盖生成的 `page.html`，所以持续修改要改源文件再组装。总时长上限 5 分钟。多幕作品可在 `shared/` 放作品级公共资源：`theme.css`（全局 CSS 变量 / 字体 / 公共类，不按场景作用域化）、`motion.js`（场景脚本前执行的公共 JS）、`symbols.svg`（`<symbol>` 定义，组装成隐藏 SVG，各幕用 `<use href="#id" />` 复用），`build_composition` 会自动内联，不必每幕重复声明。组装页还会自动注入轻量动画原语 `window.ff`（`progress / range / stagger`、`clamp / lerp / mapRange`、`easeOut / easeIn / easeInOut / spring`、`transform / opacity / reveal`、`drawPath / followPath`、`counter / formatNumber`、`seededRandom`），可按需解构使用，不强制；自定义 `__ffSeek` 时间轴机制保持不变。
 
 **从创作时就把多画幅做进去**：用 `vw` / `vh` / `vmin`、flex / grid、`clamp()`，不写死像素坐标，确保 16:9 / 9:16 / 1:1 / 4:5 都成立。
 

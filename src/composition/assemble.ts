@@ -19,6 +19,7 @@ import { PAGE_FILE } from "../artifacts.ts";
 import { readComposition, type Composition } from "./composition.ts";
 import { buildTimeline, type Timeline, type TimelineConflict, type TimelineScene } from "./timeline.ts";
 import { calculateProjectFingerprint } from "../project/fingerprint.ts";
+import { FF_RUNTIME_SCRIPT } from "./runtime.ts";
 
 export interface AssembleResult {
   ok: boolean;
@@ -433,6 +434,9 @@ window.__ff = {
 };
 window.__ff.scenes = ${escapeScriptJson(scenesMeta)};
 window.__ff.captions = ${escapeScriptJson(timeline.captions)};
+</script>
+<script>
+${FF_RUNTIME_SCRIPT}
 </script>
 ${motionBlock}${sceneScripts.map((script) => `<script>\n${script}\n</script>`).join("\n")}
 <script>
