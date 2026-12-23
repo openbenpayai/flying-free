@@ -284,6 +284,19 @@ test("timeline：只读输出场景起止 / 旁白 / 字幕与冲突；无 compo
   const full = await timelineCommand({ projectDir: dir, detail: "full" });
   assert.ok(full.timeline !== undefined);
   assert.equal(full.timeline?.scenes.length, 2);
+
+  // 存在时间轴冲突时 success 与 ok 必须一致为 false，避免 Agent 只看 success 误判为通过
+  await writeFiles(dir, {
+    "captions/captions.json": JSON.stringify({
+      version: 1,
+      cues: [{ id: "c-bad", text: "越界字幕", startMs: 0, endMs: 9999 }],
+    }),
+  });
+  const conflicted = await timelineCommand({ projectDir: dir });
+  assert.equal(conflicted.ok, false);
+  assert.equal(conflicted.success, false);
+  assert.equal(conflicted.status, "fail");
+  assert.ok(conflicted.conflicts.some((conflict) => conflict.code === "invalid_caption"));
 });
 
 test("build：dry-run 不写入任何工程数据，正式组装生成 page.html，冲突时不覆盖原页面", async () => {

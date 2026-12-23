@@ -367,7 +367,7 @@ export interface TimelineSceneSummary {
 }
 
 export interface TimelineSummary {
-  success: true;
+  success: boolean;
   ok: boolean;
   command: "timeline";
   hasComposition: boolean;
@@ -434,7 +434,7 @@ export const timelineCommand = async (options: TimelineCommandOptions): Promise<
   const ok = conflicts.length === 0;
   const status: DiagnosticStatus = ok ? "pass" : "fail";
   const base: TimelineSummary = {
-    success: true,
+    success: ok,
     ok,
     command: "timeline",
     hasComposition: true,
