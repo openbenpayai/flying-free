@@ -62,7 +62,8 @@ export const readCaptions = async (projectDir: string): Promise<CaptionsDocument
       if (!isRecord(raw)) continue;
       if (typeof raw.id !== "string" || typeof raw.text !== "string") continue;
       if (typeof raw.startMs !== "number" || typeof raw.endMs !== "number") continue;
-      if (raw.startMs < 0 || raw.endMs <= raw.startMs) continue;
+      if (!Number.isFinite(raw.startMs) || !Number.isFinite(raw.endMs)) continue;
+      // 保留时间范围非法的字幕：不能静默丢掉已有记录；写入时会校验并报错
       cues.push({
         id: raw.id,
         text: raw.text,

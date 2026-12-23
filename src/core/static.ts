@@ -259,7 +259,9 @@ const lintCommandWithContext = async (
   // 字幕时间检查：有 composition 时以统一时间轴为准，否则用页面声明时长
   const captions = await readCaptionCues(projectDir);
   const staticInfo: StaticPageInfo = pageHtml === undefined ? { audioPaths: [] } : readStaticPageInfo(pageHtml);
-  const durationMs = timeline?.durationMs ?? staticInfo.durationMs;
+  // 草稿入口优先用自己的时长，避免被 composition 的总时长覆盖而误报字幕越界
+  const durationMs =
+    entry === PAGE_FILE ? timeline?.durationMs ?? staticInfo.durationMs : staticInfo.durationMs ?? timeline?.durationMs;
   if (pageExists && durationMs === undefined) {
     issues.push({
       layer: "render",
