@@ -100,8 +100,8 @@ npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 
 ### 自检与交付
 
-1. **整体检查**：`preview_sheet` 默认等间隔取 6 帧，生成 `preview.jpg`。也可按场景或转场采样，每组最多 24 帧。正式页面整体检查同时生成 `cover.jpg`，并将工程、布局、时间轴、渲染四层审计摘要记录到 `.ff/quality.json`。
-2. **看图、修改、复检**：Agent 实际查看拼图，核对内容、布局、转场、音画同步和已确认方案。`timesMs` 可定点复看，默认写 `preview-detail.jpg`，不更新整体自检状态。`groups` 可在一次调用中组合最多 8 组检查。自动审计不能替代看图，局部复看不能替代整体复检。
+1. **一次调用完成验收**：`preview_sheet` 传 `preset` 即可——`quick`（整体 6 帧 + 首尾）、`standard`（整体 9 帧 + 首尾 + 转场，推荐默认）、`refine`（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。`include` 可关掉其中某项。正式页面整体检查同时生成 `cover.jpg`，并将工程、布局、时间轴、渲染四层审计摘要记录到 `.ff/quality.json`。
+2. **看问题清单，不看天书**：返回的 `issues` 是结构化问题清单（`type` / `severity` / `timeMs` / `selector` / `text`），照着改即可。`layout` 层已自动检测字幕末行孤字（`caption_orphan`）与疑似空白帧（`possible_blank_frame`，仅提示，黑场可能是刻意设计）。`timesMs` 可定点复看，默认写 `preview-detail.jpg`，不更新整体自检状态。`groups` 可自定义最多 8 组检查。自动审计不能替代看图，局部复看不能替代整体复检。
 3. **交付作品页**：初版通过基础检查后，`open_viewer` 返回本地作品链接。可以搜索项目、播放或操作页面、切换规格和下载文件。Viewer 不接收创作指令，修改仍在 Agent 对话里完成。
 4. **按需导出**：默认由用户在 Viewer 自助导出。已经明确要求 MP4 时，Agent 继续调用 `render_video`，不再重复询问。`technicalCheck` 核对分辨率、帧率、时长、音轨和采样率，失败时不交付新成片。
 
@@ -168,6 +168,7 @@ npx -y flying-free preview ./demo
 | --- | --- |
 | `npx -y flying-free skills --json` | 列出创作能力文档 |
 | `npx -y flying-free skill html-protocol` | 阅读页面协议全文 |
+| `npx -y flying-free inspect ./demo --preset standard --json` | 一次检查整体、首尾与转场（推荐）；`quick` / `refine` 可换档 |
 | `npx -y flying-free inspect ./demo --entry drafts/A.html --json` | 检查已有草稿，不覆盖正式封面 |
 | `npx -y flying-free inspect ./demo --times-ms 1400,1500,1600 --json` | 定点复看 1–24 个毫秒时刻，与 `--frames` 互斥 |
 | `npx -y flying-free inspect ./demo --sampling scenes --json` | 每幕取代表画面；改成 `transitions` 取转场前后。两者都要求 `window.__ff.scenes`，不能与 `--frames` 或 `--times-ms` 混用。 |
