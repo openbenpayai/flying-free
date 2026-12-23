@@ -36,9 +36,9 @@
       ↓
 用户最终确认（或调整）
       ↓
-保存已确认方案（save_brief confirmed: true）
+一次建项目并保存已确认方案（manage_project confirmed: true）
       ↓
-创作与生成（create_project → write_page / edit_page）
+创作与生成（update_page 写单页，或 manage_scenes → build_composition 默认组装并自检）
       ↓
 检查 → 修改 → 复检（preview_sheet 实际看画面）
       ↓
@@ -147,9 +147,9 @@ Agent 内部始终区分四类需求信息，并区分 **用户提供的需求**
 | --- | --- |
 | Skill（`skills/flying-free/SKILL.md` 与 `references/creation.md`、`quality-check.md`） | 定义需求理解、文字内容方向必给规则、默认值推荐、方案汇总与最终确认、例外处理、六维质量闭环与验收的方法论 |
 | MCP Server Instructions（`src/mcp/server.ts`） | 未安装 Skill 时也遵循同一套核心交互原则；`src/mcp/prompts.ts` 的预设提示词遵循同样流程 |
-| `save_brief`（`src/mcp/state.ts`） | 保存已确认的创作方案，作为制作与验收依据：`confirmed` / `confirmedAt` / `confirmedBy`、规格、`contentPlan`、`requirements`、`defaults`（Agent 推荐默认值）、`openQuestions` 等；不拦闸、不生成确认决定；已确认方案被改动但未重新确认时自动清除确认状态 |
+| `manage_project`（`src/mcp/server.ts` + `src/mcp/state.ts` 的 `saveBrief`） | 一次完成建项目与保存已确认的创作方案，作为制作与验收依据：`confirmed` / `confirmedAt` / `confirmedBy`、规格、`contentPlan`、`requirements`、`defaults`（Agent 推荐默认值）、`openQuestions` 等；不拦闸、不生成确认决定；已确认方案被改动但未重新确认时自动清除确认状态 |
 | `preview_sheet` | 返回与导出相同渲染路径的多帧画面，供 Agent 对照已确认方案检查、修改、复检 |
-| `get_project_state` | 恢复项目客观状态与已确认创作需求（`brief`、`artifacts`、`quality`、`previewUrl`） |
+| `get_project` | 恢复项目客观状态与已确认创作需求（`brief`、`artifacts`、`quality`、`previewUrl`）；省略 `project` 时列出历史项目 |
 | Viewer（`web/src/viewer/ViewerApp.tsx`） | 专注作品预览、播放、导出与下载；不承载方案确认 / 审批流程；顶部只保留作品目录与设置（标准齿轮图标），不放主题快捷按钮——外观主题在设置里切换 |
 
 **明确不做**：强制工作流状态机、阶段审批页面、确认弹窗、必须点击的「下一步」按钮、把需求确认做成表单或问卷。
@@ -159,7 +159,7 @@ Agent 内部始终区分四类需求信息，并区分 **用户提供的需求**
 - `skills/flying-free/SKILL.md`：创作原则、完整流程、需求管理、方案确认与例外、六维质量闭环、工具速查与作品页说明。
 - `skills/flying-free/references/creation.md`：完整方法论与端到端示例（重点未定先给方向 / 宽泛需求 / 重点已明确 / 视觉多方向 / 局部修改）。
 - `skills/flying-free/references/quality-check.md`：六维检查清单、复检循环、交付前验收与对用户汇报原则。
-- `src/mcp/server.ts`：`SERVER_INSTRUCTIONS`、`save_brief` / `get_project_state` / `preview_sheet` 工具描述与参数 schema。
+- `src/mcp/server.ts`：`SERVER_INSTRUCTIONS`、`manage_project` / `get_project` / `update_page` / `preview_sheet` / `build_composition` 工具描述与参数 schema；默认路径（MCP 优先、Skill 文件优先、组装时自检、旁白同步字幕、默认 standard）写在 Instructions 与工具描述里。
 - `src/mcp/state.ts`：`saveBrief` 的确认状态维护与内容变化失效逻辑；`BRIEF_FIELDS` 扩展规格、风格、声音、内容安排、默认值、待补充信息等字段。
 - `src/mcp/prompts.ts`：四个预设提示词的流程说明。
 - `web/src/viewer/ViewerApp.tsx`、`web/src/common/icons.tsx`：移除顶部主题快捷按钮；设置图标改为标准齿轮。

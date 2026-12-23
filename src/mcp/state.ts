@@ -3,8 +3,8 @@
  * 向宿主 Agent 返回客观事实——项目里有什么、缺什么、质量检查过没有。
  *
  * 设计约定：
- * - 不规定创作顺序，也不做阶段拦闸：write_page / edit_page / render_video 不要求先确认或选稿；
- * - save_brief 保存需求与最终确认的创作方案（confirmed / confirmedBy / 需求来源 / 内容安排），
+ * - 不规定创作顺序，也不做阶段拦闸：update_page / render_video 不要求先确认或选稿；
+ * - manage_project 保存需求与最终确认的创作方案（confirmed / confirmedBy / 需求来源 / 内容安排），
  *   作为后续制作与验收的依据，但不生成待用户确认的决定，也不阻断调用；
  * - save_drafts 可选，不会自动生成待用户确认的决定；
  * - 不再维护五阶段状态机与待确认决定；
@@ -678,7 +678,7 @@ export const getProjectResume = async (
   const remaining: string[] = [];
   const hasComposition = composition !== null && composition !== undefined;
   if (hasComposition && !compositionBuilt) remaining.push("build_composition");
-  if (!hasComposition && pageContent === undefined) remaining.push("write_page");
+  if (!hasComposition && pageContent === undefined) remaining.push("update_page");
   if (pageContent !== undefined) {
     if (!qualityState.checked) remaining.push("preview_sheet");
     else if (automatic === "fail") remaining.push("fix_issues");
@@ -706,7 +706,7 @@ export const getProjectResume = async (
   };
 };
 
-/* ───────── save_brief（需求与最终确认的创作方案） ───────── */
+/* ───────── manage_project（需求与最终确认的创作方案） ───────── */
 
 const BRIEF_FIELDS = [
   "title",
@@ -931,7 +931,7 @@ export const saveDrafts = async (
   return { files, drafts: parsed, state };
 };
 
-/* ───────── list_projects ───────── */
+/* ───────── get_project（列出历史项目） ───────── */
 
 export interface McpProjectSummary {
   projectId: string;

@@ -73,11 +73,10 @@ const okJson = <T = Record<string, unknown>>(result: ToolResult): T => {
   return JSON.parse(textOf(result)) as T;
 };
 
-/** 建项目并保存简报与两个真实草稿（意图驱动：不需要逐项确认）。 */
+/** 一次调用建项目并保存简报，再保存两个真实草稿（意图驱动：不需要逐项确认）。 */
 const reachDirections = async (server: ReturnType<typeof createMcpServer>, project: string, title: string): Promise<void> => {
-  okJson(await callTool(server, "create_project", { dir: project, title }));
   okJson(
-    await callTool(server, "save_brief", {
+    await callTool(server, "manage_project", {
       project,
       title,
       summary: "太阳系科普互动演示",
@@ -234,7 +233,7 @@ test("open_viewer：启动作品空间，项目页与侧栏索引以作品为中
   assert.equal(second.reused, true);
 
   // 后续工具结果自动带上 previewUrl，宿主 Agent 不用每次重新 open
-  const afterOpen = okJson<{ previewUrl?: string; stage?: unknown }>(await callTool(server, "get_project_state", { project: "solar" }));
+  const afterOpen = okJson<{ previewUrl?: string; stage?: unknown }>(await callTool(server, "get_project", { project: "solar" }));
   assert.equal(afterOpen.previewUrl, opened.url);
   assert.equal(afterOpen.stage, undefined);
 
@@ -393,7 +392,7 @@ test("展示自动刷新：页面修改 / 导出成片后 revision 与内容随�
 
   // 写第一版 page.html → revision 变化，不返回历史版本号
   const written = okJson<{ version?: unknown }>(
-    await callTool(server, "write_page", { project: "solar", content: "<!doctype html><h1>V1</h1>" }),
+    await callTool(server, "update_page", { project: "solar", content: "<!doctype html><h1>V1</h1>" }),
   );
   assert.equal(written.version, undefined);
   const afterV1 = (await (await fetch(`${opened.url}state`)).json()) as StateShape;
@@ -403,7 +402,7 @@ test("展示自动刷新：页面修改 / 导出成片后 revision 与内容随�
 
   // 改第二版 → revision 与 pageVersion 变化，页面内容更新
   const edited = okJson<{ version?: unknown }>(
-    await callTool(server, "edit_page", { project: "solar", old_text: "V1", new_text: "V2" }),
+    await callTool(server, "update_page", { project: "solar", old_text: "V1", new_text: "V2" }),
   );
   assert.equal(edited.version, undefined);
   const afterV2 = (await (await fetch(`${opened.url}state`)).json()) as StateShape;
@@ -433,7 +432,7 @@ test("成片与页面版本关联：改稿后 videoStale=true；cover.jpg 作为
   await reachDirections(server, "earth", "地球有多重？");
   const projectDir = join(cwd, "earth");
 
-  okJson(await callTool(server, "write_page", { project: "earth", content: "<!doctype html><h1>V1</h1>" }));
+  okJson(await callTool(server, "update_page", { project: "earth", content: "<!doctype html><h1>V1</h1>" }));
   await writeFile(join(projectDir, "cover.jpg"), Buffer.from("cover-bytes"));
   await writeFile(join(projectDir, "preview.jpg"), Buffer.from("sheet-bytes"));
   await writeFile(join(projectDir, "earth.mp4"), Buffer.from("mp4-bytes"));
@@ -453,7 +452,7 @@ test("成片与页面版本关联：改稿后 videoStale=true；cover.jpg 作为
   assert.equal(cards.projects[0]?.thumbnail, "cover.jpg");
 
   // 页面在导出后又改过：成片标为旧版本
-  okJson(await callTool(server, "edit_page", { project: "earth", old_text: "V1", new_text: "V2" }));
+  okJson(await callTool(server, "update_page", { project: "earth", old_text: "V1", new_text: "V2" }));
   const stale = (await (await fetch(`${opened.url}state`)).json()) as StateShape;
   assert.equal(stale.video, "earth.mp4");
   assert.equal(stale.videoStale, true);
@@ -507,8 +506,8 @@ test("导出进度：render_video 期间展示页 state.busy 有百分比与文�
   const probeRender: typeof renderCommand = (options) => renderCommand({ ...options, runExport: fakeExport });
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd, viewer: ephemeralViewer(cwd), commands: { render: probeRender } });
 
-  await callTool(server, "create_project", { dir: "earth", title: "地球有多重？" });
-  await callTool(server, "write_page", { project: "earth", content: "<!doctype html><h1>地球有多重？</h1>" });
+  await callTool(server, "manage_project", { project: "earth", title: "地球有多重？" });
+  await callTool(server, "update_page", { project: "earth", content: "<!doctype html><h1>地球有多重？</h1>" });
   const opened = okJson<{ url: string }>(await callTool(server, "open_viewer", { project: "earth" }));
   viewerUrl = opened.url;
   indexUrl = opened.url.replace(/earth\/$/, "");

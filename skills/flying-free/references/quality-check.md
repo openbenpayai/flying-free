@@ -6,7 +6,7 @@
 
 | 检查环节 | 检查内容 |
 | --- | --- |
-| 需求检查 | 是否符合用户最终确认的方案，有没有遗漏（对照 `save_brief` / `get_project_state` 里的 `brief`） |
+| 需求检查 | 是否符合用户最终确认的方案，有没有遗漏（对照 `manage_project` / `get_project` 里的 `brief`） |
 | 内容检查 | 信息准确性、错别字、逻辑、数据来源 |
 | 视觉检查 | 排版、留白、层次、配色、主体突出程度 |
 | 动态检查 | 动画流畅度、转场、字幕阅读时间、节奏 |
@@ -26,8 +26,8 @@
 ## 自检怎么做
 
 - `preview_sheet` 默认 `detail: "summary"`，只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ `audio` / `visualReviewRequired`；需要更多字段传 `detail: "compact"`（完整 `quality` / `audit` / `layoutIssues` 等），完整诊断才传 `detail: "full"`。完整自检报告始终写到工程目录 `.ff/quality-report.json`，需要时再读取，不要为常规验收反复拉取完整载荷。
-- **首选：preset 一次完成整体验收**。`preview_sheet({ project, preset: "standard" })`（默认档）一次给出整体 9 帧 + 首尾 + 转场；`quick` 更快、`refine` 额外补问题处原分辨率局部截图。`include` 按项覆盖默认（例如只写 `{ transitions: false }`，不会连带关掉 refine 的局部截图）。预设会**按页面实际情况自动降级**：页面没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多（超过单组 24 帧）时自动拆成「转场 1/2」多组——降级原因写在 `presetNotes` 里，看到就按结果继续，不要回头排查参数。返回的问题处局部截图会作为独立图片接在拼图之后（`issues[].cropIndex` 对应第 `cropIndex+1` 张，同时写到 `preview-crop-<n>.jpg`），细节看不清就看这些图，不要自己再写截图脚本。
-- **MCP 整体检查（需要自己控帧数时）**：`preview_sheet({ project, sampling: "uniform", frames: 9 })`（默认 6，最多 24；30 秒六幕优先 9–12 帧；草稿加 `path: "drafts/A.html"`）。也可以换采样策略：`sampling: "scenes"` 每幕取一个代表画面，`sampling: "transitions"` 取每个转场边界前后各一帧；后两者由 `window.__ff.scenes` 决定帧数与时刻（需要页面声明分镜，最多 24 帧），不能与 `frames` / `timesMs` 混用。工具默认返回图片、summary 元数据与问题清单；传 `detail: "compact"` 还返回 `quality` / `audit` 四层报告以及 `sampling`、`coverage`、`layoutIssues`、`audioTracks`、`missingAudio`、`warnings`、`outputPath`、`timings` 等，拼图写到 `preview.jpg`。**直接查看工具结果里的图片**，只看元数据不算检查。每次整体自检记入 `.ff/quality.json`：`get_project_state().quality` 返回 `checked` / `errors` / `blockedRequests` / `warnings` / `checkedAt` 与 `audit` 摘要；改动页面或素材后旧记录 `stale: true`，最终交付仍需整体复检。
+- **默认一次完成整体验收**。`preview_sheet({ project })` 不传采样参数即按 `standard` 档自检，一次给出整体 9 帧 + 首尾 + 转场（也可显式传 `preset: "standard"`）；`quick` 更快、`refine` 额外补问题处原分辨率局部截图。`include` 按项覆盖默认（例如只写 `{ transitions: false }`，不会连带关掉 refine 的局部截图）。预设会**按页面实际情况自动降级**：页面没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多（超过单组 24 帧）时自动拆成「转场 1/2」多组——降级原因写在 `presetNotes` 里，看到就按结果继续，不要回头排查参数。返回的问题处局部截图会作为独立图片接在拼图之后（`issues[].cropIndex` 对应第 `cropIndex+1` 张，同时写到 `preview-crop-<n>.jpg`），细节看不清就看这些图，不要自己再写截图脚本。
+- **MCP 整体检查（需要自己控帧数时）**：`preview_sheet({ project, sampling: "uniform", frames: 9 })`（默认 6，最多 24；30 秒六幕优先 9–12 帧；草稿加 `path: "drafts/A.html"`）。也可以换采样策略：`sampling: "scenes"` 每幕取一个代表画面，`sampling: "transitions"` 取每个转场边界前后各一帧；后两者由 `window.__ff.scenes` 决定帧数与时刻（需要页面声明分镜，最多 24 帧），不能与 `frames` / `timesMs` 混用。工具默认返回图片、summary 元数据与问题清单；传 `detail: "compact"` 还返回 `quality` / `audit` 四层报告以及 `sampling`、`coverage`、`layoutIssues`、`audioTracks`、`missingAudio`、`warnings`、`outputPath`、`timings` 等，拼图写到 `preview.jpg`。**直接查看工具结果里的图片**，只看元数据不算检查。每次整体自检记入 `.ff/quality.json`：`get_project({ project }).quality` 返回 `checked` / `errors` / `blockedRequests` / `warnings` / `checkedAt` 与 `audit` 摘要；改动页面或素材后旧记录 `stale: true`，最终交付仍需整体复检。
 - **MCP 定点检查**：`preview_sheet({ project, timesMs: [4100, 4200, 4400] })`，根据分镜时间检查切幕前后。`timesMs` 与 `frames` 及 `sampling: scenes | transitions` 互斥，1–24 个非负整数毫秒、不超过成片时长，自动排序去重；标签显示毫秒。默认写 `preview-detail.jpg`，不覆盖 `preview.jpg` / `cover.jpg`，不更新 `quality`。它只用于局部复检，不能代替整体验收。首轮一次选取所有需要的转场时间，不为每个元素单独截图。
 - **MCP 多组检查**：同轮既要整体又要转场等局部时，用 `preview_sheet({ project, groups: [{ sampling: "uniform", frames: 9 }, { timesMs: [4100, 4200, 4400] }] })` 一次打开作品页（1–8 组，顶层采样参数与 `groups` 互斥）。每组独立返回拼图，省略 `output` 时自动生成不冲突路径；集中查看返回的全部图片，再统一修改，不按每个问题重复开页面。
 - **CLI**：
@@ -83,7 +83,7 @@ npx -y flying-free inspect <项目目录> --times-ms 4100,4200,4400 --json
 
 ### 1. 需求检查（逐项对照已确认方案）
 
-先读 `get_project_state` / `brief.json` 的已确认方案，逐项核对：
+先读 `get_project` / `brief.json` 的已确认方案，逐项核对：
 
 - [ ] 作品形式、主题、内容方向与用户选定的方向一致；没有擅自换成别的主题。
 - [ ] 时长符合用户/方案给定的值（如 20 秒就是 20 秒，不是 30 秒）。
@@ -92,7 +92,7 @@ npx -y flying-free inspect <项目目录> --times-ms 4100,4200,4400 --json
 - [ ] 交付内容（作品页、HTML、可选 MP4）与约定一致；`requirements` 中的每一项都有落点。
 - [ ] Agent 推荐的默认值也满足（用户已确认它们属于方案的一部分）。
 
-方案本身后来被用户调整过时，先更新 `save_brief`（`confirmed: true`）再按新方案检查。
+方案本身后来被用户调整过时，先更新 `manage_project`（`confirmed: true`）再按新方案检查。
 
 ### 2. 内容检查
 
@@ -145,7 +145,7 @@ npx -y flying-free inspect <项目目录> --times-ms 4100,4200,4400 --json
 ## 修正循环
 
 1. 一次整体检查加必要的转场定点检查，集中列出 P0 / P1（哪一帧、哪一区域、什么现象）；不边看边改每一处。
-2. 只改受影响片段（MCP 单页用 `edit_page`；多场景用 `manage_scenes.read` → `write_source` / `update` 只改受影响的幕，字幕用 `manage_captions`，然后 `build_composition` 重新组装；CLI 用宿主编辑工具），不整页重写；一轮修复只复检受影响画面。
+2. 只改受影响片段（MCP 单页用 `update_page`；多场景用 `manage_scenes.read` → `write_source` / `update` 只改受影响的幕，字幕用 `manage_captions`，然后 `build_composition` 重新组装（默认自动自检）；CLI 用宿主编辑工具），不整页重写；一轮修复只复检受影响画面。
 3. 页面改动使整体记录过期时，最终再做一次整体检查；在预算内优先保证必要复检，P2 优化直接取消。
 4. 同一问题连续两轮未解决就换简化做法；P0 / P1 清零且方案已落实即交付，不把全部 P2 清单当作完成条件。
 

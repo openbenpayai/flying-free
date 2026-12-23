@@ -291,6 +291,8 @@ export const initCommand = async (options: InitOptions): Promise<InitResult> => 
     throw new CliError(`目标不是目录：${dir}`, { code: "invalid_target" });
   }
 
+  const created = !existsSync(join(dir, ".project.json"));
+  const before: ProjectMeta = await ensureProject(dir, id);
   let canvas: Canvas;
   if (options.canvas !== undefined) {
     if (!isCanvas(options.canvas)) {
@@ -299,14 +301,16 @@ export const initCommand = async (options: InitOptions): Promise<InitResult> => 
       });
     }
     canvas = options.canvas;
+  } else if (isCanvas(before.canvas)) {
+    // 已有项目省略画幅时保持原值，只更新传入字段。
+    canvas = before.canvas;
   } else {
     canvas = "16:9";
   }
 
   await mkdir(dir, { recursive: true });
-  const created = !existsSync(join(dir, ".project.json"));
-  const before: ProjectMeta = await ensureProject(dir, id);
-  const patch: Partial<ProjectMeta> = { canvas };
+  const patch: Partial<ProjectMeta> = {};
+  if (options.canvas !== undefined || !isCanvas(before.canvas)) patch.canvas = canvas;
   const title = options.title?.trim();
   if (title) patch.title = title;
   else if (!before.title) patch.title = id;

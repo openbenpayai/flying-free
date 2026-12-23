@@ -6,10 +6,10 @@
  * 不需要给 flying-free 配模型或密钥。
  *
  * 能力：
- * - Tools：项目与产物（get_project_state / list_projects / save_brief / save_drafts / open_viewer）、
- *   原子工具（list_skills / check_environment / read_skill / create_project / read_page /
- *   write_page / edit_page / restore_page / synth_voice / preview_sheet / render_video）、
- *   工程管理（manage_scenes / manage_assets / manage_versions / manage_captions / build_composition）；
+ * - Tools（18）：项目与产物（manage_project / get_project / save_drafts / open_viewer /
+ *   confirm_visual_review）、原子工具（read_skill / check_environment / read_page / update_page /
+ *   synth_voice / preview_sheet / render_video）、工程管理（manage_scenes / manage_assets /
+ *   manage_versions / manage_captions / build_composition）；
  * - Resources：`flying-free://skills/<id>`，直接读仓库里的 Markdown；
  * - Prompts：教学动画、产品发布片等预设创作提示词。
  *
@@ -116,6 +116,7 @@ import {
   getProjectState,
   listMcpProjects,
   normalizeProjectPath,
+  readBrief,
   recordExport,
   recordQualityCheck,
   recordVisualReview,
@@ -224,32 +225,32 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 能推断的主动推荐默认值，真正影响创作方向的才问。内部区分四类需求信息：用户已明确（直接采用、不重复询问）；用户已选择（记录为已确定）；Agent 推荐默认值（在最终方案中展示、允许修改）；必须补充的信息（如产品宣传片缺少产品信息，主动询问、不编造）。不同作品类型有不同需求清单，例如视频（主题、内容、受众、时长、风格、画幅、声音、交付形式）、PPT（用途、听众、页数、结构、素材）、教学动画（教学对象、知识点、难度、教学目标、演示方式）、交互页面（使用场景、核心功能、交互逻辑、数据来源、设备适配）、数据可视化（数据来源、分析目的、指标、图表表达、交互需求）、海报（使用场景、尺寸、文案、素材、视觉风格）。这些是内部需求清单，不是让用户填写的调查问卷。
 - 生成前统一确认一次完整方案。内容方向明确后（讲解重点已定、给了完整脚本或用户授权自定），不要直接开始制作：先用自然对话汇总一份完整创作方案——规格（作品形式、时长、目标观众、视觉风格、画面比例、分辨率、声音设计、素材来源、交付内容）与预计内容安排（时间 / 内容 / 画面设计），并标明哪些是 Agent 推荐的默认值，请用户确认开始或调整任意内容。用户确认后再进入创作。
 - 最终确认的例外：用户明确说「你自己决定，直接做」「不用问我，按推荐方案做」→ 跳过方向选择与确认，自主完成；用户只要求修改已有作品（如「把第三幕字幕放大一点」）→ 直接修改并复检，不重新确认需求；整个作品改成另一种内容方向 → 重新给方向 / 重新确认发生变化的核心需求；用户在最终确认时说「改成横屏，加上旁白」→ 更新方案，不从头重新询问所有问题；说「改成横屏，直接开始」→ 视为已经授权执行。
-- 方案确认后，用 create_project 建项目，并用 save_brief 保存已确认的创作需求，作为后续制作与验收依据：传 confirmed: true（用户明确授权直接做的传 confirmedBy: "delegated"），并尽量写清规格、contentPlan（时间 / 内容 / 画面设计）、requirements、defaults（Agent 推荐默认值）、openQuestions 等。确认之前不要 write_page。save_brief 不触发确认弹窗、不是状态机；需求变化时更新它——已确认方案若被改动却没有重新传 confirmed: true，服务端会自动清除确认状态。
+- 方案确认后，用 manage_project 一次完成建项目与保存已确认的创作方案：传 project（ASCII 目录名或绝对路径；目录名即项目 id）以及 canvas / title，并带上方案字段与 confirmed: true（用户明确授权直接做的传 confirmedBy: "delegated"）；尽量写清规格、contentPlan（时间 / 内容 / 画面设计）、requirements、defaults（Agent 推荐默认值）、openQuestions 等。确认之前不要 update_page。manage_project 不触发确认弹窗、不是状态机；需求变化时再次调用 manage_project 只更新传入字段——已确认方案若被改动却没有重新传 confirmed: true，服务端会自动清除确认状态。
 - 方案确认之后，其余具体创作决策（叙事结构、镜头语言、配色、字体、间距、分镜时间分配、动画实现方式、技术方案、自检与排版修正）由你主动做好，不转嫁给用户；用户只参与内容方向和方案确认这类有意义的决策，不需要参与每一次技术决策，也不需要不断回复「继续」。没有“先选一个场景模板照着排版”的步骤：由你根据主题设计内容结构与视觉方案。
 - 默认精心做好一个版本：这里只针对视觉设计草稿（内容方向见上）。只有用户对风格没有把握、明确要求多个视觉方向、或对当前风格不满意时，才用 save_drafts 保存 2 个左右差异明显的方向（每个都是真实可预览的 HTML）。
 - 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。
-- 简单作品继续直接写单文件 page.html；多幕作品或需要逐幕精修时，用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html（可传 inspect: { preset: "standard" } 在组装成功后直接自检并返回 summary 与拼图）。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。作品级公共资源可放 shared/theme.css（全局主题，不按场景作用域化）、shared/motion.js（场景脚本前执行的公共 JS）、shared/symbols.svg（SVG symbol，组装为隐藏容器，各幕可用 <use href="#id"> 复用），build_composition 自动内联。
+- 默认路径：简单作品单页（read_page / update_page 写单文件 page.html）；分幕作品或多幕作品用多场景工程——用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html。**build_composition 默认组装成功后自动按 standard 档自检并返回 inspect 与拼图**（只组装不自检传 inspect: false；可传 inspect 对象自定义，如 { timesMs: [...] }）。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。作品级公共资源可放 shared/theme.css（全局主题，不按场景作用域化）、shared/motion.js（场景脚本前执行的公共 JS）、shared/symbols.svg（SVG symbol，组装为隐藏容器，各幕可用 <use href="#id"> 复用），build_composition 自动内联。
 - 素材（图片 / 视频 / 音频 / 字体）由宿主自行生成或获取后，通过 manage_assets.import 复制进项目并登记稳定 id；多项新素材一次用 manage_assets.import_batch 原子入库（失败时 manifest 与文件保持不变）。replace 保留 id 与全部引用；list / inspect 查缺失、哈希不一致与未登记引用。flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥。
-- 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴，可用 synth_audio（ambience 配乐 / sfx 音效，确定性 WAV，自动登记素材库）程序化生成后再引用其 path。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
-- 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
+- 默认路径：旁白与字幕同步生成。旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属；默认按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；只有只重做旁白且要保留已有手工字幕时传 generateCaptions: false；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴，可用 synth_audio（ambience 配乐 / sfx 音效，确定性 WAV，自动登记素材库）程序化生成后再引用其 path。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
+- 整项目版本与页面恢复用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune；action: "restore_page" 恢复上一次有效作品备份到 page.html（只保留最近一份通过自检或已导出过的作品备份，不恢复素材与场景源码）。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
-- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
+- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：默认路径是不传任何采样参数时直接按 standard 档自检；也可以显式传 preset（quick / standard / refine），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），修复后按需用互斥的 timesMs（1–24 个）复检局部或再跑一次整体检查；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
 - 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
 - preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。修改单个场景（manage_scenes）或单条字幕（manage_captions）可传 detail: "summary"，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕；旧调用不传 detail 时保持原契约。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
-- 终端可用时按职责选择 MCP 与 CLI：工程状态 / 方案 / 素材 / 字幕 / 版本 / 正式截图验收 / 正式导出 / 作品交付用 MCP；静态检查、时间轴分析、独立组装、独立渲染与开发期综合诊断可用 CLI（flying-free lint / timeline / build / check / render）。同一操作不重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径；CLI 不写入正式质量、视觉验收和导出记录。MCP 默认或 summary 精简返回足够判断时不要拉整份诊断。
+- 默认路径：工具默认用 MCP，CLI 兜底（仅当 MCP 不可用，或需要 lint / timeline / check 等终端诊断时用 CLI：flying-free lint / timeline / build / check / render）。能力文档优先直接读已安装的 flying-free Skill 文件（SKILL.md 与 references/*.md）；未安装 Skill 时再用 read_skill（省略 name 列出全部文档，传 name 读摘要，完整原文传 detail: \"full\"）或对应 Resource。同一操作不重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径；CLI 不写入正式质量、视觉验收和导出记录。MCP 默认或 summary 精简返回足够判断时不要拉整份诊断。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
-- 用户要改已有作品时直接 read_page → edit_page 修改并重新 preview_sheet，不需要重新确认需求或方向（除非核心需求发生变化）。多场景作品用 manage_scenes.read → write_source / update 只改受影响的幕 → build_composition → preview_sheet；字幕用 manage_captions 改后重新组装。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份（只留最近一份，中间修改不备份）；如果改坏了或用户说想回到上一版，用 restore_page 恢复后重新 preview_sheet；需要回退整个工程时用 manage_versions.restore 恢复整版后再复检。
+- 用户要改已有作品时直接 read_page → update_page（传 old_text / new_text）修改并重新 preview_sheet，不需要重新确认需求或方向（除非核心需求发生变化）。多场景作品用 manage_scenes.read → write_source / update 只改受影响的幕 → build_composition（默认自动自检）；字幕用 manage_captions 改后重新组装。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份（只留最近一份，中间修改不备份）；如果改坏了或用户说想回到上一版，用 manage_versions 的 action: "restore_page" 恢复后重新 preview_sheet；需要回退整个工程时用 manage_versions 的 action: "restore" 恢复整版后再复检。
 
 建议步骤（可按需跳过或调整顺序）：
-1. check_environment 确认 inspect / render 是否可用；按任务需要调用 list_skills / read_skill 读取创作能力文档（导演与叙事、视觉设计、动态设计、页面协议、动画技术、交互、内容准确性、质量检查等），不必全部读完，也不要为同一规范重复读取原文。
-2. create_project 建项目（ASCII 目录名）。
-3. save_brief 保存最终确认的创作方案（confirmed: true）。需要旁白时先按最终文案用 synth_voice 的 segments 一次批量合成：默认 Edge TTS，先以 rate 0.95、zh-CN-YunxiNeural 避免系统朗读的赶促感；拿到真实 durationMs / startMs 后再写页面。之后简单作品用 write_page 写单文件自包含的 page.html（改稿用 read_page + edit_page）；多幕作品用 manage_scenes 维护 scenes/ 与 composition.json，宿主生成或获取的图片 / 视频 / 音频用 manage_assets.import / import_batch 入库，字幕用 manage_captions，再用 build_composition 组装 page.html，按多画幅响应式规范编写。
-4. preview_sheet 整体截图自检：推荐直接传 preset（standard 为默认档；quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 summary 的 status / coverage / issues（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ audio（需要完整 quality / audit / layoutIssues / audioTracks 时传 detail: "compact"）与字幕时间；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1 后复检。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图，确认后用 confirm_visual_review 记录视觉验收。按档位与问题优先级收敛，通过即交付。
+1. check_environment 确认 inspect / render 是否可用；按任务需要读取创作能力文档：已安装 Skill 时直接读 Skill 文件，未安装时用 read_skill（省略 name 列出全部文档，传 name 读摘要，完整原文传 detail: "full"），不必全部读完，也不要为同一规范重复读取原文。
+2. manage_project 一次建项目并保存最终确认的创作方案（project 用 ASCII 目录名；confirmed: true，授权直接做的传 confirmedBy: "delegated"）。
+3. 需要旁白时先按最终文案用 synth_voice 的 segments 一次批量合成：默认 Edge TTS，先以 rate 0.95、zh-CN-YunxiNeural 避免系统朗读的赶促感；默认同步生成字幕，拿到真实 durationMs / startMs 后再写页面。之后简单作品用 update_page 写单文件自包含的 page.html（改稿先 read_page 再用 update_page 精确替换）；多幕作品用 manage_scenes 维护 scenes/ 与 composition.json，宿主生成或获取的图片 / 视频 / 音频用 manage_assets.import / import_batch 入库，再用 build_composition 组装 page.html（默认组装成功后自动自检并返回 summary 与拼图；只需要组装传 inspect: false），按多画幅响应式规范编写。
+4. preview_sheet 单独整体截图自检时，省略采样参数即默认 standard（也可显式传 preset：quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 summary 的 status / coverage / issues（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ audio（需要完整 quality / audit / layoutIssues / audioTracks 时传 detail: "compact"）与字幕时间；修复后按需用 timesMs 复检局部或再跑整体检查；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图，确认后用 confirm_visual_review 记录视觉验收。按档位与问题优先级收敛，通过即交付。
 5. open_viewer 取得作品页面只读预览与交付链接交给用户；用户在页面里预览、切换比例 / 分辨率、导出 MP4、下载离线 HTML / 作品 ZIP / 源码 ZIP，页面会自动刷新作品、方向、资料与交付文件；修改回到本对话用 Agent 工具完成。
 6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，pass 或无阻塞警告直接交付，不追加分析或抽帧。
-7. 随时用 get_project_state 恢复项目上下文与已确认需求：返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么；list_projects 列出历史项目。
+7. 随时用 get_project 恢复项目上下文与已确认需求（省略 project 时列出历史项目）：传入 project 返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么。
 
-项目默认放在作品目录 ~/flying-free（环境变量 FLYING_FREE_HOME > settings.json 里保存的 workCwd > 默认）；工具里的 project / dir 参数可写相对作品目录的项目名，也可直接传绝对路径。open_viewer 的展示服务默认监听 127.0.0.1:31415，同机多个 MCP 进程通过 ~/.flying-free/viewer.json 复用同一个地址。
+项目默认放在作品目录 ~/flying-free（环境变量 FLYING_FREE_HOME > settings.json 里保存的 workCwd > 默认）；工具里的 project 参数可写相对作品目录的项目名，也可直接传绝对路径。open_viewer 的展示服务默认监听 127.0.0.1:31415，同机多个 MCP 进程通过 ~/.flying-free/viewer.json 复用同一个地址。
 
 不维护五阶段状态机或待确认决定：按用户意图直接调用对应工具即可。
 
@@ -360,7 +361,7 @@ const resolveProjectDir = async (cwd: string, project: string): Promise<string> 
   if (!info?.isDirectory()) {
     throw new CliError(`项目目录不存在：${dir}`, {
       code: "no_project",
-      hint: "先调用 create_project 建项目，或检查 project 路径（相对作品目录，默认 ~/flying-free；也可传绝对路径）。",
+      hint: "先调用 manage_project 建项目，或检查 project 路径（相对作品目录，默认 ~/flying-free；也可传绝对路径）。",
     });
   }
   return dir;
@@ -400,7 +401,7 @@ const projectReadFile = async (projectDir: string, relativePath: string): Promis
 
 /* ───────── 工具 schema ───────── */
 
-const PROJECT_PROP = { type: "string", description: "项目目录：相对作品目录（默认 ~/flying-free）的项目名，或绝对路径；由 create_project 创建" } as const;
+const PROJECT_PROP = { type: "string", description: "项目目录：相对作品目录（默认 ~/flying-free）的项目名，或绝对路径；由 manage_project 创建或更新" } as const;
 const DETAIL_PROP = {
   type: "string",
   enum: ["compact", "full"],
@@ -548,12 +549,6 @@ const countAssets = (assets: readonly AssetRecord[]): Record<string, number> => 
 
 export const TOOLS: readonly ToolDefinition[] = [
   {
-    name: "list_skills",
-    description:
-      "列出内置创作能力文档（id、标题、说明）：overview（入口与流程）、direction（导演与叙事）、visual-design（视觉设计）、motion-design（动态设计）、html-protocol（页面与渲染协议）、animation（动画技术）、interaction（交互与自动演示）、content-accuracy（内容准确性）、quality-check（自主验收）、creation（完整创作方法）。没有场景模板可选：按当前任务读取需要的能力文档，不必全部读完。",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
     name: "check_environment",
     description: "检查本机依赖：Node、Chrome（截图自检 inspect 需要）、ffmpeg / ffprobe（导出 MP4 需要）、Skill 文档目录与 Viewer 前端。返回 inspect.ok / render.ok 与缺失项提示。",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -561,139 +556,29 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "read_skill",
     description:
-      "读取一份创作能力文档（overview / creation / direction / visual-design / motion-design / html-protocol / animation / interaction / content-accuracy / quality-check，见 list_skills）：默认返回 summary、keyPoints 与 Resource URI；需要完整原文或边界规则时传 detail: \"full\"。页面协议与动画技术是硬约束；导演、视觉、动态等文档用于提升创作质量。按任务需要读取，不必全部读完，也不要额外翻框架源码。",
+      "读取创作能力文档。已安装 flying-free Skill 时优先直接读 Skill 文件（SKILL.md 与 references/*.md）；未安装 Skill 或需要索引时用本工具：省略 name 列出全部能力文档（id、标题、说明：overview / creation / direction / visual-design / motion-design / html-protocol / animation / interaction / content-accuracy / quality-check），传 name 读取该文档：默认返回 summary、keyPoints 与 Resource URI；需要完整原文或边界规则时传 detail: \"full\"。页面协议与动画技术是硬约束；导演、视觉、动态等文档用于提升创作质量。按任务需要读取，不必全部读完，也不要额外翻框架源码。",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "能力文档 id，见 list_skills" },
+        name: { type: "string", description: "能力文档 id；省略时列出全部能力文档" },
         detail: DETAIL_PROP,
       },
-      required: ["name"],
       additionalProperties: false,
     },
   },
   {
-    name: "create_project",
+    name: "manage_project",
     description:
-      "初始化或更新 flying-free 项目（写入 .project.json，不覆盖已有页面）。目录名即项目 id：以字母或数字开头，只含字母数字 . _ -。已有项目可重复调用，只更新传入的字段。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        dir: { type: "string", description: "项目目录：相对作品目录（默认 ~/flying-free）的项目名或绝对路径，目录名即项目 id，例如 pythagorean" },
-        canvas: { type: "string", enum: ["16:9", "9:16", "1:1", "4:5"], description: "画幅；省略为 16:9，之后可在作品页切换" },
-        title: { type: "string", description: "项目标题" },
-      },
-      required: ["dir"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "read_page",
-    description: "读取项目里的页面或素材文件（默认 page.html）。修改已有页面前先读它，确保 edit_page 的 old_text 是当前原文。",
+      "创建 / 更新 flying-free 项目并保存已确认的创作方案：默认一次调用完成建项目与保存 brief。project 是项目目录（相对作品目录默认 ~/flying-free，或绝对路径）且目录名即项目 id（ASCII，以字母或数字开头，只含字母数字 . _ -）。首次建项目只需 project（可选 canvas / title）；同时传入 summary、audience、format、resolution、durationSec、style、audio、contentPlan、requirements、defaults、openQuestions、confirmed 等方案字段时一并写入 brief.json，作为后续制作与验收依据：用户确认完整方案后传 confirmed: true；用户明确授权直接做的传 confirmedBy: \"delegated\"。确认之前不要写页面。已有项目只更新传入字段（省略 canvas 保持原画幅），不覆盖已有页面。不触发确认弹窗、不是状态机；已确认方案若被改动却没有重新传 confirmed: true，服务端会自动清除确认状态。返回项目与方案客观状态。",
     inputSchema: {
       type: "object",
       properties: {
         project: PROJECT_PROP,
-        path: { type: "string", description: "项目内相对路径，默认 page.html" },
-      },
-      required: ["project"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "write_page",
-    description:
-      "整页写入项目内的页面文件（默认 page.html，UTF-8）。页面必须是单文件自包含的 HTML/CSS/JS，不引外网资源；写完后用 preview_sheet 自检。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        project: PROJECT_PROP,
-        content: { type: "string", description: "完整的页面内容（HTML 源码）" },
-        path: { type: "string", description: "项目内相对路径，默认 page.html" },
-      },
-      required: ["project", "content"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "edit_page",
-    description:
-      "按精确文本替换修改项目内的页面文件（默认 page.html）：只改受影响的片段，不整页重写。old_text 必须在文件中恰好出现一次（或用 replace_all）；没有匹配会报错并提示先读取页面。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        project: PROJECT_PROP,
-        old_text: { type: "string", description: "要被替换的原文片段（需与文件内容完全一致）" },
-        new_text: { type: "string", description: "替换后的新文本；传空串表示删除该片段" },
-        replace_all: { type: "boolean", description: "true 时替换所有匹配；默认 false 且要求唯一匹配" },
-        path: { type: "string", description: "项目内相对路径，默认 page.html" },
-      },
-      required: ["project", "old_text", "new_text"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "restore_page",
-    description:
-      "恢复上一次有效作品备份到 page.html（只保留最近一份通过自检或已导出过的作品备份）。当用户说「还是上一版好看」「改坏了，恢复一下」时调用；恢复后建议 preview_sheet 重新自检。没有备份时返回错误。",
-    inputSchema: {
-      type: "object",
-      properties: { project: PROJECT_PROP },
-      required: ["project"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "get_project_state",
-    description:
-      "获取项目的客观状态（不规定下一步该做什么）：project、title、brief（含最终确认的创作方案：confirmed / confirmedBy / confirmedAt、requirements、defaults、contentPlan、openQuestions 等）、artifacts（page / video / drafts / selectedDraft）、quality（当前 page.html 是否已自检及报错数）以及已打开时的 previewUrl。随时用它恢复项目上下文与已确认需求；上下文压缩后或隔一段时间回来优先传 detail: \"resume\"，只返回 briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality（automatic + stale，来自实际记录）/ visualReview / remaining，不用重读整个工程。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        project: PROJECT_PROP,
-        detail: {
-          type: "string",
-          enum: ["resume", "perf"],
-          description:
-            "resume：只返回继续工作所需的精简摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，并附带 perf 摘要）；perf：返回全流程性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）；不传返回完整项目状态",
-        },
-      },
-      required: ["project"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "confirm_visual_review",
-    description:
-      "记录你已经实际查看最近一次 preview_sheet 返回的拼图并完成视觉验收（在自动审计通过、你确实看过图确认构图 / 动效 / 字幕无阻塞问题之后调用）。记录与当前项目依赖指纹绑定：页面、场景、素材、旁白、字幕或 composition 任何改动都会让确认过期。没有确认过时 get_project_state resume 会把 visual_review 留在 remaining，不要替用户跳过实际看图。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        project: PROJECT_PROP,
-        note: { type: "string", description: "可选：一句话视觉验收结论" },
-      },
-      required: ["project"],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: "list_projects",
-    description: "列出作品目录（默认 ~/flying-free）下的 flying-free 历史项目（项目 id、标题、是否有页面 / 成片、草稿数、更新时间），方便用户继续创作。",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "save_brief",
-    description:
-      "保存需求简报与最终确认的创作方案到 brief.json，作为后续制作与验收的依据。新作品在用户最终确认完整方案后调用，传 confirmed: true（用户明确授权直接做的传 confirmedBy: \"delegated\"）；确认之前不要写页面。可记录标题、受众、形式、画幅、分辨率、时长、风格、声音设计、内容安排（contentPlan：时间 / 内容 / 画面设计）、需求要点、Agent 推荐默认值（defaults）与待补充信息（openQuestions）。它不生成待确认决定、不做阶段拦闸；已确认方案若被改动而未重新传 confirmed: true，会清除确认状态。返回保存后的项目客观状态（brief / artifacts / quality）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        project: PROJECT_PROP,
-        title: { type: "string", description: "成片 / 作品标题（8–20 字，主体 + 形式，用于成片命名）" },
+        canvas: { type: "string", enum: ["16:9", "9:16", "1:1", "4:5"], description: "画幅；新建时省略为 16:9，已有项目省略保持原值，之后可在作品页切换" },
+        title: { type: "string", description: "项目 / 作品标题（成片命名用，建议 8–20 字：主体 + 形式）" },
         summary: { type: "string", description: "一句话需求总结（含用户选定的内容方向）" },
         audience: { type: "string", description: "目标受众 / 学段" },
         format: { type: "string", description: "作品形式：交互页面 / 科普动画短视频 / PPT / 海报 等" },
-        canvas: { type: "string", enum: ["16:9", "9:16", "1:1", "4:5"], description: "画面比例" },
         resolution: { type: "string", description: "目标分辨率，如 1080P / 2K / 4K" },
         durationSec: { type: "number", description: "视频时长（秒）" },
         style: { type: "string", description: "视觉风格（如 趣味扁平插画、明快配色、动态标注）" },
@@ -729,6 +614,69 @@ export const TOOLS: readonly ToolDefinition[] = [
       },
       required: ["project"],
       additionalProperties: true,
+    },
+  },
+  {
+    name: "read_page",
+    description: "读取项目里的页面或素材文件（默认 page.html）。修改已有页面前先读它，确保 update_page 的 old_text 是当前原文。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        path: { type: "string", description: "项目内相对路径，默认 page.html" },
+      },
+      required: ["project"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_page",
+    description:
+      "写入或修改项目内的页面文件（默认 page.html，UTF-8）：首次 / 整页重写传 content（单文件自包含 HTML/CSS/JS，不引外网资源）；局部改稿先 read_page，再传 old_text 与 new_text 做精确文本替换（只改受影响片段，不整页重写；old_text 必须在文件中恰好出现一次，或用 replace_all: true；没有匹配会报错并提示先读页面）。content 与 old_text/new_text 二选一。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份。写完后用 preview_sheet 自检（多场景工程用 build_composition 组装并默认自检）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        content: { type: "string", description: "整页写入时的完整页面内容（HTML 源码）；与 old_text/new_text 二选一" },
+        old_text: { type: "string", description: "精确替换时的原文片段（需与文件内容完全一致）；与 content 二选一" },
+        new_text: { type: "string", description: "替换后的新文本；传空串表示删除该片段" },
+        replace_all: { type: "boolean", description: "true 时替换所有匹配；默认 false 且要求唯一匹配" },
+        path: { type: "string", description: "项目内相对路径，默认 page.html" },
+      },
+      required: ["project"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_project",
+    description:
+      "获取项目的客观状态（不规定下一步该做什么）；省略 project 时列出作品目录（默认 ~/flying-free）下的历史项目（项目 id、标题、是否有页面 / 成片、草稿数、更新时间）。传入 project 返回 project、title、brief（含最终确认的创作方案：confirmed / confirmedBy / confirmedAt、requirements、defaults、contentPlan、openQuestions 等）、artifacts（page / video / drafts / selectedDraft）、quality（当前 page.html 是否已自检及报错数）以及已打开时的 previewUrl。随时用它恢复项目上下文与已确认需求；上下文压缩后或隔一段时间回来优先传 detail: \"resume\"，只返回 briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality（automatic + stale，来自实际记录）/ visualReview / remaining，不用重读整个工程。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        detail: {
+          type: "string",
+          enum: ["resume", "perf"],
+          description:
+            "resume：只返回继续工作所需的精简摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，并附带 perf 摘要）；perf：返回全流程性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）；不传返回完整项目状态；需要与 project 一起使用",
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "confirm_visual_review",
+    description:
+      "记录你已经实际查看最近一次 preview_sheet 返回的拼图并完成视觉验收（在自动审计通过、你确实看过图确认构图 / 动效 / 字幕无阻塞问题之后调用）。记录与当前项目依赖指纹绑定：页面、场景、素材、旁白、字幕或 composition 任何改动都会让确认过期。没有确认过时 get_project resume 会把 visual_review 留在 remaining，不要替用户跳过实际看图。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        note: { type: "string", description: "可选：一句话视觉验收结论" },
+      },
+      required: ["project"],
+      additionalProperties: false,
     },
   },
   {
@@ -780,7 +728,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "preview_sheet",
     description:
-      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 detail: \"summary\" 只返回 status / durationMs / frames / coverage / issues（已汇总四层阻塞问题）/ audio / visualReviewRequired，适合日常验收；需要进一步判断传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要时再读取。可用 path 指定草稿入口。",
+      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。**省略预设与采样参数时默认按 standard 档自检**；想显式指定或改档时传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 detail: \"summary\" 只返回 status / durationMs / frames / coverage / issues（已汇总四层阻塞问题）/ audio / visualReviewRequired，适合日常验收；需要进一步判断传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要时再读取。可用 path 指定草稿入口。",
     inputSchema: {
       type: "object",
       properties: {
@@ -789,7 +737,7 @@ export const TOOLS: readonly ToolDefinition[] = [
           type: "string",
           enum: [...SHEET_PRESETS],
           description:
-            "验收预设，推荐默认使用：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。会按页面实际情况自动降级（无场景声明 / 单幕跳过转场，边界过多自动拆组），降级原因见 presetNotes。与 sampling / frames / timesMs / groups 互斥",
+            "验收预设，省略且未传 sampling / frames / timesMs / groups 时默认 standard：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。会按页面实际情况自动降级（无场景声明 / 单幕跳过转场，边界过多自动拆组），降级原因见 presetNotes。与 sampling / frames / timesMs / groups 互斥",
         },
         include: {
           type: "object",
@@ -855,7 +803,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "synth_voice",
     description:
-      "合成旁白分句并测量真实时长：默认 Edge TTS（中文纪录片口吻可用 zh-CN-YunxiNeural），可选 MiniMax / 火山引擎豆包，macOS 系统 say 可兜底。每句写成 assets/voice-<id>.mp3，并把时长、起止时间与参数更新到 assets/narration.json；生成或复用的音频自动登记到 assets/manifest.json。传 segments 可一次批量合成；每句可带 caption（上屏字幕文案，可与朗读文本不同）与 sceneId（项目有 composition.json 时自动把该句加入该幕旁白引用）；传 generateCaptions: true 会按实测时间为每句自动生成 captions/captions.json（caption 缺省用朗读文本），由框架一次完成旁白与字幕录入。只重做某一句时传相同的 id 与新的 text（文案和参数没变会复用已有文件，force: true 才强制重做）。先创建并写入/替换整份旁白，再把返回的 file / startMs 写入页面 window.__ff.meta.audio.voice。默认 compact 返回实测时间轴，完整诊断传 detail: \"full\"。API 密钥只从环境变量读取。",
+      "合成旁白分句并测量真实时长：默认 Edge TTS（中文纪录片口吻可用 zh-CN-YunxiNeural），可选 MiniMax / 火山引擎豆包，macOS 系统 say 可兜底。每句写成 assets/voice-<id>.mp3，并把时长、起止时间与参数更新到 assets/narration.json；生成或复用的音频自动登记到 assets/manifest.json。传 segments 可一次批量合成；每句可带 caption（上屏字幕文案，可与朗读文本不同）与 sceneId（项目有 composition.json 时自动把该句加入该幕旁白引用）。默认同步按实测时间为每句自动生成 captions/captions.json（caption 缺省用朗读文本），旁白与字幕一次录入；只有只重做旁白且要保留已有手工字幕时传 generateCaptions: false。只重做某一句时传相同的 id 与新的 text（文案和参数没变会复用已有文件，force: true 才强制重做）。先创建并写入/替换整份旁白，再把返回的 file / startMs 写入页面 window.__ff.meta.audio.voice。默认 compact 返回实测时间轴，完整诊断传 detail: \"full\"。API 密钥只从环境变量读取。",
     inputSchema: {
       type: "object",
       properties: {
@@ -898,7 +846,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         gapMs: { type: "integer", minimum: 0, maximum: 5000, description: "分句间隔毫秒，默认 120" },
         generateCaptions: {
           type: "boolean",
-          description: "合成后在 captions/captions.json 自动生成字幕（按实测时间；每句 caption 缺省用朗读文本）；单页或多幕项目都可用",
+          description: "合成后自动生成 captions/captions.json（按实测时间；每句 caption 缺省用朗读文本）；默认 true，只有只重做旁白且要保留已有手工字幕时传 false",
         },
         force: { type: "boolean", description: "已有音频也强制重新合成，默认 false" },
         normalize: { type: "boolean", description: "单句响度处理，默认 true" },
@@ -1045,12 +993,12 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "manage_versions",
     description:
-      "整项目版本快照（源码、composition、场景、页面、素材、旁白、字幕、方案；不含 MP4 与 .ff 缓存）：create 手动留存，list 查看历史与当前版本，read 查看文件清单，restore 恢复整版（恢复前自动留存当前状态，失败回滚），pin/unpin 固定收藏，prune 清理不再引用的对象。恢复以整项目为单位，不支持只恢复单场景。",
+      "整项目版本快照与页面恢复：create 手动留存，list 查看历史与当前版本，read 查看文件清单，restore 恢复整版（恢复前自动留存当前状态，失败回滚），pin/unpin 固定收藏，prune 清理不再引用的对象；restore_page 恢复上一次有效作品备份到 page.html（只保留最近一份通过自检或已导出过的作品备份，不恢复素材和场景源码；用户说「还是上一版好看」「改坏了，恢复一下」时用它，恢复后用 preview_sheet 重新自检）。快照覆盖源码、composition、场景、页面、素材、旁白、字幕、方案；不含 MP4 与 .ff 缓存。恢复以整项目为单位，不支持只恢复单场景。",
     inputSchema: {
       type: "object",
       properties: {
         project: PROJECT_PROP,
-        action: { type: "string", enum: ["list", "create", "read", "restore", "pin", "unpin", "prune"] },
+        action: { type: "string", enum: ["list", "create", "read", "restore", "restore_page", "pin", "unpin", "prune"] },
         id: { type: "string", description: "版本 id（read / restore / pin / unpin）" },
         label: { type: "string", description: "版本说明（create）" },
         pinned: { type: "boolean" },
@@ -1087,16 +1035,16 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "build_composition",
     description:
-      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。可传 inspect（如 { preset: \"standard\" } 或 { timesMs: [6500, 7600] }）：组装成功后自动接着执行同 preview_sheet 的自检并返回 summary 与拼图 / 局部截图，组装失败时不执行自检；原子工具 preview_sheet 仍可单独使用。",
+      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。**默认组装成功后自动按 standard 档自检**并返回 inspect（summary）与拼图 / 局部截图；只组装不自检传 inspect: false；也可传 inspect 对象自定义（如 { timesMs: [6500, 7600] } 或 { preset: \"quick\" }）。write: false 只校验时间轴、不写页面也不自检；组装失败时不执行自检。",
     inputSchema: {
       type: "object",
       properties: {
         project: PROJECT_PROP,
-        write: { type: "boolean", description: "是否写入 page.html，默认 true；false 只校验并返回时间轴" },
+        write: { type: "boolean", description: "是否写入 page.html，默认 true；false 只校验并返回时间轴（不自检）" },
         inspect: {
-          type: "object",
+          type: ["object", "boolean"],
           description:
-            "组装成功后直接自检的参数（与 preview_sheet 参数相同：preset / include / sampling / frames / timesMs / groups / canvas / output）；省略则只组装。自检结果写在返回的 inspect 字段并附带拼图图片",
+            "组装成功后的自检：省略即默认 { preset: \"standard\" } 自动自检；false 跳过自检；对象与 preview_sheet 参数相同（preset / include / sampling / frames / timesMs / groups / canvas / output），自检结果写在返回的 inspect 字段并附带拼图图片。write: false 时不能传对象",
         },
         detail: DETAIL_PROP,
       },
@@ -1181,11 +1129,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
     images: number,
   ): Promise<void> => {
     const rawProject =
-      typeof args.project === "string" && args.project.trim() !== ""
-        ? args.project
-        : tool === "create_project" && typeof args.dir === "string" && args.dir.trim() !== ""
-          ? args.dir
-          : undefined;
+      typeof args.project === "string" && args.project.trim() !== "" ? args.project : undefined;
     const projectArg = rawProject;
     if (projectArg === undefined) return;
     const projectDir = resolve(baseCwd, projectArg);
@@ -1313,6 +1257,16 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             throw invalidArgs(`参数 sampling 可选 ${SHEET_SAMPLINGS.join(" / ")}`);
           }
           sampling = samplingValue;
+        }
+        // 默认路径：不指定预设 / 采样方式时直接按 standard 档完成整体验收。
+        if (
+          preset === undefined &&
+          sampling === undefined &&
+          frames === undefined &&
+          timesMs === undefined &&
+          groups === undefined
+        ) {
+          preset = "standard";
         }
         const projectDir = await resolveProjectDir(cwd, project);
         sendProgress(progressToken, 0, undefined, "正在截图自检…");
@@ -1824,6 +1778,34 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
       case "manage_versions": {
         const projectDir = await resolveProjectDir(cwd, requireString(args, "project"));
         const action = requireString(args, "action");
+        if (action === "restore_page") {
+          const restored = await restorePageBackup(projectDir);
+          if (!restored) {
+            return toolError(
+              new McpToolError("no_backup", "这个项目还没有上一次有效作品备份", {
+                extra: { hint: "只有通过自检或已导出的 page.html 在下次被覆盖前才会自动备份；先在对话里向用户确认要恢复的效果。" },
+              }),
+            );
+          }
+          const previewUrl = previewUrlOf(projectDir);
+          return {
+            content: [
+              {
+                type: "text",
+                text: jsonText({
+                  success: true,
+                  project: basename(projectDir),
+                  file: PAGE_FILE,
+                  path: join(projectDir, PAGE_FILE),
+                  restored: true,
+                  bytes: restored.content.byteLength,
+                  previousPreserved: restored.previousPreserved,
+                  ...(previewUrl === undefined ? {} : { previewUrl }),
+                }),
+              },
+            ],
+          };
+        }
         if (action === "list") {
           const versions = await listVersions(projectDir);
           return { content: [{ type: "text", text: jsonText({ success: true, versions }) }] };
@@ -1858,7 +1840,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           const removed = await withProjectWrite(projectDir, async () => pruneVersionObjects(projectDir));
           return { content: [{ type: "text", text: jsonText({ success: true, removedObjects: removed }) }] };
         }
-        throw invalidArgs("action 可选 list / create / read / restore / pin / unpin / prune");
+        throw invalidArgs("action 可选 list / create / read / restore / restore_page / pin / unpin / prune");
       }
 
       case "manage_captions": {
@@ -1970,12 +1952,18 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         const write = args.write !== false;
         const detail = detailOf(args);
         let inspectArgs: Record<string, unknown> | undefined;
-        if (args.inspect !== undefined) {
-          if (write === false) {
+        if (args.inspect === false) {
+          inspectArgs = undefined;
+        } else if (write === false) {
+          if (args.inspect !== undefined) {
             throw invalidArgs("write: false 只校验时间轴、不写 page.html，不能同时传 inspect；先 write: true 组装后再自检");
           }
+        } else if (args.inspect === undefined) {
+          // 默认路径：组装成功后直接按 standard 自检，不再额外调用 preview_sheet。
+          inspectArgs = { project: projectName, preset: "standard", detail: "summary" };
+        } else {
           if (typeof args.inspect !== "object" || args.inspect === null || Array.isArray(args.inspect)) {
-            throw invalidArgs("inspect 需要是对象");
+            throw invalidArgs("inspect 需要是对象，或 false 跳过组装后的自检");
           }
           const previewTool = TOOLS.find((tool) => tool.name === "preview_sheet");
           inspectArgs = { ...(args.inspect as Record<string, unknown>), project: projectName, detail: "summary" };
@@ -2017,19 +2005,13 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         };
       }
 
-      case "list_skills": {
-        const result: SkillsResult = await commands.skills(packageRoot);
-        return { content: [{ type: "text", text: jsonText(result) }] };
-      }
-
-      case "check_environment": {
-        const report: DoctorReport = await commands.doctor({ packageRoot });
-        return { content: [{ type: "text", text: jsonText(report) }] };
-      }
-
       case "read_skill": {
-        const skillName = requireString(args, "name").trim();
+        const skillName = optionalString(args, "name")?.trim();
         const detail = detailOf(args);
+        if (skillName === undefined || skillName === "") {
+          const result: SkillsResult = await commands.skills(packageRoot);
+          return { content: [{ type: "text", text: jsonText(result) }] };
+        }
         const skill: SkillResult = await commands.skill(packageRoot, skillName);
         if (detail === "full") return { content: [{ type: "text", text: skill.source }] };
         const digest = SKILL_DIGESTS[skill.id];
@@ -2054,22 +2036,42 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         };
       }
 
-      case "create_project": {
-        const target = requireString(args, "dir");
+      case "manage_project": {
+        const target = requireString(args, "project");
         const canvas = optionalString(args, "canvas");
         const title = optionalString(args, "title");
-        const result = await commands.init({
+        const initialized = await commands.init({
           cwd,
           target,
           packageRoot,
           ...(canvas === undefined ? {} : { canvas }),
           ...(title === undefined ? {} : { title }),
         });
-        return { content: [{ type: "text", text: jsonText(result) }] };
+        // 新建项目只传 project / canvas / title 时相当于建项目（brief 保持为空）；
+        // 带任何方案字段，或项目已有 brief 时更新 title / canvas，则一并保存已确认方案。
+        const metaKeys = new Set(["project", "canvas", "title"]);
+        const projectDir = await resolveProjectDir(cwd, target);
+        const existingBrief = await readBrief(projectDir);
+        const nonProjectKeys = Object.keys(args).filter((key) => key !== "project");
+        const hasBriefOnlyInput = nonProjectKeys.some((key) => !metaKeys.has(key));
+        const shouldSaveBrief = hasBriefOnlyInput || (existingBrief !== null && nonProjectKeys.length > 0);
+        if (!shouldSaveBrief) {
+          return { content: [{ type: "text", text: jsonText(initialized) }] };
+        }
+        const projectId = basename(projectDir);
+        const saved = await saveBrief(projectDir, projectId, args, { previewUrl: previewUrlOf(projectDir) });
+        return {
+          content: [{ type: "text", text: jsonText({ ...initialized, ...saved.state }) }],
+        };
       }
 
-      case "get_project_state": {
-        const project = requireString(args, "project");
+      case "get_project": {
+        const project = optionalString(args, "project");
+        if (project === undefined || project.trim() === "") {
+          if (args.detail !== undefined) throw invalidArgs("detail 需要与 project 一起使用");
+          const projects = await listMcpProjects(cwd);
+          return { content: [{ type: "text", text: jsonText({ success: true, count: projects.length, projects }) }] };
+        }
         const projectDir = await resolveProjectDir(cwd, project);
         const projectId = basename(projectDir);
         if (args.detail === "resume") {
@@ -2197,19 +2199,6 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         };
       }
 
-      case "list_projects": {
-        const projects = await listMcpProjects(cwd);
-        return { content: [{ type: "text", text: jsonText({ success: true, count: projects.length, projects }) }] };
-      }
-
-      case "save_brief": {
-        const project = requireString(args, "project");
-        const projectDir = await resolveProjectDir(cwd, project);
-        const projectId = basename(projectDir);
-        const result = await saveBrief(projectDir, projectId, args, { previewUrl: previewUrlOf(projectDir) });
-        return { content: [{ type: "text", text: jsonText({ success: true, ...result.state }) }] };
-      }
-
       case "save_drafts": {
         const project = requireString(args, "project");
         const projectDir = await resolveProjectDir(cwd, project);
@@ -2218,6 +2207,11 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         return {
           content: [{ type: "text", text: jsonText({ success: true, files: result.files, ...result.state }) }],
         };
+      }
+
+      case "check_environment": {
+        const report: DoctorReport = await commands.doctor({ packageRoot });
+        return { content: [{ type: "text", text: jsonText(report) }] };
       }
 
       case "read_page": {
@@ -2231,62 +2225,65 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         } catch {
           throw new CliError(`文件不存在：${relativePath}`, {
             code: "no_page",
-            hint: "先调用 write_page 写 page.html，或检查 path。",
+            hint: "先调用 update_page 写 page.html，或检查 path。",
           });
         }
         return { content: [{ type: "text", text: content }] };
       }
 
-      case "write_page": {
+      case "update_page": {
         const project = requireString(args, "project");
-        const content = args.content;
-        if (typeof content !== "string") throw invalidArgs("参数 content 需要是字符串（完整页面源码）");
         const relativePath = optionalString(args, "path") ?? "page.html";
+        const hasContent = args.content !== undefined;
+        const hasEdit = args.old_text !== undefined || args.new_text !== undefined;
+        if (hasContent && hasEdit) {
+          throw invalidArgs("content 整页写入与 old_text/new_text 精确替换二选一，不能同时传入");
+        }
+        if (!hasContent && !hasEdit) {
+          throw invalidArgs("需要传 content（整页写入）或 old_text + new_text（精确替换）");
+        }
         const projectDir = await resolveProjectDir(cwd, project);
         const target = await projectFile(projectDir, relativePath);
         const isPage = normalizeProjectPath(relativePath) === PAGE_FILE;
-        const existed = await withProjectWrite(projectDir, async () => {
-          const alreadyExists = existsSync(target);
-          if (alreadyExists) await protectProjectBeforeChange(projectDir, `覆盖 ${relativePath} 前自动留存`);
-          if (isPage) await backupValidPageBeforeChange(projectDir, content);
-          await mkdir(dirname(target), { recursive: true });
-          await atomicWriteFile(target, content);
-          return alreadyExists;
-        });
-        const previewUrl = previewUrlOf(projectDir);
-        const bytes = Buffer.byteLength(content, "utf8");
-        const lines = content === "" ? 0 : content.split(/\r?\n/).length;
-        return {
-          content: [
-            {
-              type: "text",
-              text: jsonText({
-                success: true,
-                project: basename(projectDir),
-                file: relativePath,
-                path: target,
-                bytes,
-                lines,
-                created: !existed,
-                ...(previewUrl === undefined ? {} : { previewUrl }),
-              }),
-            },
-          ],
-        };
-      }
-
-      case "edit_page": {
-        const project = requireString(args, "project");
+        if (hasContent) {
+          const content = args.content;
+          if (typeof content !== "string") throw invalidArgs("参数 content 需要是字符串（完整页面源码）");
+          const existed = await withProjectWrite(projectDir, async () => {
+            const alreadyExists = existsSync(target);
+            if (alreadyExists) await protectProjectBeforeChange(projectDir, `覆盖 ${relativePath} 前自动留存`);
+            if (isPage) await backupValidPageBeforeChange(projectDir, content);
+            await mkdir(dirname(target), { recursive: true });
+            await atomicWriteFile(target, content);
+            return alreadyExists;
+          });
+          const previewUrl = previewUrlOf(projectDir);
+          const bytes = Buffer.byteLength(content, "utf8");
+          const lines = content === "" ? 0 : content.split(/\r?\n/).length;
+          return {
+            content: [
+              {
+                type: "text",
+                text: jsonText({
+                  success: true,
+                  mode: "write",
+                  project: basename(projectDir),
+                  file: relativePath,
+                  path: target,
+                  bytes,
+                  lines,
+                  created: !existed,
+                  ...(previewUrl === undefined ? {} : { previewUrl }),
+                }),
+              },
+            ],
+          };
+        }
         const oldText = args.old_text;
         const newText = args.new_text;
         if (typeof oldText !== "string" || oldText === "") throw invalidArgs("参数 old_text 需要是非空字符串");
         if (typeof newText !== "string") throw invalidArgs("参数 new_text 需要是字符串（可为空串表示删除）");
         if (oldText === newText) throw invalidArgs("old_text 与 new_text 相同，没有可修改的内容");
         const replaceAll = optionalBoolean(args, "replace_all") ?? false;
-        const relativePath = optionalString(args, "path") ?? "page.html";
-        const projectDir = await resolveProjectDir(cwd, project);
-        const target = await projectFile(projectDir, relativePath);
-        const isPage = normalizeProjectPath(relativePath) === PAGE_FILE;
         const { occurrences, updated } = await withProjectWrite(projectDir, async () => {
           let current: string;
           try {
@@ -2294,7 +2291,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           } catch {
             throw new CliError(`文件不存在：${relativePath}`, {
               code: "no_page",
-              hint: "先调用 write_page 写 page.html，或检查 path。",
+              hint: "先调用 update_page 写 page.html，或检查 path。",
             });
           }
           const count = current.split(oldText).length - 1;
@@ -2324,42 +2321,12 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               type: "text",
               text: jsonText({
                 success: true,
+                mode: "edit",
                 project: basename(projectDir),
                 file: relativePath,
                 path: target,
                 replacements,
                 bytes: Buffer.byteLength(updated, "utf8"),
-                ...(previewUrl === undefined ? {} : { previewUrl }),
-              }),
-            },
-          ],
-        };
-      }
-
-      case "restore_page": {
-        const project = requireString(args, "project");
-        const projectDir = await resolveProjectDir(cwd, project);
-        const restored = await restorePageBackup(projectDir);
-        if (!restored) {
-          return toolError(
-            new McpToolError("no_backup", "这个项目还没有上一次有效作品备份", {
-              extra: { hint: "只有通过自检或已导出的 page.html 在下次被覆盖前才会自动备份；先在对话里向用户确认要恢复的效果。" },
-            }),
-          );
-        }
-        const previewUrl = previewUrlOf(projectDir);
-        return {
-          content: [
-            {
-              type: "text",
-              text: jsonText({
-                success: true,
-                project: basename(projectDir),
-                file: PAGE_FILE,
-                path: join(projectDir, PAGE_FILE),
-                restored: true,
-                bytes: restored.content.byteLength,
-                previousPreserved: restored.previousPreserved,
                 ...(previewUrl === undefined ? {} : { previewUrl }),
               }),
             },
@@ -2622,7 +2589,8 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           ...(normalize === undefined ? {} : { normalize }),
           ...(fallback === undefined ? {} : { fallback }),
         });
-        const generateCaptions = optionalBoolean(args, "generateCaptions") === true;
+        // 默认路径：旁白与字幕同步生成；只有明确传 generateCaptions: false 才跳过。
+        const generateCaptions = optionalBoolean(args, "generateCaptions") !== false;
         const inputById = new Map<string, VoiceSegmentInput>();
         for (const segment of segments ?? []) {
           if (segment.id !== undefined) inputById.set(segment.id, segment);
@@ -2667,23 +2635,28 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               }
             }
             if (generateCaptions) {
-              await protectProjectBeforeChange(projectDir, "生成字目前自动留存");
-              const document = await generateCaptionsFromNarration(projectDir, {
-                segments: result.segments.map((segment) => {
-                  const input = inputById.get(segment.id);
-                  const caption = segment.caption ?? input?.caption;
-                  const sceneId = segment.sceneId ?? input?.sceneId;
-                  return {
-                    id: segment.id,
-                    text: segment.text,
-                    ...(caption === undefined ? {} : { caption }),
-                    startMs: segment.startMs,
-                    endMs: segment.endMs,
-                    ...(sceneId === undefined ? {} : { sceneId }),
-                  };
-                }),
-              });
-              captionsInfo = { count: document.cues.length, file: CAPTIONS_FILE };
+              try {
+                await protectProjectBeforeChange(projectDir, "生成字目前自动留存");
+                const document = await generateCaptionsFromNarration(projectDir, {
+                  segments: result.segments.map((segment) => {
+                    const input = inputById.get(segment.id);
+                    const caption = segment.caption ?? input?.caption;
+                    const sceneId = segment.sceneId ?? input?.sceneId;
+                    return {
+                      id: segment.id,
+                      text: segment.text,
+                      ...(caption === undefined ? {} : { caption }),
+                      startMs: segment.startMs,
+                      endMs: segment.endMs,
+                      ...(sceneId === undefined ? {} : { sceneId }),
+                    };
+                  }),
+                });
+                captionsInfo = { count: document.cues.length, file: CAPTIONS_FILE };
+              } catch (error) {
+                // 旁白已经合成成功，不因字幕生成失败丢弃结果；把原因放进 warnings 让 Agent 决定是否补跑。
+                warnings.push(`自动生成字幕失败：${error instanceof Error ? error.message : String(error)}`);
+              }
             }
           });
         }

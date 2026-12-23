@@ -3,7 +3,8 @@
  *
  * 不做逐次版本历史：只在即将覆盖 `page.html`、且被覆盖的内容本身是「有效作品」
  * （通过自检且无报错 / 拦截请求，或已经导出过）时，把那一份存成唯一备份。
- * 模型连续修改产生的中间态不会覆盖备份；用户想回到上一版时由 Agent 调用 `restore_page` 恢复。
+ * 模型连续修改产生的中间态不会覆盖备份；用户想回到上一版时由 Agent 调用
+ * `manage_versions({ action: "restore_page" })` 恢复。
  */
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";

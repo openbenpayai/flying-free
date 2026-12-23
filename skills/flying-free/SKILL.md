@@ -21,9 +21,11 @@ description: >-
 
 ## 三层文档：只读当前需要的那一层
 
+**已安装本 Skill 时直接读本文件与 `references/` 文件；没有安装 Skill 的宿主再用 MCP `read_skill`（省略 `name` 列出全部文档）或 Resource。**
+
 | 层 | 内容 | 何时读 |
 | --- | --- | --- |
-| 本文件 | 职责、流程、停止条件、工具选择 | 默认 |
+| 本文件 | 职责、流程、停止条件、默认做法 | 默认 |
 | `references/creation.md`、`references/quality-check.md` | 完整流程细节、工具参数、验收清单 | 需要展开流程或验收标准时 |
 | `references/direction.md`、`visual-design.md`、`motion-design.md`、`html-protocol.md`、`animation.md`、`interaction.md`、`content-accuracy.md` | 导演、视觉、动态、页面协议、动画、交互、内容准确性 | 遇到对应问题时按需读 |
 
@@ -38,14 +40,25 @@ description: >-
       ↓
 汇总完整方案（规格 + 分幕表 + 推荐默认值）→ 停止等确认
       ↓
-save_brief(confirmed: true) → 建项目 → 按需读能力文档
+manage_project(confirmed: true) 一次建项目并保存方案 → 按需读能力文档
       ↓
-创作 page.html（多幕作品用 manage_scenes + build_composition）
+创作 page.html（简单作品单页；分幕作品用 manage_scenes + build_composition，默认组装并自检）
       ↓
-一次批量自检 → 集中修复 → 复检受影响画面
+一次批量自检（默认 standard）→ 集中修复 → 按需复检受影响画面
       ↓
 open_viewer 交付 → 按需导出 MP4
 ```
+
+## 默认做法（每个阶段一个推荐动作）
+
+| 选择 | 默认路径 | 何时偏离默认 |
+| --- | --- | --- |
+| 工具通道 | **MCP**，CLI 兜底 | 没有 MCP 时用 CLI；`lint` / `timeline` / `check` 等终端诊断可用 CLI |
+| 能力文档 | **已安装的 Skill 文件**（`SKILL.md` + `references/`） | 未安装 Skill 时用 `read_skill`（省略 `name` 列表）或 Resource |
+| 工程形态 | **简单作品单页**（`update_page` 写 `page.html`） | 分幕 / 多幕 / 需要逐幕精修时用多场景工程 |
+| 自检时机 | **组装时自检**（`build_composition` 默认组装后按 standard 自检） | 只校验 / 只组装时传 `inspect: false` 或 `write: false` |
+| 字幕 | **旁白同步生成**（`synth_voice` 默认生成 `captions/captions.json`） | 只重做旁白且要保留手工字幕时传 `generateCaptions: false` |
+| 自检档位 | **standard** | 修复后按需用 `timesMs` 局部复检或再跑整体；明确要求「快」用 quick，明确要求「精修」用 refine |
 
 **「主题明确」不等于「内容方向明确」。** 用户说了讲什么对象，不等于说了讲它的哪一面。只要讲解重点没定，就先给方向并停下等选择——规格齐全（时长、画幅、旁白都给了）也不能替代内容方向。用户说「你自己决定 / 不用问我」时才跳过方向与确认。
 
@@ -77,15 +90,15 @@ open_viewer 交付 → 按需导出 MP4
 
 ## 关键动作
 
-**建项目与保存方案**：`create_project({ dir, canvas, title })`（`dir` 用 ASCII，同时是项目 id），然后 `save_brief` 写入最终确认的方案——`confirmed: true`（用户确认）或 `confirmedBy: "delegated"`（用户授权自定）。方案改动但没重新确认时，服务端会自动清除确认状态。
+**建项目与保存方案**：一次 `manage_project({ project, canvas, title, ...方案字段, confirmed: true })` 完成建项目与保存 `brief.json`（`project` 用 ASCII 目录名，同时是项目 id）。用户确认方案后传 `confirmed: true`；用户授权自定传 `confirmedBy: "delegated"`。已有项目只更新传入字段（省略 `canvas` 保持原画幅）；方案改动却没有重新传 `confirmed: true` 时，服务端会自动清除确认状态。
 
-**写页面**：简单作品直接 `write_page` 写单文件自包含的 `page.html`；改稿先 `read_page` 再 `edit_page` 精确替换。**多幕 / 长片 / 需要逐幕精修**用 `manage_scenes` 维护 `composition.json` + `scenes/<id>.html`，再用 `build_composition` 组装——组装时可同时传 `inspect: { preset: "standard" }`（或 `{ timesMs: [...] }`）在组装成功后直接自检并返回 summary 与拼图，组装失败则不执行自检。改第 5 幕只写第 5 幕，重新组装会覆盖生成的 `page.html`，所以持续修改要改源文件再组装。修改单个场景或单条字幕时可传 `detail: "summary"`，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕（旧调用默认返回保持不变）。总时长上限 5 分钟。多幕作品可在 `shared/` 放作品级公共资源：`theme.css`（全局 CSS 变量 / 字体 / 公共类，不按场景作用域化）、`motion.js`（场景脚本前执行的公共 JS）、`symbols.svg`（`<symbol>` 定义，组装成隐藏 SVG，各幕用 `<use href="#id" />` 复用），`build_composition` 会自动内联，不必每幕重复声明。组装页还会自动注入轻量动画原语 `window.ff`（`progress / range / stagger`、`clamp / lerp / mapRange`、`easeOut / easeIn / easeInOut / spring`、`transform / opacity / reveal`、`drawPath / followPath`、`counter / formatNumber`、`seededRandom`），可按需解构使用，不强制；自定义 `__ffSeek` 时间轴机制保持不变。
+**写页面**：简单作品直接 `update_page({ project, content })` 写单文件自包含的 `page.html`；改稿先 `read_page`，再用 `update_page({ project, old_text, new_text })` 精确替换（`content` 与 `old_text/new_text` 二选一）。**多幕 / 长片 / 需要逐幕精修**用 `manage_scenes` 维护 `composition.json` + `scenes/<id>.html`，再用 `build_composition` 组装——**默认组装成功后自动按 standard 档自检并返回 summary 与拼图**；只组装传 `inspect: false`，自定义检查传 `inspect` 对象（如 `{ timesMs: [...] }`），组装失败不自检。改第 5 幕只写第 5 幕，重新组装会覆盖生成的 `page.html`，所以持续修改要改源文件再组装。总时长上限 5 分钟。多幕作品可在 `shared/` 放作品级公共资源：`theme.css`（全局 CSS 变量 / 字体 / 公共类，不按场景作用域化）、`motion.js`（场景脚本前执行的公共 JS）、`symbols.svg`（`<symbol>` 定义，组装成隐藏 SVG，各幕用 `<use href="#id" />` 复用），`build_composition` 会自动内联，不必每幕重复声明。组装页还会自动注入轻量动画原语 `window.ff`（`progress / range / stagger`、`clamp / lerp / mapRange`、`easeOut / easeIn / easeInOut / spring`、`transform / opacity / reveal`、`drawPath / followPath`、`counter / formatNumber`、`seededRandom`），可按需解构使用，不强制；自定义 `__ffSeek` 时间轴机制保持不变。
 
 **从创作时就把多画幅做进去**：用 `vw` / `vh` / `vmin`、flex / grid、`clamp()`，不写死像素坐标，确保 16:9 / 9:16 / 1:1 / 4:5 都成立。
 
 **声明播放协议**：`window.__ff.mode`、`window.__ff.scenes` 分镜表、`seek` / `goToScene` / `reset`，让播放器能自动播放、显示分镜导航、支持拖动（`build_composition` 生成的页面自动声明）。不要自己写悬浮播放控件。
 
-**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（有 composition 时自动加入该幕旁白引用），并传 `generateCaptions: true` 一次生成 `captions/captions.json`，旁白、字幕与场景归属不用分开录入。配乐与音效可用 `synth_audio` 程序化生成（`ambience`：low-drone / cinematic-pulse / soft-synth / minimal-beat / ambient-texture / ethereal；`sfx`：whoosh / impact / click / beep / rise / transition；支持 durationMs / intensity / volume / pace / tone / seed），确定性 WAV 自动登记素材库，再在 `manage_scenes.configure` 的 `music` / `sounds` 中引用路径。字幕后改可用 `manage_captions`：`generate` 从旁白按句切分，`upsert` 手工改字不重跑 TTS。
+**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（有 composition 时自动加入该幕旁白引用）；**默认同步生成 `captions/captions.json`**（按实测时间；`caption` 缺省用朗读文本），旁白、字幕与场景归属不用分开录入。只重做旁白且要保留已有手工字幕时传 `generateCaptions: false`。配乐与音效可用 `synth_audio` 程序化生成（`ambience`：low-drone / cinematic-pulse / soft-synth / minimal-beat / ambient-texture / ethereal；`sfx`：whoosh / impact / click / beep / rise / transition；支持 durationMs / intensity / volume / pace / tone / seed），确定性 WAV 自动登记素材库，再在 `manage_scenes.configure` 的 `music` / `sounds` 中引用路径。字幕后改可用 `manage_captions`：`upsert` 手工改字不重跑 TTS，`generate` 从旁白按句切分。
 
 **数据与文献**：只用用户提供或核实过的来源；缺失的标注「待核对」，不编造数据、文献或图表编号。
 
@@ -95,11 +108,12 @@ open_viewer 交付 → 按需导出 MP4
 
 | 参数 | 用途 |
 | --- | --- |
-| `preset: "quick"` | 整体 6 帧 + 首尾（快速看一遍） |
-| `preset: "standard"` | 整体 9 帧 + 首尾 + 转场（**默认用这个**） |
-| `preset: "refine"` | 整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图 |
+| **省略采样参数** | **默认 standard**（整体 9 帧 + 首尾 + 转场）——日常验收不用传 `preset` |
+| `preset: "quick"` | 整体 6 帧 + 首尾（用户说「快一点 / 先给我看」时） |
+| `preset: "standard"` | 整体 9 帧 + 首尾 + 转场（**默认档**） |
+| `preset: "refine"` | 整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图（明确要求精修时） |
 | `include` | 按项覆盖预设默认，如 `{ transitions: false }`（只改这一项，其它默认保留） |
-| `timesMs: [4100, 4200]` | 已知时刻的定点复检（与 preset 互斥） |
+| `timesMs: [4100, 4200]` | 已知时刻的定点复检（修复后按需用；与 preset 互斥） |
 | `path: "drafts/A.html"` | 草稿自检，不冒充正式页面 |
 
 预设会**按页面实际情况自动降级**，不会因为作品形态不同而报错：页面没有声明 `window.__ff.scenes` 或只有一幕时自动跳过转场组；转场边界太多（超过单组 24 帧）时自动拆成「转场 1/2」多组。降级原因写在返回的 `presetNotes` 里，看到就直接按结果继续，不要回头排查采样参数。
@@ -130,17 +144,17 @@ open_viewer 交付 → 按需导出 MP4
 
 ## 工具选择
 
-1. **MCP 与终端同时可用时按职责选择，不再一律 MCP 优先**：创建工程 / 保存方案 / 改页面 / 场景 / 字幕 / 素材 / 版本 / 正式截图验收 / 正式导出 / 作品交付用 MCP（`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`、`confirm_visual_review`、`list_skills`、`check_environment`、`read_skill`、`create_project`、`read_page`、`write_page`、`edit_page`、`restore_page`、`synth_voice`、`synth_audio`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）；静态检查 `lint`、时间轴分析 `timeline`、独立组装 `build`、开发期综合诊断 `check` 与独立视频导出 `render` 优先用 CLI。完整对照见 [creation.md](references/creation.md) 的调用策略表。
+1. **默认用 MCP，CLI 兜底**：工程状态 / 方案 / 页面 / 场景 / 字幕 / 素材 / 版本 / 正式截图验收 / 正式导出 / 作品交付用 MCP 的 18 个工具（`manage_project`、`get_project`、`save_drafts`、`open_viewer`、`confirm_visual_review`、`check_environment`、`read_skill`、`read_page`、`update_page`、`synth_voice`、`synth_audio`、`preview_sheet`、`render_video`、`manage_scenes`、`manage_assets`、`manage_versions`、`manage_captions`、`build_composition`）；只有没有 MCP，或需要 `lint` / `timeline` / `check` 等终端诊断时用 CLI（`npx -y flying-free <子命令>`）。完整对照见 [creation.md](references/creation.md) 的调用策略表。
 2. 只有 MCP → 用 MCP 完成完整流程，不依赖终端。
-3. 只有终端 → 用 CLI（`npx -y flying-free <子命令>`），见文末命令速查。
+3. 只有终端 → 用 CLI，见文末命令速查。
 4. 都没有 → 提示用户安装配置。
 5. **同一操作不要重复调用 MCP 和 CLI**；操作同一工程时用明确的绝对路径。CLI 不写入正式质量、视觉验收和导出记录，这些正式记录由 MCP 管理。
 
 `preview_sheet` 默认 `detail: "summary"`，只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`；需要更多字段传 `detail: "compact"`。其他工具默认返回 compact，只保留执行与验收所需字段；修改单个场景（`manage_scenes`）或单条字幕（`manage_captions`）可传 `detail: "summary"`，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕。需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`。完整自检报告始终保存在工程目录 `.ff/quality-report.json`，需要再读。`read_skill` 默认返回摘要与关键点，完整原文传 `detail: "full"` 或读 Resource。
 
-**恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。上下文压缩或隔一段时间回来优先传 `detail: "resume"`：只返回 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality`（`automatic` + `stale`，来自实际记录）/ `visualReview` / `remaining` 与 `perf` 摘要，不必重读整个工程；没有 `confirm_visual_review` 记录时 `visual_review` 不会默认通过。需要完整性能统计时传 `detail: "perf"`（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间，也保存在 `.ff/perf.json`）。
+**恢复进度**：`get_project({ project })` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`；省略 `project` 时列出历史项目。上下文压缩或隔一段时间回来优先传 `detail: "resume"`：只返回 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality`（`automatic` + `stale`，来自实际记录）/ `visualReview` / `remaining` 与 `perf` 摘要，不必重读整个工程；没有 `confirm_visual_review` 记录时 `visual_review` 不会默认通过。需要完整性能统计时传 `detail: "perf"`（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间，也保存在 `.ff/perf.json`）。
 
-**改坏了**：`restore_page` 回到上次有效作品备份；整项目回退用 `manage_versions.restore`（恢复前自动留存）。两者之后都要重新 `preview_sheet`。
+**改坏了**：`manage_versions({ project, action: "restore_page" })` 回到上次有效作品备份；整项目回退用 `manage_versions({ project, action: "restore" })`（恢复前自动留存）。两者之后都要重新 `preview_sheet`。
 
 ## 安装与配置
 
@@ -174,14 +188,14 @@ npx -y flying-free doctor --json
 
 ## CLI 路径（终端可用时）
 
-**MCP 与终端同时可用时按职责选择**：工程状态、方案、素材、字幕、版本、正式截图验收与导出交付优先用 MCP；静态检查、时间轴分析、独立组装、独立渲染与开发期综合诊断优先用 CLI。只有 MCP 或只有终端时，用对应路径同样能完成创作。同一操作不要重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径，避免两边工作目录不同。CLI 不写入正式质量、视觉验收和导出记录（这些记录仍由 MCP 管理）。
+**默认用 MCP，CLI 兜底**：有 MCP 时工程管理、正式截图验收与导出交付都用 MCP；只有没有 MCP，或需要 `lint` / `timeline` / `check` 等终端诊断时才用 CLI。只有 MCP 或只有终端时，用对应路径同样能完成创作。同一操作不要重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径，避免两边工作目录不同。CLI 不写入正式质量、视觉验收和导出记录（这些记录仍由 MCP 管理）。
 
 CLI 没有状态机与强制确认节点，但**同样遵循先理解、汇总方案、最终确认、质量闭环的方法论**。
 
 1. `npx -y flying-free doctor --json` 查环境。
 2. `npx -y flying-free skills --json` → `npx -y flying-free skill <id>` 按需读能力文档（不是选模板）。
 3. 方向明确后汇总完整方案并等确认（或用户授权直接做）。
-4. `npx -y flying-free init <目录> --canvas <画幅> --title "<标题>" --json` 建项目。CLI 不提供 `save_brief`；页面直接用宿主工具写到 `<目录>/page.html`。
+4. `npx -y flying-free init <目录> --canvas <画幅> --title "<标题>" --json` 建项目。CLI 不保存方案 brief；页面直接用宿主工具写到 `<目录>/page.html`。
 5. 有旁白时逐句 `npx -y flying-free voice <目录> --id <分句id> --text "<文案>" --json`，用返回的 `durationMs` / `startMs` 编排时间轴。
 6. 默认写单文件 `<目录>/page.html`；需要比较方向时写 `drafts/<id>.html`。多场景工程直接编辑 `composition.json` / `scenes/` / `assets/` / `captions/`，用 `npx -y flying-free lint <目录> --json` 静态检查、`timeline <目录> --json` 看时间轴、`build <目录> --dry-run --json` 校验、`build <目录> --json` 组装 `page.html`。
 7. `npx -y flying-free inspect <目录> --preset standard --detail summary --json` 自检，实际查看 `outputPath` 指向的拼图；需要完整诊断时传 `--detail full`（或直接看 `quality`）。开发阶段也可先 `npx -y flying-free check <目录> --json` 一次完成静态与运行时的综合检查（默认 standard，--detail full 展开）。

@@ -70,7 +70,7 @@ test("一致性：同一多场景输入下 CLI 与 MCP 的组装、时间轴与�
   assert.equal(cliBuilt.ok, true);
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd: root });
   const mcpBuilt = okJson<{ success: boolean; ok: boolean; durationMs: number; sceneCount: number }>(
-    await callTool(server, "build_composition", { project: "mcp-proj" }),
+    await callTool(server, "build_composition", { project: "mcp-proj", inspect: false }),
   );
   assert.equal(mcpBuilt.ok, true);
   assert.equal(mcpBuilt.durationMs, cliBuilt.durationMs);

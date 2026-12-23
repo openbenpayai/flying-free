@@ -53,7 +53,7 @@ test("MCP schema：manage_scenes / manage_captions 支持 detail=summary", () =>
 test("manage_scenes：detail=summary 只返回变更摘要、总时长、场景数与冲突，文本量较默认降低 70% 以上", async () => {
   const cwd = await tempDir("ff-mcp-scene-summary-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
-  await callTool(server, "create_project", { dir: "scene-summary" });
+  await callTool(server, "manage_project", { project: "scene-summary" });
   for (const id of ["hook", "context", "demo", "ending"]) {
     await callTool(server, "manage_scenes", {
       project: "scene-summary",
@@ -140,7 +140,7 @@ test("manage_scenes：detail=summary 只返回变更摘要、总时长、场景�
 test("manage_captions：detail=summary 修改 / 删除单条字幕不重复返回全部字幕，旧调用保持不变", async () => {
   const cwd = await tempDir("ff-mcp-caption-summary-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
-  await callTool(server, "create_project", { dir: "caption-summary" });
+  await callTool(server, "manage_project", { project: "caption-summary" });
   for (let index = 1; index <= 4; index += 1) {
     await callTool(server, "manage_captions", {
       project: "caption-summary",
@@ -218,7 +218,7 @@ test("manage_captions：detail=summary 修改 / 删除单条字幕不重复返�
 test("manage_captions：upsert 未传 id 时 summary 返回本次新增字幕的真实 id，而不是按文本时间猜一条", async () => {
   const cwd = await tempDir("ff-mcp-caption-id-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
-  await callTool(server, "create_project", { dir: "caption-id" });
+  await callTool(server, "manage_project", { project: "caption-id" });
   await callTool(server, "manage_captions", {
     project: "caption-id",
     action: "upsert",
@@ -280,7 +280,7 @@ test("build_composition：组装后自检直接复用结构化结果（无需文
       }),
     });
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { inspect: fakeInspect } });
-  await callTool(server, "create_project", { dir: "build-check" });
+  await callTool(server, "manage_project", { project: "build-check" });
   await callTool(server, "manage_scenes", {
     project: "build-check",
     action: "upsert",

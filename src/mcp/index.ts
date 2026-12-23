@@ -24,14 +24,16 @@ const USAGE = `用法：npx flying-free mcp
   }
 }
 
-能力：
-  Tools      项目与产物  get_project_state / list_projects / save_brief / save_drafts / open_viewer /
+能力（18 个 MCP 工具）：
+  Tools      项目与产物  manage_project / get_project / save_drafts / open_viewer /
                          confirm_visual_review
-             页面与声音  list_skills / check_environment / read_skill / create_project / read_page /
-                         write_page / edit_page / restore_page / preview_sheet / synth_voice /
-                         synth_audio / render_video
+             页面与声音  check_environment / read_skill / read_page / update_page / preview_sheet /
+                         synth_voice / synth_audio / render_video
              工程管理    manage_scenes / manage_assets / manage_versions / manage_captions /
                          build_composition
+  默认路径   工具默认 MCP（CLI 兜底）；已安装 Skill 时优先读 Skill 文件，否则 read_skill；
+             简单作品单页，分幕作品多场景；build_composition 默认组装并自检；
+             synth_voice 默认同步生成字幕；preview_sheet 默认 standard
   Resources  flying-free://skills/<id>
   Prompts    create-teaching-animation / create-product-launch-film /
              create-data-story / create-interactive-quiz
