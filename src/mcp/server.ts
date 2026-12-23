@@ -225,7 +225,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 方案确认之后，其余具体创作决策（叙事结构、镜头语言、配色、字体、间距、分镜时间分配、动画实现方式、技术方案、自检与排版修正）由你主动做好，不转嫁给用户；用户只参与内容方向和方案确认这类有意义的决策，不需要参与每一次技术决策，也不需要不断回复「继续」。没有“先选一个场景模板照着排版”的步骤：由你根据主题设计内容结构与视觉方案。
 - 默认精心做好一个版本：这里只针对视觉设计草稿（内容方向见上）。只有用户对风格没有把握、明确要求多个视觉方向、或对当前风格不满意时，才用 save_drafts 保存 2 个左右差异明显的方向（每个都是真实可预览的 HTML）。
 - 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。
-- 简单作品继续直接写单文件 page.html；多幕作品或需要逐幕精修时，用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。
+- 简单作品继续直接写单文件 page.html；多幕作品或需要逐幕精修时，用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html（可传 inspect: { preset: "standard" } 在组装成功后直接自检并返回 summary 与拼图）。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。
 - 素材（图片 / 视频 / 音频 / 字体）由宿主自行生成或获取后，通过 manage_assets.import 复制进项目并登记稳定 id；多项新素材一次用 manage_assets.import_batch 原子入库（失败时 manifest 与文件保持不变）。replace 保留 id 与全部引用；list / inspect 查缺失、哈希不一致与未登记引用。flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥。
 - 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
@@ -1041,12 +1041,17 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "build_composition",
     description:
-      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。",
+      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。可传 inspect（如 { preset: \"standard\" } 或 { timesMs: [6500, 7600] }）：组装成功后自动接着执行同 preview_sheet 的自检并返回 summary 与拼图 / 局部截图，组装失败时不执行自检；原子工具 preview_sheet 仍可单独使用。",
     inputSchema: {
       type: "object",
       properties: {
         project: PROJECT_PROP,
         write: { type: "boolean", description: "是否写入 page.html，默认 true；false 只校验并返回时间轴" },
+        inspect: {
+          type: "object",
+          description:
+            "组装成功后直接自检的参数（与 preview_sheet 参数相同：preset / include / sampling / frames / timesMs / groups / canvas / output）；省略则只组装。自检结果写在返回的 inspect 字段并附带拼图图片",
+        },
         detail: DETAIL_PROP,
       },
       required: ["project"],
@@ -1581,14 +1586,25 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
       }
 
       case "build_composition": {
-        const projectDir = await resolveProjectDir(cwd, requireString(args, "project"));
+        const projectName = requireString(args, "project");
+        const projectDir = await resolveProjectDir(cwd, projectName);
         const write = args.write !== false;
         const detail = detailOf(args);
+        let inspectArgs: Record<string, unknown> | undefined;
+        if (args.inspect !== undefined) {
+          if (typeof args.inspect !== "object" || args.inspect === null || Array.isArray(args.inspect)) {
+            throw invalidArgs("inspect 需要是对象");
+          }
+          const previewTool = TOOLS.find((tool) => tool.name === "preview_sheet");
+          inspectArgs = { ...(args.inspect as Record<string, unknown>), project: projectName, detail: "summary" };
+          const validation = previewTool ? validateArguments(inspectArgs, previewTool.inputSchema) : null;
+          if (validation) throw new McpToolError("INVALID_ARGS", validation);
+        }
         const result = await withProjectWrite(projectDir, async () => {
           if (write) await protectProjectBeforeChange(projectDir, "重新组装 page.html 前自动留存");
           return assembleComposition(projectDir, { write });
         });
-        const payload =
+        const payload: Record<string, unknown> =
           detail === "full"
             ? { success: result.ok, ...result }
             : {
@@ -1602,9 +1618,28 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 warnings: result.warnings,
                 ...(result.fingerprint === undefined ? {} : { fingerprint: result.fingerprint }),
               };
+        if (!result.ok || inspectArgs === undefined) {
+          return {
+            content: [{ type: "text", text: jsonText(payload) }],
+            ...(result.ok ? {} : { isError: true }),
+          };
+        }
+        // 组装成功后顺带自检：直接复用 preview_sheet，返回 summary + 拼图 / 局部截图
+        const inspected = await runTool("preview_sheet", inspectArgs, progressToken);
+        const first = inspected.content[0];
+        if (inspected.isError === true || first === undefined || first.type !== "text") return inspected;
+        const jsonEnd = first.text.lastIndexOf("\n}");
+        if (jsonEnd < 0) return inspected;
+        const inspectPayload = JSON.parse(first.text.slice(0, jsonEnd + 2)) as unknown;
+        const images = inspected.content.slice(1);
         return {
-          content: [{ type: "text", text: jsonText(payload) }],
-          ...(result.ok ? {} : { isError: true }),
+          content: [
+            {
+              type: "text",
+              text: `${jsonText({ ...payload, inspect: inspectPayload })}\n组装已完成并已运行自检；拼图与局部截图接在本结果之后，请直接查看图片再决定是否交付。`,
+            },
+            ...images,
+          ],
         };
       }
 

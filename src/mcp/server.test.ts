@@ -1164,6 +1164,88 @@ test("get_project_state resume：多幕工程识别未组装 / 已组装与时�
   assert.ok(!after.remaining.includes("build_composition"));
 });
 
+test("build_composition inspect：组装成功后直接返回自检 summary 与拼图，失败时不执行自检", async () => {
+  const cwd = await tempDir("ff-mcp-build-inspect-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { inspect: fakeInspect } });
+  await callTool(server, "create_project", { dir: "combo-check" });
+  await callTool(server, "manage_scenes", {
+    project: "combo-check",
+    action: "upsert",
+    id: "hook",
+    name: "开场",
+    durationMs: 2000,
+    html: "<div>hook</div>",
+  });
+  const built = await callTool(server, "build_composition", {
+    project: "combo-check",
+    inspect: { preset: "quick" },
+  });
+  assert.equal(built.isError, undefined);
+  const images = built.content.filter((item) => item.type === "image");
+  assert.equal(images.length, 1, "组合自检要直接返回拼图");
+  const text = textOf(built);
+  const payload = JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) as {
+    success: boolean;
+    ok: boolean;
+    sceneCount: number;
+    inspect: {
+      success: boolean;
+      status: string;
+      durationMs: number;
+      frames: number;
+      issues: unknown[];
+      visualReviewRequired: boolean;
+      report: string;
+    };
+  };
+  assert.equal(payload.success, true);
+  assert.equal(payload.ok, true);
+  assert.equal(payload.sceneCount, 1);
+  assert.equal(payload.inspect.success, true);
+  assert.equal(payload.inspect.status, "pass");
+  assert.equal(payload.inspect.durationMs, 5000);
+  assert.equal(payload.inspect.frames, 2);
+  assert.deepEqual(payload.inspect.issues, []);
+  assert.equal(payload.inspect.visualReviewRequired, true);
+  assert.equal(payload.inspect.report, ".ff/quality-report.json");
+  assert.ok((await stat(join(cwd, "combo-check", ".ff", "quality-report.json"))).isFile());
+  const state = okJson<{ quality: { automatic: string; stale: boolean } }>(
+    await callTool(server, "get_project_state", { project: "combo-check", detail: "resume" }),
+  );
+  assert.equal(state.quality.automatic, "pass");
+  assert.equal(state.quality.stale, false);
+
+  // inspect 参数不合法时在组装前拒绝
+  const bad = await callTool(server, "build_composition", { project: "combo-check", inspect: { preset: "nope" } });
+  assert.equal(bad.isError, true);
+
+  // 组装失败时只返回工程冲突，不执行自检
+  await callTool(server, "create_project", { dir: "fail-combo" });
+  await callTool(server, "manage_scenes", {
+    project: "fail-combo",
+    action: "upsert",
+    id: "one",
+    name: "一幕",
+    durationMs: 2000,
+    html: "<div>one</div>",
+  });
+  await callTool(server, "manage_scenes", {
+    project: "fail-combo",
+    action: "configure",
+    durationMode: "fixed",
+    fixedDurationMs: 5000,
+  });
+  const failed = await callTool(server, "build_composition", {
+    project: "fail-combo",
+    inspect: { preset: "quick" },
+  });
+  assert.equal(failed.isError, true);
+  assert.equal(failed.content.filter((item) => item.type === "image").length, 0);
+  const failedPayload = JSON.parse(textOf(failed)) as { ok: boolean; conflicts: unknown[] };
+  assert.equal(failedPayload.ok, false);
+  assert.ok(failedPayload.conflicts.length > 0);
+});
+
 test("preview_sheet：path 参数用于草稿页自检，传给 inspectCommand 作为入口", async () => {
   const cwd = await tempDir("ff-mcp-draft-inspect-");
   let seenEntry: string | undefined;
