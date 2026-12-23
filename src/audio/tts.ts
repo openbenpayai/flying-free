@@ -32,6 +32,10 @@ export const DEFAULT_GAP_MS = 120;
 export interface VoiceSegmentInput {
   id?: string;
   text: string;
+  /** 上屏字幕文案（可与朗读文本不同，如英文缩写、数字、单位）；省略时字幕用 text */
+  caption?: string;
+  /** 关联的 composition 场景 id；项目有 composition.json 时自动把该句加入该幕旁白引用 */
+  sceneId?: string;
   voice?: string;
   rate?: number;
   pitch?: number;
@@ -44,6 +48,10 @@ export interface VoiceSegmentInput {
 export interface NarrationSegment {
   id: string;
   text: string;
+  /** 上屏字幕文案（与朗读文本不同时才记录） */
+  caption?: string;
+  /** 所属场景 id（可选，用于无 composition 时按场景归属字幕） */
+  sceneId?: string;
   file: string;
   engine: VoiceEngine;
   fallbackFrom?: VoiceEngine;
@@ -513,6 +521,16 @@ export const synthesizeVoice = async (options: SynthesizeVoiceOptions): Promise<
     const input = options.segments[index] as VoiceSegmentInput;
     const text = input.text.trim();
     if (!text) throw new VoiceError("invalid_args", `第 ${index + 1} 个旁白分句的 text 不能为空`);
+    const rawCaption = typeof input.caption === "string" ? input.caption.trim() : "";
+    // 字幕与朗读文本相同就不重复存，生成字幕时缺省用 text
+    const caption = rawCaption && rawCaption !== text ? rawCaption : undefined;
+    const sceneId = typeof input.sceneId === "string" && input.sceneId.trim() ? input.sceneId.trim() : undefined;
+    if (sceneId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(sceneId)) {
+      throw new VoiceError(
+        "invalid_args",
+        `第 ${index + 1} 个旁白分句的 sceneId 不合法：${sceneId}（需以字母或数字开头，只含字母数字下划线连字符）`,
+      );
+    }
     let id = input.id === undefined ? undefined : sanitizeId(input.id, "");
     if (id === undefined) {
       let next = ordered.length + 1;
@@ -544,6 +562,11 @@ export const synthesizeVoice = async (options: SynthesizeVoiceOptions): Promise<
       targetExists = false;
     }
     if (!options.force && previous?.sha256 === key && previous.fallbackFrom === undefined && previous.file === file && targetExists) {
+      // 音频复用，但字幕文案 / 场景归属可能改了：同步更新 manifest 里的元数据
+      if (caption === undefined) delete previous.caption;
+      else previous.caption = caption;
+      if (sceneId === undefined) delete previous.sceneId;
+      else previous.sceneId = sceneId;
       cached.push(id);
       continue;
     }
@@ -595,6 +618,8 @@ export const synthesizeVoice = async (options: SynthesizeVoiceOptions): Promise<
       const segment: NarrationSegment = {
         id,
         text,
+        ...(caption === undefined ? {} : { caption }),
+        ...(sceneId === undefined ? {} : { sceneId }),
         file,
         engine: actualEngine,
         ...(actualEngine === "say" && requestedEngine !== "say" ? { fallbackFrom: requestedEngine } : {}),

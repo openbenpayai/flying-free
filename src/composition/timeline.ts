@@ -17,6 +17,10 @@ export const DEFAULT_MUSIC_DUCK_DB = -9;
 export interface NarrationManifestSegment {
   id: string;
   text?: string;
+  /** 上屏字幕文案（缺省用 text） */
+  caption?: string;
+  /** 可选场景归属（单页项目生成字幕时使用） */
+  sceneId?: string;
   file: string;
   durationMs: number;
   startMs?: number;
@@ -35,6 +39,8 @@ export interface TimelineNarration {
   sceneId: string;
   path: string;
   text?: string;
+  /** 上屏字幕文案（缺省用 text） */
+  caption?: string;
   durationMs: number;
   /** 场景局部起点。 */
   localStartMs: number;
@@ -152,6 +158,8 @@ export const readNarrationManifest = async (projectDir: string): Promise<Narrati
       file: raw.file,
       durationMs: Math.round(raw.durationMs),
       ...(typeof raw.text === "string" ? { text: raw.text } : {}),
+      ...(typeof raw.caption === "string" && raw.caption.trim() !== "" ? { caption: raw.caption } : {}),
+      ...(typeof raw.sceneId === "string" && raw.sceneId.trim() !== "" ? { sceneId: raw.sceneId } : {}),
       ...(typeof raw.startMs === "number" ? { startMs: raw.startMs } : {}),
       ...(typeof raw.endMs === "number" ? { endMs: raw.endMs } : {}),
       ...(typeof raw.voice === "string" ? { voice: raw.voice } : {}),
@@ -261,6 +269,7 @@ export const buildTimeline = async (
         sceneId: scene.id,
         path: segment.file,
         ...(segment.text === undefined ? {} : { text: segment.text }),
+        ...(segment.caption === undefined ? {} : { caption: segment.caption }),
         durationMs: segment.durationMs,
         localStartMs,
         startMs: globalStartMs,

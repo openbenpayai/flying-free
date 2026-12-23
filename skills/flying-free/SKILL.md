@@ -85,7 +85,7 @@ open_viewer 交付 → 按需导出 MP4
 
 **声明播放协议**：`window.__ff.mode`、`window.__ff.scenes` 分镜表、`seek` / `goToScene` / `reset`，让播放器能自动播放、显示分镜导航、支持拖动（`build_composition` 生成的页面自动声明）。不要自己写悬浮播放控件。
 
-**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。配乐与音效在 `manage_scenes.configure` 声明。字幕用 `manage_captions`：`generate` 从旁白按句切分，`upsert` 手工改字不重跑 TTS。
+**素材与声音**：宿主生成或获取的图片 / 音频用 `manage_assets.import`（多项用 `import_batch` 原子入库）复制进项目并登记稳定 id。旁白用 `synth_voice` 的 `segments` **一次批量合成**并取实测时间轴——不要按字数猜时长。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（有 composition 时自动加入该幕旁白引用），并传 `generateCaptions: true` 一次生成 `captions/captions.json`，旁白、字幕与场景归属不用分开录入。配乐与音效在 `manage_scenes.configure` 声明。字幕后改可用 `manage_captions`：`generate` 从旁白按句切分，`upsert` 手工改字不重跑 TTS。
 
 **数据与文献**：只用用户提供或核实过的来源；缺失的标注「待核对」，不编造数据、文献或图表编号。
 

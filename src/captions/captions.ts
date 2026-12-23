@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { atomicWriteJson } from "../shared/fs.ts";
 import { readComposition } from "../composition/composition.ts";
-import { buildTimeline, type TimelineCaption } from "../composition/timeline.ts";
+import { buildTimeline, readNarrationManifest, type TimelineCaption } from "../composition/timeline.ts";
 
 export const CAPTIONS_FILE = "captions/captions.json";
 export const CAPTION_MIN_DURATION_MS = 300;
@@ -147,25 +147,76 @@ export const splitCaptionText = (text: string, maxChars = CAPTION_MAX_CHARS): st
   return out;
 };
 
+export interface CaptionNarrationSource {
+  id: string;
+  text?: string;
+  caption?: string;
+  startMs: number;
+  endMs: number;
+  sceneId?: string;
+}
+
 export interface GenerateCaptionsOptions {
   maxChars?: number;
   minDurationMs?: number;
   /** 替换全部字幕，默认 true；false 时只替换与本次旁白 id 前缀匹配的自动字幕 */
   replace?: boolean;
+  /** 无 composition 时的旁白来源（通常直接用 synth_voice 的实测结果）；省略时读 assets/narration.json */
+  segments?: readonly CaptionNarrationSource[];
 }
 
-/** 从旁白清单与统一时间轴生成字幕：一条旁白按其文本比例分配时长，不改变音频本身。 */
+const narrationSourcesOf = async (
+  projectDir: string,
+  provided?: readonly CaptionNarrationSource[],
+): Promise<CaptionNarrationSource[]> => {
+  const composition = await readComposition(projectDir);
+  if (composition) {
+    const timeline = await buildTimeline(projectDir, composition);
+    if (timeline.voice.length > 0) {
+      return timeline.voice.map((narration) => ({
+        id: narration.id,
+        ...(narration.text === undefined ? {} : { text: narration.text }),
+        ...(narration.caption === undefined ? {} : { caption: narration.caption }),
+        startMs: narration.startMs,
+        endMs: narration.endMs,
+        sceneId: narration.sceneId,
+      }));
+    }
+  }
+  if (provided !== undefined && provided.length > 0) return [...provided];
+  const manifest = await readNarrationManifest(projectDir);
+  return manifest.segments
+    .filter(
+      (segment) =>
+        typeof segment.startMs === "number" &&
+        typeof segment.endMs === "number" &&
+        segment.startMs >= 0 &&
+        segment.endMs > segment.startMs,
+    )
+    .map((segment) => ({
+      id: segment.id,
+      ...(segment.text === undefined ? {} : { text: segment.text }),
+      ...(segment.caption === undefined ? {} : { caption: segment.caption }),
+      startMs: segment.startMs as number,
+      endMs: segment.endMs as number,
+      ...(segment.sceneId === undefined ? {} : { sceneId: segment.sceneId }),
+    }));
+};
+
+/** 从旁白清单（与统一时间轴，若有）生成字幕：一条旁白按其文本比例分配时长，不改变音频本身。 */
 export const generateCaptionsFromNarration = async (
   projectDir: string,
   options: GenerateCaptionsOptions = {},
 ): Promise<CaptionsDocument> => {
-  const composition = await readComposition(projectDir);
-  if (!composition) throw new Error("项目里没有 composition.json；先在 manage_scenes 里建场景并引用旁白");
-  const timeline = await buildTimeline(projectDir, composition);
+  const sources = await narrationSourcesOf(projectDir, options.segments);
+  if (sources.length === 0) {
+    throw new Error("项目里没有可生成字幕的旁白：先用 synth_voice 生成旁白，或先用 manage_scenes 建场景并引用旁白");
+  }
   const generated: CaptionCue[] = [];
   const generatedOwners = new Set<string>();
-  for (const narration of timeline.voice) {
-    const text = narration.text?.trim();
+  for (const narration of sources) {
+    // 上屏字幕允许与朗读文本不同；caption 缺失时退回朗读文本
+    const text = (narration.caption ?? narration.text)?.trim();
     if (!text) continue;
     generatedOwners.add(narration.id);
     const parts = splitCaptionText(text, options.maxChars ?? CAPTION_MAX_CHARS);
@@ -186,7 +237,7 @@ export const generateCaptionsFromNarration = async (
         text: part,
         startMs: cursor,
         endMs,
-        sceneId: narration.sceneId,
+        ...(narration.sceneId === undefined ? {} : { sceneId: narration.sceneId }),
       });
       cursor = endMs;
     }

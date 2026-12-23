@@ -94,6 +94,7 @@ import {
 import { withProjectWrite } from "../project/write-coordinator.ts";
 import { calculateProjectFingerprint } from "../project/fingerprint.ts";
 import {
+  CAPTIONS_FILE,
   exportCaptions,
   generateCaptionsFromNarration,
   importCaptions,
@@ -226,7 +227,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。
 - 简单作品继续直接写单文件 page.html；多幕作品或需要逐幕精修时，用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。
 - 素材（图片 / 视频 / 音频 / 字体）由宿主自行生成或获取后，通过 manage_assets.import 复制进项目并登记稳定 id；多项新素材一次用 manage_assets.import_batch 原子入库（失败时 manifest 与文件保持不变）。replace 保留 id 与全部引用；list / inspect 查缺失、哈希不一致与未登记引用。flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥。
-- 旁白用 synth_voice（按最终文案用 segments 一次批量合成；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕用 manage_captions（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
+- 旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属，传 generateCaptions: true 会按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
 - preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining），不要重读整个工程。不要把内部检查次数、报错堆栈全部展示给用户。
@@ -843,7 +844,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "synth_voice",
     description:
-      "合成旁白分句并测量真实时长：默认 Edge TTS（中文纪录片口吻可用 zh-CN-YunxiNeural），可选 MiniMax / 火山引擎豆包，macOS 系统 say 可兜底。每句写成 assets/voice-<id>.mp3，并把时长、起止时间与参数更新到 assets/narration.json；生成或复用的音频自动登记到 assets/manifest.json。传 segments 可一次批量合成；只重做某一句时传相同的 id 与新的 text（文案和参数没变会复用已有文件，force: true 才强制重做）。先创建并写入/替换整份旁白，再把返回的 file / startMs 写入页面 window.__ff.meta.audio.voice。默认 compact 返回实测时间轴，完整诊断传 detail: \"full\"。API 密钥只从环境变量读取。",
+      "合成旁白分句并测量真实时长：默认 Edge TTS（中文纪录片口吻可用 zh-CN-YunxiNeural），可选 MiniMax / 火山引擎豆包，macOS 系统 say 可兜底。每句写成 assets/voice-<id>.mp3，并把时长、起止时间与参数更新到 assets/narration.json；生成或复用的音频自动登记到 assets/manifest.json。传 segments 可一次批量合成；每句可带 caption（上屏字幕文案，可与朗读文本不同）与 sceneId（项目有 composition.json 时自动把该句加入该幕旁白引用）；传 generateCaptions: true 会按实测时间为每句自动生成 captions/captions.json（caption 缺省用朗读文本），由框架一次完成旁白与字幕录入。只重做某一句时传相同的 id 与新的 text（文案和参数没变会复用已有文件，force: true 才强制重做）。先创建并写入/替换整份旁白，再把返回的 file / startMs 写入页面 window.__ff.meta.audio.voice。默认 compact 返回实测时间轴，完整诊断传 detail: \"full\"。API 密钥只从环境变量读取。",
     inputSchema: {
       type: "object",
       properties: {
@@ -859,7 +860,9 @@ export const TOOLS: readonly ToolDefinition[] = [
             type: "object",
             properties: {
               id: { type: "string", description: "稳定 id；省略时自动分配" },
-              text: { type: "string", description: "旁白文案" },
+              text: { type: "string", description: "旁白文案（实际朗读文本）" },
+              caption: { type: "string", description: "上屏字幕文案（可与朗读文本不同，如英文缩写、数字、单位）；省略时字幕用 text" },
+              sceneId: { type: "string", description: "关联的 composition 场景 id；服务端会把该句自动加入该幕旁白引用" },
               voice: { type: "string" },
               rate: { type: "number", description: "语速倍率 0.5–2，默认 0.95" },
               pitch: { type: "number", description: "音高偏移，-12–12 半音" },
@@ -882,6 +885,10 @@ export const TOOLS: readonly ToolDefinition[] = [
         endpoint: { type: "string", description: "覆盖服务商默认 API 地址" },
         outputDir: { type: "string", description: "项目内输出目录，默认 assets" },
         gapMs: { type: "integer", minimum: 0, maximum: 5000, description: "分句间隔毫秒，默认 120" },
+        generateCaptions: {
+          type: "boolean",
+          description: "合成后在 captions/captions.json 自动生成字幕（按实测时间；每句 caption 缺省用朗读文本）；单页或多幕项目都可用",
+        },
         force: { type: "boolean", description: "已有音频也强制重新合成，默认 false" },
         normalize: { type: "boolean", description: "单句响度处理，默认 true" },
         fallback: { type: "boolean", description: "云端引擎失败时是否用系统 say 兜底，默认 true" },
@@ -2291,9 +2298,13 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           segments = rawSegments.map((raw) => {
             const item = asObject(raw);
             const segmentText = requireString(item, "text");
+            const segmentCaption = optionalString(item, "caption");
+            const segmentSceneId = optionalString(item, "sceneId");
             return {
               text: segmentText,
               ...(optionalString(item, "id") === undefined ? {} : { id: optionalString(item, "id") }),
+              ...(segmentCaption === undefined ? {} : { caption: segmentCaption }),
+              ...(segmentSceneId === undefined ? {} : { sceneId: segmentSceneId }),
               ...(optionalString(item, "voice") === undefined ? {} : { voice: optionalString(item, "voice") }),
               ...(optionalNumber(item, "rate") === undefined ? {} : { rate: optionalNumber(item, "rate") }),
               ...(optionalNumber(item, "pitch") === undefined ? {} : { pitch: optionalNumber(item, "pitch") }),
@@ -2340,10 +2351,81 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           ...(normalize === undefined ? {} : { normalize }),
           ...(fallback === undefined ? {} : { fallback }),
         });
+        const generateCaptions = optionalBoolean(args, "generateCaptions") === true;
+        const inputById = new Map<string, VoiceSegmentInput>();
+        for (const segment of segments ?? []) {
+          if (segment.id !== undefined) inputById.set(segment.id, segment);
+        }
+        const requestedSceneLinks = (segments ?? []).some((segment) => segment.sceneId !== undefined);
+        const warnings = [...result.warnings];
+        let captionsInfo: { count: number; file: string } | undefined;
+        let linkedNarrations: number | undefined;
+        if (requestedSceneLinks || generateCaptions) {
+          await withProjectWrite(projectDir, async () => {
+            if (requestedSceneLinks) {
+              const composition = await readComposition(projectDir);
+              if (composition) {
+                const knownScenes = new Set(composition.scenes.map((scene) => scene.id));
+                for (const segment of segments ?? []) {
+                  if (segment.sceneId !== undefined && !knownScenes.has(segment.sceneId)) {
+                    warnings.push(`sceneId 不存在：${segment.sceneId}（旁白 ${segment.id ?? "未命名"} 未关联场景）`);
+                  }
+                }
+                const referenced = new Set<string>();
+                for (const scene of composition.scenes) {
+                  for (const ref of scene.narration) referenced.add(typeof ref === "string" ? ref : ref.id);
+                }
+                let linked = 0;
+                const scenes = composition.scenes.map((scene) => {
+                  const additions: { id: string }[] = [];
+                  for (const segment of result.segments) {
+                    const sceneId = segment.sceneId ?? inputById.get(segment.id)?.sceneId;
+                    if (sceneId !== scene.id || referenced.has(segment.id)) continue;
+                    referenced.add(segment.id);
+                    additions.push({ id: segment.id });
+                  }
+                  if (additions.length === 0) return scene;
+                  linked += additions.length;
+                  return { ...scene, narration: [...scene.narration, ...additions] };
+                });
+                if (linked > 0) {
+                  await protectProjectBeforeChange(projectDir, "关联旁白到场景前自动留存");
+                  await writeComposition(projectDir, { ...composition, scenes });
+                  linkedNarrations = linked;
+                }
+              }
+            }
+            if (generateCaptions) {
+              await protectProjectBeforeChange(projectDir, "生成字目前自动留存");
+              const document = await generateCaptionsFromNarration(projectDir, {
+                segments: result.segments.map((segment) => {
+                  const input = inputById.get(segment.id);
+                  const caption = segment.caption ?? input?.caption;
+                  const sceneId = segment.sceneId ?? input?.sceneId;
+                  return {
+                    id: segment.id,
+                    text: segment.text,
+                    ...(caption === undefined ? {} : { caption }),
+                    startMs: segment.startMs,
+                    endMs: segment.endMs,
+                    ...(sceneId === undefined ? {} : { sceneId }),
+                  };
+                }),
+              });
+              captionsInfo = { count: document.cues.length, file: CAPTIONS_FILE };
+            }
+          });
+        }
         const previewUrl = previewUrlOf(projectDir);
         const payload =
           detail === "full"
-            ? { ...result, ...(previewUrl === undefined ? {} : { previewUrl }) }
+            ? {
+                ...result,
+                warnings,
+                ...(captionsInfo === undefined ? {} : { captions: captionsInfo }),
+                ...(linkedNarrations === undefined ? {} : { linkedNarrations }),
+                ...(previewUrl === undefined ? {} : { previewUrl }),
+              }
             : {
                 success: result.success,
                 project: result.project,
@@ -2352,10 +2434,14 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 gapMs: result.gapMs,
                 generated: result.generated,
                 cached: result.cached,
-                warnings: result.warnings,
+                warnings,
+                ...(captionsInfo === undefined ? {} : { captions: captionsInfo }),
+                ...(linkedNarrations === undefined ? {} : { linkedNarrations }),
                 segments: result.segments.map((segment) => ({
                   id: segment.id,
                   text: segment.text,
+                  ...(segment.caption === undefined ? {} : { caption: segment.caption }),
+                  ...(segment.sceneId === undefined ? {} : { sceneId: segment.sceneId }),
                   file: segment.file,
                   startMs: segment.startMs,
                   endMs: segment.endMs,

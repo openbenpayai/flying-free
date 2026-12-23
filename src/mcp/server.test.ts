@@ -468,6 +468,104 @@ test("synth_voice：批量参数透传配音命令，返回真实时间轴结果
   assert.equal(fullPayload.audio?.length, 1);
 });
 
+test("synth_voice：caption 与朗读文本分离，sceneId 自动关联场景，generateCaptions 按实测时间生成字幕", async () => {
+  const cwd = await tempDir("ff-mcp-voice-captions-");
+  const fakeVoice: typeof voiceCommand = async (options) => {
+    const segments = (options.segments ?? []).map((segment, index) => {
+      const id = segment.id ?? `segment-${index + 1}`;
+      const startMs = index * 2120;
+      return {
+        id,
+        text: segment.text,
+        ...(segment.caption ? { caption: segment.caption } : {}),
+        ...(segment.sceneId ? { sceneId: segment.sceneId } : {}),
+        file: `assets/voice-${id}.mp3`,
+        engine: "edge" as const,
+        voice: "zh-CN-YunxiNeural",
+        rate: 0.95,
+        pitch: 0,
+        volume: 1,
+        durationMs: 2000,
+        startMs,
+        endMs: startMs + 2000,
+        bytes: 100,
+        sha256: "hash",
+      };
+    });
+    return {
+      success: true,
+      project: "voice-link",
+      dir: options.projectDir,
+      manifest: "assets/narration.json",
+      manifestPath: join(options.projectDir, "assets", "narration.json"),
+      gapMs: 120,
+      generated: segments.map((segment) => segment.id),
+      cached: [],
+      warnings: [],
+      audio: segments,
+      segments,
+    };
+  };
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { voice: fakeVoice } });
+  await callTool(server, "create_project", { dir: "voice-link" });
+  await callTool(server, "manage_scenes", {
+    project: "voice-link",
+    action: "upsert",
+    id: "opening",
+    name: "开场",
+    durationMs: 3000,
+    html: "<div>开场</div>",
+  });
+  const result = okJson<{
+    linkedNarrations?: number;
+    captions?: { count: number; file: string };
+    segments: Array<{ id: string; caption?: string; sceneId?: string }>;
+  }>(
+    await callTool(server, "synth_voice", {
+      project: "voice-link",
+      segments: [
+        { id: "voice-01", text: "The AGM-183A ARRW", caption: "AGM-183A 空射快速响应武器", sceneId: "opening" },
+        { id: "voice-02", text: "reached Mach 5", caption: "速度超过 5 马赫", sceneId: "opening" },
+      ],
+      generateCaptions: true,
+    }),
+  );
+  assert.equal(result.linkedNarrations, 2);
+  assert.deepEqual(result.captions, { count: 2, file: "captions/captions.json" });
+  assert.equal(result.segments[0]?.caption, "AGM-183A 空射快速响应武器");
+  assert.equal(result.segments[0]?.sceneId, "opening");
+  const composition = JSON.parse(await readFile(join(cwd, "voice-link", "composition.json"), "utf8")) as {
+    scenes: Array<{ id: string; narration: unknown[] }>;
+  };
+  assert.equal(composition.scenes[0]?.narration.length, 2);
+  const captions = JSON.parse(await readFile(join(cwd, "voice-link", "captions", "captions.json"), "utf8")) as {
+    cues: Array<{ id: string; text: string; startMs: number; endMs: number; sceneId?: string }>;
+  };
+  assert.equal(captions.cues.length, 2);
+  assert.equal(captions.cues[0]?.text, "AGM-183A 空射快速响应武器");
+  assert.equal(captions.cues[0]?.startMs, 0);
+  assert.equal(captions.cues[0]?.endMs, 2000);
+  assert.equal(captions.cues[0]?.sceneId, "opening");
+  assert.equal(captions.cues[1]?.text, "速度超过 5 马赫");
+  assert.equal(captions.cues[1]?.startMs, 2120);
+
+  // 单页项目（无 composition）同样可以一次生成旁白与字幕
+  await callTool(server, "create_project", { dir: "voice-single" });
+  const single = okJson<{ captions?: { count: number; file: string }; linkedNarrations?: number }>(
+    await callTool(server, "synth_voice", {
+      project: "voice-single",
+      segments: [{ id: "line-1", text: "Hello world", caption: "你好，世界" }],
+      generateCaptions: true,
+    }),
+  );
+  assert.deepEqual(single.captions, { count: 1, file: "captions/captions.json" });
+  assert.equal(single.linkedNarrations, undefined);
+  const singleCaptions = JSON.parse(
+    await readFile(join(cwd, "voice-single", "captions", "captions.json"), "utf8"),
+  ) as { cues: Array<{ text: string }> };
+  assert.equal(singleCaptions.cues[0]?.text, "你好，世界");
+});
+
 test("manage_assets import_batch：一次导入多项，compact / full 按需返回，失败保持 manifest 与文件不变", async () => {
   const cwd = await tempDir("ff-mcp-assets-");
   const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
