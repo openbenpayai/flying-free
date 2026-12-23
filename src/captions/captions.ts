@@ -92,16 +92,29 @@ export const writeCaptions = async (projectDir: string, cues: readonly CaptionCu
 
 export const listCaptions = readCaptions;
 
+export interface UpsertCaptionResult {
+  document: CaptionsDocument;
+  /** 本次新增或更新的那条字幕（直接返回，避免按文本 / 时间反查认错记录） */
+  cue: CaptionCue;
+  created: boolean;
+}
+
 export const upsertCaption = async (
   projectDir: string,
   input: Omit<CaptionCue, "id"> & { id?: string },
-): Promise<CaptionsDocument> => {
+): Promise<UpsertCaptionResult> => {
   const document = await readCaptions(projectDir);
   const id = input.id?.trim() || `cue-${Date.now().toString(36)}`;
   const next = validateCue({ ...input, id });
+  const created = !document.cues.some((cue) => cue.id === id);
   const cues = document.cues.filter((cue) => cue.id !== id);
   cues.push(next);
-  return writeCaptions(projectDir, cues);
+  const written = await writeCaptions(projectDir, cues);
+  return {
+    document: written,
+    cue: written.cues.find((cue) => cue.id === id) ?? next,
+    created,
+  };
 };
 
 export const removeCaption = async (projectDir: string, id: string): Promise<CaptionsDocument> => {

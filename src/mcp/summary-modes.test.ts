@@ -215,6 +215,37 @@ test("manage_captions：detail=summary 修改 / 删除单条字幕不重复返�
   assert.match(exported.content, /第三条字幕（改字）/);
 });
 
+test("manage_captions：upsert 未传 id 时 summary 返回本次新增字幕的真实 id，而不是按文本时间猜一条", async () => {
+  const cwd = await tempDir("ff-mcp-caption-id-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+  await callTool(server, "create_project", { dir: "caption-id" });
+  await callTool(server, "manage_captions", {
+    project: "caption-id",
+    action: "upsert",
+    id: "c-old",
+    text: "同一句字幕",
+    startMs: 0,
+    endMs: 900,
+  });
+  const added = okJson<{ success: boolean; cue?: { id: string; text: string; startMs: number; endMs: number } }>(
+    await callTool(server, "manage_captions", {
+      project: "caption-id",
+      action: "upsert",
+      text: "同一句字幕",
+      startMs: 0,
+      endMs: 900,
+      detail: "summary",
+    }),
+  );
+  assert.ok(added.cue, "summary 应返回本次新增的字幕");
+  assert.notEqual(added.cue?.id, "c-old", "不能把已有同文案同时间字幕的 id 返回成新增记录");
+  assert.match(added.cue?.id ?? "", /^cue-/);
+  const stored = okJson<{ cues: Array<{ id: string }> }>(
+    await callTool(server, "manage_captions", { project: "caption-id", action: "list" }),
+  );
+  assert.ok(stored.cues.some((cue) => cue.id === added.cue?.id), "返回的 id 必须真实存在");
+});
+
 test("build_composition：组装后自检直接复用结构化结果（无需文本 JSON 二次解析）", async () => {
   const cwd = await tempDir("ff-mcp-build-structured-");
   const { inspectCommand } = await import("../core/commands.ts");

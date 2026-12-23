@@ -1916,7 +1916,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           }
           const id = optionalString(args, "id");
           const sceneId = optionalString(args, "sceneId");
-          const document = await withProjectWrite(projectDir, async () => {
+          const { document, cue } = await withProjectWrite(projectDir, async () => {
             await protectProjectBeforeChange(projectDir, "修改字幕前自动留存");
             return upsertCaption(projectDir, {
               ...(id === undefined ? {} : { id }),
@@ -1927,14 +1927,6 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             });
           });
           if (detail === "summary") {
-            const changed =
-              (id === undefined ? undefined : document.cues.find((cue) => cue.id === id)) ??
-              document.cues.find(
-                (cue) =>
-                  cue.text === text.trim() &&
-                  cue.startMs === Math.round(args.startMs as number) &&
-                  cue.endMs === Math.round(args.endMs as number),
-              );
             return {
               content: [
                 {
@@ -1942,7 +1934,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                   text: jsonText({
                     success: true,
                     action,
-                    ...(changed === undefined ? {} : { cue: changed }),
+                    cue,
                     count: document.cues.length,
                   }),
                 },
