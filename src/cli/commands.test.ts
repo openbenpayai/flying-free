@@ -647,3 +647,48 @@ test("doctor：旁白就绪单独判断，缺 ffprobe / ffmpeg 时给出可执�
   assert.deepEqual(full.voice.blockers, []);
   assert.match(full.voice.recommendation, /Edge TTS 免密钥/);
 });
+
+test("inspect：preset 展开成多组后不再传 preset（避免互斥校验误伤），refine 自动带上局部截图", async () => {
+  const dir = await tempDir("ff-cli-preset-");
+  let received: SheetOptions | undefined;
+  const result = await inspectCommand({
+    projectDir: dir,
+    preset: "refine",
+    runSheet: async (options) => {
+      received = options;
+      return sheetResult({
+        preset: "refine",
+        groups: [
+          { name: "整体", targeted: false, sampling: "uniform", frames: 12, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g1") },
+          { name: "首尾", targeted: false, sampling: "uniform", frames: 2, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g2") },
+          { name: "转场", targeted: false, sampling: "transitions", frames: 8, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g3") },
+        ],
+      });
+    },
+  });
+
+  assert.ok(received?.groups !== undefined, "preset 要展开成 groups 传下去");
+  assert.equal(received?.groups?.length, 3);
+  assert.equal(received?.preset, undefined, "展开成 groups 后不能再同时传 preset");
+  assert.deepEqual(received?.include, { detailCrops: true }, "refine 默认要带上问题处局部截图");
+  assert.equal(result.preset, "refine");
+  assert.deepEqual(result.groups?.map((group) => group.name), ["整体", "首尾", "转场"]);
+  assert.deepEqual(result.groups?.map((group) => group.output), ["preview.jpg", "preview-group-2.jpg", "preview-group-3.jpg"]);
+});
+
+test("inspect：preset 与 sampling / timesMs / groups 互斥，在截图前就报错", async () => {
+  const dir = await tempDir("ff-cli-preset-conflict-");
+  let called = false;
+  const runSheet = async (): Promise<SheetResult> => {
+    called = true;
+    return sheetResult();
+  };
+
+  await assert.rejects(() => inspectCommand({ projectDir: dir, preset: "standard", frames: 4, runSheet }), /preset 与顶层/);
+  await assert.rejects(() => inspectCommand({ projectDir: dir, preset: "standard", timesMs: [0], runSheet }), /preset 与顶层/);
+  await assert.rejects(
+    () => inspectCommand({ projectDir: dir, preset: "standard", groups: [{ name: "a" }], runSheet }),
+    /preset 与 groups/,
+  );
+  assert.equal(called, false, "参数冲突时不应真的去截图");
+});

@@ -547,6 +547,8 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     outputs.push({ output, outputPath, targeted: group.targeted });
   }
 
+  const effectiveInclude: SheetIncludeOptions | undefined =
+    options.include ?? (options.preset === "refine" ? { detailCrops: true } : undefined);
   const runSheet = options.runSheet ?? previewSheet;
   let result: SheetResult;
   try {
@@ -555,8 +557,8 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
       ...(multiGroup
         ? {
             groups: requestedGroups.map(({ output: _output, ...group }) => group),
-            ...(presetMode ? { preset: options.preset as SheetPreset } : {}),
-            ...(options.include === undefined ? {} : { include: options.include }),
+            // preset 已展开成 groups，include 的默认值要在这里解析好再传下去
+            ...(effectiveInclude === undefined ? {} : { include: effectiveInclude }),
           }
         : {
             sampling: singleSampling,
@@ -691,8 +693,8 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     elapsedMs: Date.now() - startedAt,
     ...(result.issues === undefined ? {} : { issues: result.issues }),
     ...(result.detailCrops === undefined ? {} : { detailCrops: result.detailCrops }),
-    ...(result.preset === undefined ? {} : { preset: result.preset }),
-    ...(grouped || result.preset !== undefined ? { groups: groupResults } : {}),
+    ...(presetMode ? { preset: options.preset as SheetPreset } : {}),
+    ...(multiGroup ? { groups: groupResults } : {}),
   };
 };
 
