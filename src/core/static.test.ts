@@ -418,6 +418,45 @@ test("check：--entry 草稿只静态检查草稿入口，不因 page.html 缺�
   assert.equal(lint.mode, "page");
 });
 
+test("check / inspect：复用 lint 已完成的工程静态审计，不重复采集工程问题", async () => {
+  const dir = await tmp("ff-check-reuse-engineering-");
+  await writeFiles(dir, {
+    ".project.json": JSON.stringify({ id: "reuse", title: "复用", createdAt: 1, updatedAt: 1 }),
+    "page.html": '<!doctype html><html data-duration-ms="5000"><body>ok</body></html>',
+  });
+  let captured: Parameters<typeof inspectCommand>[0] | undefined;
+  const result = await checkCommand({
+    projectDir: dir,
+    runInspect: async (options) => {
+      captured = options;
+      return await inspectCommand({ ...options, runSheet: () => fakeSheet() });
+    },
+  });
+  assert.ok(captured?.precomputedEngineering !== undefined, "check 应把 lint 产出的工程审计传给 inspect");
+  assert.equal(result.ok, true);
+
+  const injected = await inspectCommand({
+    projectDir: dir,
+    runSheet: () => fakeSheet(),
+    precomputedEngineering: {
+      compositionExists: false,
+      issues: [
+        {
+          layer: "engineering",
+          check: "asset-integrity",
+          code: "injected_audit",
+          severity: "warning",
+          message: "来自预计算审计",
+        },
+      ],
+    },
+  });
+  assert.ok(
+    injected.quality.issues.some((issue) => issue.code === "injected_audit"),
+    "inspect 应直接使用传入的工程审计结果",
+  );
+});
+
 test("check：合并静态 lint 问题且不重复（项目配置损坏时 check 也能报出）", async () => {
   const dir = await tmp("ff-check-static-merge-");
   await writeFiles(dir, {

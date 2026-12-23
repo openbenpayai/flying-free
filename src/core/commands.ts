@@ -51,6 +51,7 @@ import {
 import {
   buildQualityReport,
   summarizeQualityReport,
+  type EngineeringAudit,
   type QualityAuditSummary,
   type QualityReport,
 } from "../quality/report.ts";
@@ -341,6 +342,8 @@ export interface InspectOptions {
   entry?: string;
   /** 拼图输出路径（项目内相对路径）；整体检查默认 preview.jpg，定点检查默认 preview-detail.jpg */
   output?: string;
+  /** 内部复用：调用方已完成工程静态审计时直接传入，避免重复读盘（不对外暴露） */
+  precomputedEngineering?: EngineeringAudit;
   /** 测试注入：替换 previewSheet 实现 */
   runSheet?: (options: SheetOptions) => Promise<SheetResult>;
 }
@@ -758,6 +761,10 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   const quality = await buildQualityReport({
     projectDir,
     sheet: renderedGroups.length > 1 ? { ...result, layoutIssues: uniqueLayoutIssues } : result,
+    ...(options.precomputedEngineering === undefined
+      ? {}
+      : { engineering: options.precomputedEngineering }),
+    entry: result.entry,
   });
   const audit = summarizeQualityReport(quality);
   const first = groupResults[0] as InspectGroupResult;

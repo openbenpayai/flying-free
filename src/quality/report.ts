@@ -567,6 +567,10 @@ export const soundBoundsIssues = (tracks: readonly SoundTrackInput[], durationMs
 export const buildQualityReport = async (input: {
   projectDir: string;
   sheet: SheetResult;
+  /** 调用方已完成的工程静态审计；省略时自行读取磁盘 */
+  engineering?: EngineeringAudit;
+  /** 入口页面（用于提示文案）；省略时按 page.html 描述 */
+  entry?: string;
 }): Promise<QualityReport> => {
   const { projectDir, sheet } = input;
   const issues: QualityIssue[] = [];
@@ -576,7 +580,7 @@ export const buildQualityReport = async (input: {
 
   /* ───────── engineering ───────── */
 
-  const engineering = await collectEngineeringIssues(projectDir);
+  const engineering = input.engineering ?? (await collectEngineeringIssues(projectDir));
   const timeline = engineering.timeline;
   for (const issue of engineering.issues) add(issue);
 
@@ -698,7 +702,7 @@ export const buildQualityReport = async (input: {
         check: "audio-alignment",
         code: "audio_timeline_mismatch",
         severity: "error",
-        message: `page.html 声明了 ${pageAudioCount} 条音频，但 composition 时间轴需要 ${timelineAudioCount} 条；重新执行 build_composition`,
+        message: `${input.entry ?? "page.html"} 声明了 ${pageAudioCount} 条音频，但 composition 时间轴需要 ${timelineAudioCount} 条；重新执行 build_composition`,
         details: { pageAudioCount, timelineAudioCount },
       });
     }

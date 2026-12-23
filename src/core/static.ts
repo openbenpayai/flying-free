@@ -20,6 +20,7 @@ import {
   soundBoundsIssues,
   summarizeQualityReport,
   timelineConflictIssues,
+  type EngineeringAudit,
   type QualityIssue,
 } from "../quality/report.ts";
 import { resolveInside } from "../shared/path-guard.ts";
@@ -195,7 +196,9 @@ const readProjectMetaIssue = async (projectDir: string): Promise<QualityIssue | 
  * 静态工程检查：不启动浏览器、不写任何文件。
  * 检查工程配置、场景源码 / 素材清单、页面与时间轴音频引用、时间轴冲突与字幕 / 旁白 / 音效时间。
  */
-export const lintCommand = async (options: LintOptions): Promise<LintResult> => {
+const lintCommandWithContext = async (
+  options: LintOptions,
+): Promise<{ result: LintResult; engineering: EngineeringAudit }> => {
   const projectDir = await ensureProjectDir(options.projectDir);
   const detail = options.detail ?? "summary";
   if (!isCommandDetail(detail)) {
@@ -347,17 +350,22 @@ export const lintCommand = async (options: LintOptions): Promise<LintResult> => 
     issueCount: uniqueIssues.length,
     detail,
   };
-  return detail === "full"
-    ? {
-        ...base,
-        issues: uniqueIssues,
-        ...(timeline === undefined ? {} : { timeline }),
-      }
-    : {
-        ...base,
-        issues: uniqueIssues.map(compactIssue),
-      };
+  const result: LintResult =
+    detail === "full"
+      ? {
+          ...base,
+          issues: uniqueIssues,
+          ...(timeline === undefined ? {} : { timeline }),
+        }
+      : {
+          ...base,
+          issues: uniqueIssues.map(compactIssue),
+        };
+  return { result, engineering };
 };
+
+export const lintCommand = async (options: LintOptions): Promise<LintResult> =>
+  (await lintCommandWithContext(options)).result;
 
 /* ───────── timeline ───────── */
 
@@ -633,11 +641,14 @@ export const checkCommand = async (options: CheckCommandOptions): Promise<CheckC
   const runInspect = options.runInspect ?? inspectCommand;
   const entry = options.entry ?? PAGE_FILE;
   // 静态检查（配置 / 素材 / 音频引用 / 时间轴 / 字幕）不启动 Chrome；与运行时审计合并去重
-  const staticCheck = await lintCommand({ projectDir, detail: "full", entry });
+  const staticOutcome = await lintCommandWithContext({ projectDir, detail: "full", entry });
+  const staticCheck = staticOutcome.result;
   const result = await runInspect({
     projectDir,
     preset,
     entry,
+    // 复用已完成的工程静态审计，避免大素材工程在 check 里读两遍磁盘
+    precomputedEngineering: staticOutcome.engineering,
     ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
   });
   const mergedQuality = mergeQualityReportIssues(result.quality, staticCheck.issues as QualityIssue[]);
