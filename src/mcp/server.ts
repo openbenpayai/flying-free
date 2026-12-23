@@ -38,6 +38,7 @@ import {
   type SkillsResult,
 } from "../core/commands.ts";
 import { CliError } from "../core/errors.ts";
+import { assembleCompositionSafely } from "../core/static.ts";
 import { PAGE_FILE, findVideoFile } from "../artifacts.ts";
 import { PROMPTS, promptListResult } from "./prompts.ts";
 import { validateArguments } from "./schema.ts";
@@ -72,7 +73,6 @@ import {
   type Composition,
 } from "../composition/composition.ts";
 import { buildTimeline } from "../composition/timeline.ts";
-import { assembleComposition } from "../composition/assemble.ts";
 import {
   importAsset,
   importAssets,
@@ -1982,10 +1982,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           const validation = previewTool ? validateArguments(inspectArgs, previewTool.inputSchema) : null;
           if (validation) throw new McpToolError("INVALID_ARGS", validation);
         }
-        const result = await withProjectWrite(projectDir, async () => {
-          if (write) await protectProjectBeforeChange(projectDir, "重新组装 page.html 前自动留存");
-          return assembleComposition(projectDir, { write });
-        });
+        const result = await assembleCompositionSafely(projectDir, { write });
         const payload: Record<string, unknown> =
           detail === "full"
             ? { success: result.ok, ...result }

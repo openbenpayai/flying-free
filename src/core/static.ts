@@ -512,6 +512,28 @@ export const timelineCommand = async (options: TimelineCommandOptions): Promise<
 
 /* ───────── build ───────── */
 
+export interface AssembleSafelyOptions {
+  /** false 时只校验不写入：不加写入锁、不留存备份 */
+  write?: boolean;
+  /** 测试注入：替换组装实现 */
+  assemble?: (projectDir: string, options: { write?: boolean }) => Promise<AssembleResult>;
+  backupLabel?: string;
+}
+
+/** 统一组装入口：CLI build 与 MCP build_composition 共用同一套写入锁与组装前备份。 */
+export const assembleCompositionSafely = async (
+  projectDir: string,
+  options: AssembleSafelyOptions = {},
+): Promise<AssembleResult> => {
+  const write = options.write !== false;
+  const assemble = options.assemble ?? assembleComposition;
+  if (!write) return assemble(projectDir, { write: false });
+  return withProjectWrite(projectDir, async () => {
+    await protectProjectBeforeChange(projectDir, options.backupLabel ?? "重新组装 page.html 前自动留存");
+    return assemble(projectDir, { write: true });
+  });
+};
+
 export interface BuildCommandOptions {
   projectDir: string;
   dryRun?: boolean;
@@ -546,15 +568,12 @@ export const buildCommand = async (options: BuildCommandOptions): Promise<BuildC
     throw new CliError("detail 可选 summary / full", { code: "invalid_args" });
   }
   const dryRun = options.dryRun === true;
-  const runAssemble = options.runAssemble ?? assembleComposition;
   let result: AssembleResult;
   try {
-    result = dryRun
-      ? await runAssemble(projectDir, { write: false })
-      : await withProjectWrite(projectDir, async () => {
-          await protectProjectBeforeChange(projectDir, "重新组装 page.html 前自动留存");
-          return runAssemble(projectDir, { write: true });
-        });
+    result = await assembleCompositionSafely(projectDir, {
+      write: !dryRun,
+      ...(options.runAssemble === undefined ? {} : { assemble: options.runAssemble }),
+    });
   } catch (error) {
     if (error instanceof CliError) throw error;
     throw new CliError(errorMessage(error), { code: errorCodeOf(error, "build_failed") });
