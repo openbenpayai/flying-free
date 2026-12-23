@@ -1,6 +1,6 @@
 # 创作流程
 
-你是专业创作者 / 创作团队：理解需求、构思创意与分镜、与用户沟通并确认方案、做创作决策、编写页面、看图修正与自主验收。flying-free 负责执行与记录：创作能力文档、项目脚手架、已确认创作方案 / 方向草稿持久化与上次有效作品备份、多场景组合、素材库、字幕与整项目版本、多帧截图自检、视频导出和作品展示与自助交付。有 flying-free MCP 工具时优先用 MCP，否则用 CLI。全程不需要调用模型或密钥。
+你是专业创作者 / 创作团队：理解需求、构思创意与分镜、与用户沟通并确认方案、做创作决策、编写页面、看图修正与自主验收。flying-free 负责执行与记录：创作能力文档、项目脚手架、已确认创作方案 / 方向草稿持久化与上次有效作品备份、多场景组合、素材库、字幕与整项目版本、多帧截图自检、视频导出和作品展示与自助交付。有 MCP 与终端时按职责选择（工程状态与正式记录用 MCP；静态检查 / 时间轴 / 独立组装 / 开发期诊断可用 CLI），只有一方时用对应路径。全程不需要调用模型或密钥。
 
 **没有“先选一个场景模板照着排版”的步骤。** 由你根据主题自主设计叙事、视觉与动画；能力文档按需读取，不是必须逐份套用的配方。
 
@@ -52,16 +52,27 @@ open_viewer 交付作品页面 → 用户按需继续修改
 | `render_video`（可按 canvas / resolution 指定规格；返回 `technicalCheck`） | `npx -y flying-free render <目录> --json` |
 | `save_brief` / `save_drafts`（已确认方案 / 多方向；不生成待确认决定，不做拦闸） | CLI 仅提供 `init`；方案与草稿记录使用 MCP 工具，页面直接用宿主工具写 |
 | `synth_voice`（默认 Edge TTS，可选 MiniMax / 豆包 / macOS `say`；生成 MP3、实测时长与 `narration.json`） | `npx -y flying-free voice <目录> --text "…"` |
-| `manage_scenes`（维护 `composition.json` + `scenes/<id>.html`）→ `build_composition` 组装 `page.html` | 无对应 CLI 子命令：用宿主文件工具编辑工程文件，再 `inspect` / `render` 验证导出 |
+| `manage_scenes`（维护 `composition.json` + `scenes/<id>.html`；改单幕可传 `detail: "summary"`）→ `build_composition` 组装 `page.html` | 用宿主文件工具编辑 `composition.json` / `scenes/`，`npx -y flying-free lint <目录> --json` 静态检查、`timeline <目录> --json` 看时间轴、`build <目录> --json` 组装（`--dry-run` 只校验） |
 | `manage_assets`（宿主生成 / 获取的素材 import / import_batch / replace / remove / inspect） | 把素材放进项目 `assets/`，直接引用；`assets/manifest.json` 只由 MCP 工具维护 |
 | `manage_versions`（整项目快照 create / list / read / restore / pin / prune） | 无对应 CLI：用宿主文件工具或自行备份项目目录 |
-| `manage_captions`（字幕 upsert / remove / generate / import / export） | 用宿主文件工具编辑 `captions/captions.json`，再组装 / 自检 |
+| `manage_captions`（字幕 upsert / remove / generate / import / export；改单条可传 `detail: "summary"`） | 用宿主文件工具编辑 `captions/captions.json`，再 `build` / `lint` / `check` / `inspect` |
+| 开发阶段开发期检查（静态 / 时间轴 / 综合诊断） | `npx -y flying-free lint <目录> --json`、`timeline <目录> --json`、`check <目录> --json` |
 
 没有联网能力时基于用户提供的资料创作并说明局限，不要编造数据或文献。
 
 ## MCP 调用方式
 
-当前环境有 flying-free MCP 工具时，全程优先使用 MCP；**不要对同一个操作重复调用 MCP 和 CLI**。
+**MCP 与终端同时可用时按职责选择，不再一律 MCP 优先**：
+
+| 操作 | 优先调用 | 原因 |
+| --- | --- | --- |
+| 创建工程、保存方案、改页面 / 场景 / 字幕 / 素材 / 版本 | MCP | 保持工程状态与版本来保护 |
+| 静态检查 / 时间轴分析 / 独立组装 | CLI `lint` / `timeline` / `build` | 无需 MCP 服务，支持脚本自动化；`build --dry-run` 不写工程 |
+| 开发阶段综合诊断 | CLI `check` | 精简返回、按需 `--detail full`，不重复启动 Chrome、不隐式重新组装 |
+| 正式截图验收 / 正式视频导出 / 作品展示与交付 | MCP `preview_sheet` / `render_video` / `open_viewer` | 关联工程指纹、验收状态与导出记录 |
+| 独立视频导出（无 MCP） | CLI `render` | 无需 MCP 服务 |
+
+只有 MCP 或只有终端时，用对应路径同样可以完成完整创作流程。**同一操作不要重复调用 MCP 和 CLI**；临近正式验收时直接执行 MCP 自检，不强制预跑 CLI 检查。操作同一工程时使用明确的绝对目录，避免两边默认工作目录不同。**CLI 不写入正式质量、视觉验收和导出记录**，这些记录仍由 MCP 管理。
 
 - **能力工具**：`get_project_state`、`list_projects`、`save_brief`、`save_drafts`、`open_viewer`。MCP Server 不运行另一个大模型；它记录项目产物并返回客观事实，不替你做创作决策。
 - **状态会持久化**：`brief.json`（含已确认方案）、`drafts.json`、`composition.json`、`scenes/`、`assets/manifest.json`、`captions/captions.json`、上次有效作品备份（`.ff/backup/page.html`）、自检质量记录（`.ff/quality.json`）与整项目版本（`.ff/versions/index.json` + `.ff/objects/`）都在项目目录里，进程重启或用户隔几小时回来都能用 `get_project_state` 续上。
@@ -82,7 +93,7 @@ open_viewer 交付作品页面 → 用户按需继续修改
 - **素材库**：`manage_assets` 维护 `assets/manifest.json`。宿主自行生成或获取的图片 / 视频 / 音频 / 字体，用 `import`（`sourcePath` 绝对路径或项目内路径，或 `contentBase64`）复制进项目并登记稳定 id、SHA-256、字节数与尺寸 / 时长；多项新素材用 `import_batch` 一次原子入库（单次项目写保护，任一项失败时 manifest 与现有文件保持不变）。`replace` 保留 id 与全部引用；`remove` 可选删除文件；`inspect` / `list` 报告缺失文件、哈希不一致与未登记引用。**flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥**。
 - **声音与字幕**：旁白用 `synth_voice`。配乐与音效可用 `synth_audio` 程序化生成（`kind: "ambience"` 配乐 / `"sfx"` 音效，风格与参数见工具说明；同参数同 seed 输出一致，生成 WAV 自动登记素材库），再写到 `composition` 的 `music` / `sounds` 中并随 `build_composition` 进入统一时间轴；`music` 支持 `gainDb` / `duckDb` / `fadeInMs` / `fadeOutMs`，`sounds` 支持 `sceneId` 场景作用域、`atMs`、`gainDb`、淡入淡出与 `durationMs`。字幕用 `manage_captions` 维护 `captions/captions.json`：`upsert` 手工改字（不重跑 TTS）、`remove`、`generate` 从旁白按句切分（不伪造逐字时间戳）、`import / export` SRT 或 VTT；再经 `build_composition` 进入画面 overlay 与导出时间轴。
 - **整项目版本**：`manage_versions` 的 `create` 手动留存，`list` / `read` 查看，`restore` 恢复整版（恢复前自动留存当前状态，失败回滚），`pin / unpin` 固定收藏，`prune` 清理不再引用的对象。快照覆盖源码、`composition`、场景、页面、素材、旁白、字幕与方案，不含 MP4 与 `.ff` 缓存；结构化修改前也会自动留档。恢复以整项目为单位，不支持只恢复单场景。
-- **原子工具**（`read_skill`、`preview_sheet`、`render_video` 等）覆盖完整创作能力，能力文档里的方法论可直接复用。`preview_sheet` 默认 `detail: "summary"`（精简状态与四层阻塞问题清单），需要更多字段传 `detail: "compact"`；其他 MCP 工具默认返回 compact，只保留执行与验收所需字段；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`（`manage_captions` compact 仍保留全部 cue 文本与时间，`export` 始终返回完整字幕内容）。`project` 参数是相对作品目录（默认 `~/flying-free`；`FLYING_FREE_HOME` > `settings.json` 的 `workCwd` > 默认）的项目路径，也可以直接传绝对路径；`path` / `output` 必须是项目内相对路径，不能修改 `.project.json` 与 `.ff/` 状态文件。
+- **原子工具**（`read_skill`、`preview_sheet`、`render_video` 等）覆盖完整创作能力，能力文档里的方法论可直接复用。`preview_sheet` 默认 `detail: "summary"`（精简状态与四层阻塞问题清单），需要更多字段传 `detail: "compact"`；其他 MCP 工具默认返回 compact，只保留执行与验收所需字段；修改单个场景（`manage_scenes`）或单条字幕（`manage_captions`）可传 `detail: "summary"`，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`（`manage_captions` compact 仍保留全部 cue 文本与时间，`export` 始终返回完整字幕内容）。`project` 参数是相对作品目录（默认 `~/flying-free`；`FLYING_FREE_HOME` > `settings.json` 的 `workCwd` > 默认）的项目路径，也可以直接传绝对路径；`path` / `output` 必须是项目内相对路径，不能修改 `.project.json` 与 `.ff/` 状态文件。
 - **`synth_voice`** 负责把旁白文案变成可用的时间轴素材：默认 `engine: "edge"`、`voice: "zh-CN-YunxiNeural"`、`rate: 0.95`，语气更从容，避免系统朗读常见的快、平、硬。先把最终确认的各句一次性放进 `segments`，用稳定 `id`；每句可带 `caption`（上屏字幕文案，可与朗读文本不同，如英文缩写、数字、单位）与 `sceneId`（项目有 composition 时自动把该句加入该幕旁白引用）。传 `generateCaptions: true` 会按实测时间为每句自动生成 `captions/captions.json`（`caption` 缺省用朗读文本；单页与多幕项目都可用），不用再单独调 `manage_captions.generate`。生成或复用的音频自动登记到 `assets/manifest.json`。读取返回的 `file`、`durationMs`、`startMs` 和 `endMs` 后再写页面。文案或停顿变了只重做对应 `id`；文案和参数没变会复用已有文件（只同步更新 caption / sceneId），`force: true` 才强制重做。MiniMax / 豆包密钥只放环境变量；云端失败时默认可用 macOS `say` 兜底，结果 `warnings` 与 `fallbackFrom` 会如实标明。
 - `read_skill` 读取能力文档：`overview`、`creation`、`direction`、`visual-design`、`motion-design`、`html-protocol`、`animation`、`interaction`、`content-accuracy`、`quality-check`。默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 `detail: "full"`；按任务需要读取，不必全部读完，页面协议与动画确定性是硬约束。支持 Resources 的客户端也可直接读取 `flying-free://skills/<id>`，内容与仓库里的 Markdown 同源。
 - `preview_sheet` 直接返回拼图图片，必须实际查看。整体检查首选 `preset`（`standard` 默认档；会按页面情况自动降级，没有场景声明或只有一幕时跳过转场组，转场边界过多自动拆组，原因见 `presetNotes`）。需要自己控帧数时支持 `sampling: uniform` 的 `frames`（1–24，默认 6）、`sampling: scenes`（每幕代表画面）与 `sampling: transitions`（每个转场边界前后）；后两者由页面 `window.__ff.scenes` 决定帧数与时刻（最多 24 帧），不能与 `frames` / `timesMs` 混用。问题处局部截图作为独立图片接在拼图之后返回（`issues[].cropIndex` 对应第 `cropIndex+1` 张，同时写 `preview-crop-<n>.jpg`），细节看不清就看这些图，不要自己写截图脚本。整体检查默认返回 summary（`status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`），传 `detail: "compact"` 可看完整 `quality` / `audit` / `layoutIssues` / `audioTracks` 等；报告始终 `visualReviewRequired: true`，自动通过仍必须看图，确认后用 `confirm_visual_review` 记录。同轮需要整体与局部时用 `groups`（1–8 组）一次打开作品页，各组独立返回拼图与自动避冲突的默认路径。与整体检查互斥的 `timesMs`（1–24 个）用于指定毫秒时刻的局部复检，默认写 `preview-detail.jpg`，不覆盖封面和整体拼图，也不刷新 `quality`。集中检查并修改后复检受影响画面，按下文档位收敛。可用 `path: "drafts/A.html"` 给草稿自检，草稿不冒充正式页面的检查。
@@ -478,7 +489,14 @@ npx -y flying-free skill interaction
 npx -y flying-free skill html-protocol
 npx -y flying-free init pythagorean --canvas 16:9 --title "勾股定理课件" --json
 # 默认直接写 pythagorean/page.html；需要比较方向时再写 pythagorean/drafts/A.html、B.html
-npx -y flying-free inspect ./pythagorean --frames 9 --json
+npx -y flying-free lint ./pythagorean --json            # 不启动 Chrome、不写工程的静态检查
+npx -y flying-free inspect ./pythagorean --preset standard --detail summary --json
 # 打开 pythagorean/preview.jpg 检查并修正；修改后重新 inspect 复检
+npx -y flying-free check ./pythagorean --json           # 一次完成静态 + 运行时综合检查（默认 standard）
 npx -y flying-free render ./pythagorean --output result.mp4 --json
+
+# 多场景工程（composition.json + scenes/*.html）：
+npx -y flying-free timeline ./combo --json             # 场景起止 / 旁白 / 字幕 / 冲突
+npx -y flying-free build ./combo --dry-run --json      # 只校验时间轴，不写任何工程数据
+npx -y flying-free build ./combo --json                # 组装 page.html（复用写入锁与版本保护，冲突不覆盖页面）
 ```

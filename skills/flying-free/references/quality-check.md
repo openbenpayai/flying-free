@@ -33,12 +33,17 @@
 - **CLI**：
 
 ```bash
-npx -y flying-free inspect <项目目录> --preset standard --json
+npx -y flying-free lint <项目目录> --json              # 静态检查（不启动 Chrome、不写工程）
+npx -y flying-free timeline <项目目录> --json          # 时间轴与冲突（只读）
+npx -y flying-free check <项目目录> --preset standard --json   # 一次完成静态 + 运行时综合检查，默认摘要
+npx -y flying-free inspect <项目目录> --preset standard --detail summary --json
 npx -y flying-free inspect <项目目录> --frames 9 --json
 npx -y flying-free inspect <项目目录> --sampling scenes --json
 npx -y flying-free inspect <项目目录> --sampling transitions --json
 npx -y flying-free inspect <项目目录> --times-ms 4100,4200,4400 --json
 ```
+
+`--detail summary` 返回精简摘要（状态、问题数量与定位、覆盖、音频计数、截图路径）；`--detail full` 保留完整诊断。`check` / `lint` / `timeline` 默认均为摘要，`--detail full` 展开；有阻塞问题时返回非零退出码，普通警告不阻塞。CLI 不写入 `.ff/quality.json`、视觉验收或导出记录，这些正式记录由 MCP 工具管理。
 
 `--json` 只返回路径、字节数与结构化数据：拼图是 `outputPath`，问题处局部截图是 `detailCrops[].outputPath`（`preview-crop-<n>.jpg`），图片二进制不会进 JSON，所以不必担心上下文被二进制撑爆。`presetNotes` 会说明预设自动降级 / 拆组的原因，`timings` 给出分阶段耗时。
 

@@ -16,9 +16,22 @@ import {
   voiceCommand,
   packageRootOf,
   type DoctorReport,
+  type InspectResult,
   type SkillsResult,
-} from "./commands.ts";
-import { CliError } from "./errors.ts";
+} from "../core/commands.ts";
+import {
+  buildCommand,
+  checkCommand,
+  lintCommand,
+  timelineCommand,
+  type BuildCommandResult,
+  type CheckCommandResult,
+  type CommandDetail,
+  type LintResult,
+  type TimelineSummary,
+} from "../core/static.ts";
+import { summarizeInspect } from "../core/summary.ts";
+import { CliError } from "../core/errors.ts";
 import { openBrowser } from "./open.ts";
 import { startPreviewServer } from "./preview.ts";
 import type { ExportProgress } from "../render/export.ts";
@@ -53,7 +66,13 @@ export const USAGE = `flying-free — 用自然语言把想法变成可交互、
   skill <id> [--json]                               输出某份能力文档的完整 Markdown
   init <目录> [--canvas 16:9] [--title <标题>] [--json]
                                                     初始化项目（写入 .project.json）
-  inspect [目录] [--sampling uniform|scenes|transitions] [--frames 6 | --times-ms 0,4200,4400] [--canvas 16:9] [--entry page.html] [--output preview.jpg] [--json]
+  lint [目录] [--detail summary|full] [--json]       静态工程检查（不启动 Chrome、不写工程）
+  timeline [目录] [--detail summary|full] [--json]   时间轴分析（场景 / 旁白 / 音轨 / 字幕 / 冲突）
+  build [目录] [--dry-run] [--detail summary|full] [--json]
+                                                    多场景工程组装 page.html（--dry-run 只校验不写文件）
+  check [目录] [--preset quick|standard|refine] [--detail summary|full] [--json]
+                                                    一次完成静态 + 浏览器运行时综合质量检查（默认 standard）
+  inspect [目录] [--detail summary|full] [--sampling uniform|scenes|transitions] [--frames 6 | --times-ms 0,4200,4400] [--canvas 16:9] [--entry page.html] [--output preview.jpg] [--json]
                                                     四层质量审计 + 多帧截图拼图（草稿自检可用 --entry drafts/A.html）
   render [目录] [--output 成片.mp4] [--canvas 16:9] [--resolution 1080p] [--fps 30] [--json]
                                                     导出 MP4
@@ -79,7 +98,19 @@ const COMMAND_HELP: Record<string, string> = {
   init: `用法：npx -y flying-free init <目录> [--canvas 16:9|9:16|1:1|4:5] [--title <标题>] [--json]
 初始化项目目录并写入 .project.json（项目元信息）。目录名即项目 id：需以字母数字开头，只含字母数字 . _ -。
 目录已存在时只更新传入的字段，不覆盖已有页面和素材。`,
-  inspect: `用法：npx -y flying-free inspect [目录] [--preset quick|standard|refine] [--sampling uniform|scenes|transitions] [--frames 1-24 | --times-ms 0,4200,4400] [--canvas 16:9|9:16|1:1|4:5] [--entry page.html] [--output preview.jpg] [--json]
+  lint: `用法：npx -y flying-free lint [目录] [--detail summary|full] [--json]
+静态检查工程配置、composition / 场景源码、素材清单、音频引用与时间轴冲突；不启动 Chrome，不写入任何工程文件。
+默认返回摘要（status / 计数 / 精简 issues）；--detail full 附带完整 QualityIssue 与 timeline。存在阻塞错误时退出码 1，普通警告不阻塞。`,
+  timeline: `用法：npx -y flying-free timeline [目录] [--detail summary|full] [--json]
+只读分析多场景工程时间轴：各幕起止与时长、旁白 / 配乐 / 音效轨道、字幕与冲突。
+默认返回摘要；--detail full 附带完整 timeline。没有 composition.json 时明确提示并以 0 退出。有冲突时退出码 1。`,
+  build: `用法：npx -y flying-free build [目录] [--dry-run] [--detail summary|full] [--json]
+用 composition.json + scenes/*.html + 旁白 / 配乐 / 音效 / 字幕组装 page.html，复用写入锁与版本保护；存在冲突时不覆盖现有页面。
+--dry-run 只校验并返回结果，不写入任何工程数据。有冲突时退出码 1。`,
+  check: `用法：npx -y flying-free check [目录] [--preset quick|standard|refine] [--detail summary|full] [--entry page.html] [--canvas 16:9] [--json]
+一次完成静态与浏览器运行时综合质量检查（复用四层质量审计，默认 preset=standard），只启动一次 Chrome，不隐式重新组装页面。
+默认返回状态、问题摘要、覆盖情况与截图路径；--detail full 附带完整 quality 报告与诊断字段。存在阻塞问题退出码 1，普通警告不阻塞。`,
+  inspect: `用法：npx -y flying-free inspect [目录] [--detail summary|full] [--preset quick|standard|refine] [--sampling uniform|scenes|transitions] [--frames 1-24 | --times-ms 0,4200,4400] [--canvas 16:9|9:16|1:1|4:5] [--entry page.html] [--output preview.jpg] [--json]
 用 headless Chrome 按成片同一条渲染路径截图并拼成一张图。
 --preset 一次完成验收：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（再加问题处原分辨率局部截图）。
   预设会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界过多时自动拆成多组，原因写在 presetNotes。
@@ -89,7 +120,8 @@ const COMMAND_HELP: Record<string, string> = {
 定点检查适合复看转场等局部画面，不刷新整体自检状态，也不覆盖作品封面。
 --entry 是项目内相对路径的入口页面（默认 page.html）；草稿自检可传 drafts/A.html。
 自动审计分 engineering / layout / timeline / render 四层；它不能代替实际查看拼图，报告始终标记 visualReviewRequired。
---json 额外返回场景覆盖、布局问题、音频与字幕检查、结构化 issues、局部截图路径、分阶段耗时与完整 quality 报告；图片二进制不进 JSON。`,
+--json 额外返回场景覆盖、布局问题、音频与字幕检查、结构化 issues、局部截图路径、分阶段耗时与完整 quality 报告；图片二进制不进 JSON。
+--detail summary 返回精简摘要（状态、问题数量与定位、覆盖、截图路径）；--detail full 与默认完整诊断一致。`,
   render: `用法：npx -y flying-free render [目录] [--output 成片.mp4] [--canvas 16:9|9:16|1:1|4:5] [--resolution 720p|1080p|2k|4k] [--fps 30] [--json]
 把 page.html 逐帧渲染并编码成 MP4（需要 Chrome + ffmpeg + ffprobe）。
 --output 是项目内相对路径；缺省按 brief.json / .project.json 标题命名。
@@ -136,6 +168,64 @@ const assertNoErrors = (args: ReturnType<typeof parseArgv>, allowedPositionals: 
   if (count > allowedPositionals.max) {
     throw new CliError(`多余的参数：${args.positionals.slice(allowedPositionals.max).join(" ")}`, { code: "invalid_args" });
   }
+};
+
+const parseDetailOption = (raw: string | undefined): CommandDetail | undefined => {
+  if (raw === undefined) return undefined;
+  if (raw === "summary" || raw === "full") return raw;
+  throw new CliError(`--detail 只能是 summary / full（收到 ${raw}）`, { code: "invalid_args" });
+};
+
+const inspectScreenshots = (result: InspectResult): Array<{ name?: string; output: string; outputPath: string }> =>
+  result.groups !== undefined && result.groups.length > 0
+    ? result.groups.map((group) => ({
+        name: group.name,
+        output: group.output,
+        outputPath: group.outputPath,
+      }))
+    : [{ output: result.output, outputPath: result.outputPath }];
+
+const inspectSummaryPayload = (result: InspectResult): Record<string, unknown> => ({
+  ...summarizeInspect(result, { reportFile: null }),
+  command: "inspect",
+  project: result.project,
+  dir: result.dir,
+  entry: result.entry,
+  output: result.output,
+  outputPath: result.outputPath,
+  ...(result.cover === undefined ? {} : { cover: result.cover }),
+  screenshots: inspectScreenshots(result),
+});
+
+const inspectSummaryText = (result: InspectResult): string => {
+  const summary = summarizeInspect(result, { reportFile: null });
+  const errors = Object.values(result.quality.layers).reduce((total, layer) => total + layer.errors, 0);
+  const warnings = Object.values(result.quality.layers).reduce((total, layer) => total + layer.warnings, 0);
+  const lines = [
+    `自检摘要：${result.entry} ${QUALITY_STATUS_LABEL[result.quality.overall] ?? result.quality.overall}（${errors} 错误 / ${warnings} 警告，${summary.issueCount} 项问题）`,
+    `覆盖：${summary.coverageComplete ? "完整" : "不完整"}${
+      summary.coverage === undefined
+        ? ""
+        : `（${Object.entries(summary.coverage)
+            .map(([key, value]) => `${key === "scenes" ? "场景" : "转场"} ${value}`)
+            .join("，")}）`
+    }；时长 ${(summary.durationMs / 1000).toFixed(1)} 秒；${summary.frames} 帧`,
+    `音频：${summary.audio.tracks} 条轨道${summary.audio.missing > 0 ? `，${summary.audio.missing} 条缺失` : ""}`,
+    ...(summary.issues.length === 0
+      ? ["问题：无自动审计问题（仍须实际查看拼图完成视觉验收）"]
+      : [
+          `问题（${summary.issues.length} 处）：`,
+          ...summary.issues.slice(0, 10).map((issue) => {
+            const where = issue.selector === undefined ? "" : ` ${issue.selector}`;
+            const time = issue.timeMs === undefined ? "" : ` t=${issue.timeMs}ms`;
+            return `  [${issue.severity}] ${issue.type}${where}${time}：${issue.message}`;
+          }),
+          ...(summary.issues.length > 10 ? [`  ……另有 ${summary.issues.length - 10} 处，完整清单见 --detail full --json`] : []),
+        ]),
+    ...(result.presetNotes === undefined ? [] : result.presetNotes.map((note) => `预设降级：${note}`)),
+    `截图：${inspectScreenshots(result).map((item) => item.outputPath).join("；")}`,
+  ];
+  return `${lines.join("\n")}\n`;
 };
 
 /* ───────── doctor ───────── */
@@ -297,7 +387,7 @@ const QUALITY_STATUS_LABEL: Record<string, string> = {
 
 const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> => {
   const args = parseArgv(rest, {
-    value: ["preset", "sampling", "frames", "times-ms", "canvas", "entry", "output"],
+    value: ["detail", "preset", "sampling", "frames", "times-ms", "canvas", "entry", "output"],
     boolean: ["json", "help"],
     aliases: { j: "json", h: "help" },
   });
@@ -308,6 +398,7 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
       return 0;
     }
     assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
+    const detail = parseDetailOption(args.values.detail);
     let frames: number | undefined;
     if (args.values.frames !== undefined) {
       frames = parsePositiveInt(args.values.frames);
@@ -356,6 +447,11 @@ const runInspect = async (rest: readonly string[], io: CliIo): Promise<number> =
       ...(args.values.entry === undefined ? {} : { entry: args.values.entry }),
       ...(args.values.output === undefined ? {} : { output: args.values.output }),
     });
+    if (detail === "summary") {
+      if (json) emitJson(io, inspectSummaryPayload(result));
+      else io.stdout(inspectSummaryText(result));
+      return 0;
+    }
     if (json) {
       emitJson(io, result);
     } else {
@@ -604,11 +700,191 @@ const runPreview = async (rest: readonly string[], io: CliIo): Promise<number> =
   }
 };
 
+/* ───────── lint / timeline / build / check ───────── */
+
+const lintText = (result: LintResult): string => {
+  const lines = [
+    `静态检查：${result.status}（${result.errorCount} 错误 / ${result.warningCount} 警告，${result.issueCount} 项）`,
+    `  项目：${result.dir}（${result.mode}）`,
+    ...result.issues.slice(0, 20).map((issue) => {
+      const where = "path" in issue && issue.path !== undefined ? ` ${issue.path}` : "";
+      return `  [${issue.severity}] ${issue.code}${where}：${issue.message}`;
+    }),
+    ...(result.issueCount > 20 ? [`  ……另有 ${result.issueCount - 20} 项，完整清单见 --detail full --json`] : []),
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
+const runLint = async (rest: readonly string[], io: CliIo): Promise<number> => {
+  const args = parseArgv(rest, { value: ["detail"], boolean: ["json", "help"], aliases: { j: "json", h: "help" } });
+  const json = args.flags.json === true;
+  try {
+    if (wantsHelp(args)) {
+      io.stdout(`${COMMAND_HELP.lint}\n`);
+      return 0;
+    }
+    assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
+    const detail = parseDetailOption(args.values.detail) ?? "summary";
+    const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
+    const result = await lintCommand({ projectDir, detail });
+    if (json) emitJson(io, result);
+    else io.stdout(lintText(result));
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    return fail(io, json, error);
+  }
+};
+
+const timelineText = (result: TimelineSummary): string => {
+  if (!result.hasComposition) {
+    return `${result.message ?? "项目没有 composition.json"}\n`;
+  }
+  const lines = [
+    `时间轴：${result.durationMs ?? 0}ms（${result.durationMode}），${result.sceneCount} 幕，${result.counts.voice} 条旁白 / ${result.counts.sounds} 条音效 / ${result.counts.captions} 条字幕`,
+    ...result.scenes.map(
+      (scene) =>
+        `  ${scene.id.padEnd(14)} ${(scene.startMs / 1000).toFixed(2)}–${(scene.endMs / 1000).toFixed(2)}s（${scene.durationMs}ms）${scene.name}`,
+    ),
+    ...(result.music === undefined ? [] : [`  配乐：${result.music.path}`]),
+    ...(result.conflicts.length === 0
+      ? ["冲突：无"]
+      : [`冲突（${result.conflicts.length}）：`, ...result.conflicts.map((conflict) => `  [${conflict.code}] ${conflict.message}`)]),
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
+const runTimeline = async (rest: readonly string[], io: CliIo): Promise<number> => {
+  const args = parseArgv(rest, { value: ["detail"], boolean: ["json", "help"], aliases: { j: "json", h: "help" } });
+  const json = args.flags.json === true;
+  try {
+    if (wantsHelp(args)) {
+      io.stdout(`${COMMAND_HELP.timeline}\n`);
+      return 0;
+    }
+    assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
+    const detail = parseDetailOption(args.values.detail) ?? "summary";
+    const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
+    const result = await timelineCommand({ projectDir, detail });
+    if (json) emitJson(io, result);
+    else io.stdout(timelineText(result));
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    return fail(io, json, error);
+  }
+};
+
+const buildText = (result: BuildCommandResult): string => {
+  const lines = [
+    `组装${result.dryRun ? "校验（dry-run，未写入）" : ""}：${result.ok ? "通过" : "存在冲突"}`,
+    `  项目：${result.dir}，${result.sceneCount} 幕，总时长 ${(result.durationMs / 1000).toFixed(1)} 秒`,
+    ...(result.page === null ? [] : [`  页面：${result.page}`]),
+    ...(result.conflicts.length === 0
+      ? []
+      : ["  冲突：", ...result.conflicts.map((conflict) => `    [${conflict.code}] ${conflict.message}`)]),
+    ...result.warnings.map((warning) => `  注意：${warning}`),
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
+const runBuild = async (rest: readonly string[], io: CliIo): Promise<number> => {
+  const args = parseArgv(rest, {
+    value: ["detail"],
+    boolean: ["dry-run", "json", "help"],
+    aliases: { j: "json", h: "help" },
+  });
+  const json = args.flags.json === true;
+  try {
+    if (wantsHelp(args)) {
+      io.stdout(`${COMMAND_HELP.build}\n`);
+      return 0;
+    }
+    assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
+    const detail = parseDetailOption(args.values.detail) ?? "summary";
+    const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
+    const result = await buildCommand({
+      projectDir,
+      detail,
+      ...(args.flags["dry-run"] === true ? { dryRun: true } : {}),
+    });
+    if (json) emitJson(io, result);
+    else io.stdout(buildText(result));
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    return fail(io, json, error);
+  }
+};
+
+const checkText = (result: CheckCommandResult): string => {
+  const lines = [
+    `综合检查：${QUALITY_STATUS_LABEL[result.status] ?? result.status}（${result.issueCount} 项问题，${result.frames} 帧）`,
+    `  项目：${result.dir}（${result.entry}，preset=${result.preset ?? "standard"}，时长 ${(result.durationMs / 1000).toFixed(1)} 秒）`,
+    `  覆盖：${result.coverageComplete ? "完整" : "不完整"}${
+      result.coverage === undefined
+        ? ""
+        : `（${Object.entries(result.coverage)
+            .map(([key, value]) => `${key === "scenes" ? "场景" : "转场"} ${value}`)
+            .join("，")}）`
+    }`,
+    ...(result.issues.length === 0
+      ? ["  问题：无自动审计问题（仍须实际查看拼图完成视觉验收）"]
+      : [
+          `  问题（${result.issues.length} 处）：`,
+          ...result.issues.slice(0, 10).map((issue) => {
+            const where = issue.selector === undefined ? "" : ` ${issue.selector}`;
+            const time = issue.timeMs === undefined ? "" : ` t=${issue.timeMs}ms`;
+            return `    [${issue.severity}] ${issue.type}${where}${time}：${issue.message}`;
+          }),
+          ...(result.issues.length > 10 ? [`    ……另有 ${result.issues.length - 10} 处，完整清单见 --detail full --json`] : []),
+        ]),
+    ...(result.presetNotes === undefined ? [] : result.presetNotes.map((note) => `  预设降级：${note}`)),
+    `  截图：${result.screenshots.map((item) => item.outputPath).join("；")}`,
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
+const runCheck = async (rest: readonly string[], io: CliIo): Promise<number> => {
+  const args = parseArgv(rest, {
+    value: ["preset", "detail", "entry", "canvas"],
+    boolean: ["json", "help"],
+    aliases: { j: "json", h: "help" },
+  });
+  const json = args.flags.json === true;
+  try {
+    if (wantsHelp(args)) {
+      io.stdout(`${COMMAND_HELP.check}\n`);
+      return 0;
+    }
+    assertNoErrors(args, { min: 0, max: 1, name: "[目录]" });
+    const detail = parseDetailOption(args.values.detail) ?? "summary";
+    const preset = args.values.preset ?? "standard";
+    if (!isSheetPreset(preset)) {
+      throw new CliError(`--preset 只能是 ${SHEET_PRESETS.join(" / ")}（收到 ${preset}）`, { code: "invalid_args" });
+    }
+    const projectDir = resolve(process.cwd(), args.positionals[0] ?? ".");
+    const result = await checkCommand({
+      projectDir,
+      preset,
+      detail,
+      ...(args.values.entry === undefined ? {} : { entry: args.values.entry }),
+      ...(args.values.canvas === undefined ? {} : { canvas: args.values.canvas }),
+    });
+    if (json) emitJson(io, result);
+    else io.stdout(checkText(result));
+    return result.ok ? 0 : 1;
+  } catch (error) {
+    return fail(io, json, error);
+  }
+};
+
 const RUNNERS: Record<string, (rest: readonly string[], io: CliIo) => Promise<number>> = {
   doctor: runDoctor,
   skills: runSkills,
   skill: runSkill,
   init: runInit,
+  lint: runLint,
+  timeline: runTimeline,
+  build: runBuild,
+  check: runCheck,
   inspect: runInspect,
   render: runRender,
   voice: runVoice,

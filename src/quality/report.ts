@@ -68,6 +68,7 @@ const CHECK_DEFINITIONS: Record<
   readonly { id: string; passMessage: string }[]
 > = {
   engineering: [
+    { id: "project-config", passMessage: "项目元信息与页面配置合法" },
     { id: "composition-readable", passMessage: "组合工程可读，或项目使用兼容的单页模式" },
     { id: "scene-sources", passMessage: "所有场景源文件存在" },
     { id: "asset-integrity", passMessage: "素材清单与文件完整" },
@@ -132,6 +133,51 @@ const summarizeLayer = (layer: QualityLayerName, issues: readonly QualityIssue[]
   };
 };
 
+const qualityIssueKey = (issue: QualityIssue): string =>
+  [
+    issue.layer,
+    issue.check,
+    issue.code,
+    issue.severity,
+    issue.message,
+    issue.path ?? "",
+    issue.sceneId ?? "",
+    issue.captionId ?? "",
+    issue.narrationId ?? "",
+    issue.soundId ?? "",
+    issue.frameMs ?? "",
+    issue.selector ?? "",
+  ].join("\u0000");
+
+/**
+ * 把额外静态检查问题合并进已有四层报告：相同问题去重，并按层重新汇总状态。
+ * CLI `check` 用它合并 lint 静态问题与浏览器运行时审计；MCP 正式记录仍由 MCP 状态管理。
+ */
+export const mergeQualityReportIssues = (
+  report: QualityReport,
+  extra: readonly QualityIssue[],
+): QualityReport => {
+  const seen = new Set(report.issues.map(qualityIssueKey));
+  const issues = [...report.issues];
+  for (const issue of extra) {
+    const key = qualityIssueKey(issue);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    issues.push(issue);
+  }
+  if (issues.length === report.issues.length) return report;
+  const layers = Object.fromEntries(
+    QUALITY_LAYERS.map((layer) => [layer, summarizeLayer(layer, issues)]),
+  ) as Record<QualityLayerName, QualityLayerReport>;
+  return {
+    ...report,
+    overall: statusOf(issues),
+    issueCount: issues.length,
+    layers,
+    issues,
+  };
+};
+
 export const summarizeQualityReport = (report: QualityReport): QualityAuditSummary => ({
   overall: report.overall,
   issueCount: report.issues.length,
@@ -184,26 +230,29 @@ const getCaptions = (sheet: SheetResult): SheetCaption[] =>
     .map((caption) => ({ ...caption }))
     .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
 
+/* ───────── 可复用的静态 / 时间轴检查 ───────── */
+
+export interface EngineeringAudit {
+  timeline?: Timeline;
+  issues: QualityIssue[];
+  compositionExists: boolean;
+}
+
 /**
- * 读取项目并汇总一次整体拼图检查。`timesMs` 局部检查也可以调用它获得诊断，
- * 但是否写入 `.ff/quality.json` 由调用方决定。
+ * 工程层静态检查：组合工程可读、场景源码存在、素材清单完整、旁白 / 配乐 / 音效源文件存在。
+ * 只读磁盘，不需要启动 Chrome；四层质量报告与 CLI `lint` 共用同一份判断。
  */
-export const buildQualityReport = async (input: {
-  projectDir: string;
-  sheet: SheetResult;
-}): Promise<QualityReport> => {
-  const { projectDir, sheet } = input;
+export const collectEngineeringIssues = async (projectDir: string): Promise<EngineeringAudit> => {
   const issues: QualityIssue[] = [];
   const add = (issue: QualityIssue): void => {
     issues.push(issue);
   };
-
-  /* ───────── engineering ───────── */
-
   let timeline: Timeline | undefined;
+  let compositionExists = false;
   try {
     const composition = await readComposition(projectDir);
     if (composition) {
+      compositionExists = true;
       for (const scene of composition.scenes) {
         if (!(await pathExists(projectDir, scene.source))) {
           add({
@@ -303,42 +352,51 @@ export const buildQualityReport = async (input: {
       });
     }
   }
+  return { timeline, issues, compositionExists };
+};
 
-  /* ───────── timeline ───────── */
+export const timelineConflictIssues = (timeline: Timeline): QualityIssue[] =>
+  timeline.conflicts.map((conflict) => ({
+    layer: "timeline" as const,
+    check: "timeline-conflicts",
+    code: conflict.code,
+    severity: "error" as const,
+    message: conflict.message,
+    ...(conflict.sceneId === undefined ? {} : { sceneId: conflict.sceneId }),
+    ...(conflict.narrationId === undefined ? {} : { narrationId: conflict.narrationId }),
+    ...(conflict.soundId === undefined ? {} : { soundId: conflict.soundId }),
+    ...(conflict.captionId === undefined ? {} : { captionId: conflict.captionId }),
+    ...(conflict.details === undefined ? {} : { details: conflict.details }),
+  }));
 
-  if (timeline) {
-    for (const conflict of timeline.conflicts) {
-      add({
-        layer: "timeline",
-        check: "timeline-conflicts",
-        code: conflict.code,
-        severity: "error",
-        message: conflict.message,
-        ...(conflict.sceneId === undefined ? {} : { sceneId: conflict.sceneId }),
-        ...(conflict.narrationId === undefined ? {} : { narrationId: conflict.narrationId }),
-        ...(conflict.soundId === undefined ? {} : { soundId: conflict.soundId }),
-        ...(conflict.captionId === undefined ? {} : { captionId: conflict.captionId }),
-        ...(conflict.details === undefined ? {} : { details: conflict.details }),
-      });
-    }
-  }
+export interface CaptionTimingInput {
+  id: string;
+  text: string;
+  startMs: number;
+  endMs: number;
+  sceneId?: string;
+}
 
-  const invalidCaptionIds = new Set(
-    (timeline?.conflicts ?? [])
-      .filter((conflict) => conflict.code === "invalid_caption" && conflict.captionId !== undefined)
-      .map((conflict) => conflict.captionId as string),
-  );
-  const captions = getCaptions(sheet);
-  let previousCaption: SheetCaption | undefined;
+export const captionTimingIssues = (
+  captions: readonly CaptionTimingInput[],
+  durationMs: number | undefined,
+  options: { invalidCaptionIds?: ReadonlySet<string> } = {},
+): QualityIssue[] => {
+  const issues: QualityIssue[] = [];
+  const invalidCaptionIds = options.invalidCaptionIds ?? new Set<string>();
+  let previousCaption: CaptionTimingInput | undefined;
   for (const caption of captions) {
     if (!invalidCaptionIds.has(caption.id)) {
-      if (caption.startMs < 0 || caption.endMs <= caption.startMs || caption.endMs > sheet.durationMs + 1) {
-        add({
+      if (
+        durationMs !== undefined &&
+        (caption.startMs < 0 || caption.endMs <= caption.startMs || caption.endMs > durationMs + 1)
+      ) {
+        issues.push({
           layer: "timeline",
           check: "caption-timing",
           code: "caption_out_of_bounds",
           severity: "error",
-          message: `字幕 ${caption.id} 的范围 ${caption.startMs}–${caption.endMs}ms 无效或超出作品时长 ${sheet.durationMs}ms`,
+          message: `字幕 ${caption.id} 的范围 ${caption.startMs}–${caption.endMs}ms 无效或超出作品时长 ${durationMs}ms`,
           captionId: caption.id,
           ...(caption.sceneId === undefined ? {} : { sceneId: caption.sceneId }),
           text: caption.text,
@@ -346,7 +404,7 @@ export const buildQualityReport = async (input: {
       }
     }
     if (previousCaption && caption.startMs < previousCaption.endMs) {
-      add({
+      issues.push({
         layer: "timeline",
         check: "caption-timing",
         code: "caption_overlap",
@@ -361,53 +419,68 @@ export const buildQualityReport = async (input: {
         },
       });
     }
-    const durationMs = caption.endMs - caption.startMs;
-    if (Number.isFinite(durationMs) && durationMs > 0) {
-      if (durationMs < 300) {
-        add({
+    const duration = caption.endMs - caption.startMs;
+    if (Number.isFinite(duration) && duration > 0) {
+      if (duration < 300) {
+        issues.push({
           layer: "timeline",
           check: "caption-timing",
           code: "caption_too_short",
           severity: "error",
-          message: `字幕 ${caption.id} 只显示 ${durationMs}ms，低于可读下限 300ms`,
+          message: `字幕 ${caption.id} 只显示 ${duration}ms，低于可读下限 300ms`,
           captionId: caption.id,
           text: caption.text,
-          details: { durationMs },
+          details: { durationMs: duration },
         });
       } else {
         const readableMs = Math.max(600, Math.min(6000, captionTextLength(caption.text) * 90));
-        if (durationMs < readableMs) {
-          add({
+        if (duration < readableMs) {
+          issues.push({
             layer: "timeline",
             check: "caption-timing",
             code: "caption_reading_time",
             severity: "warning",
-            message: `字幕 ${caption.id} 只显示 ${durationMs}ms，建议至少 ${readableMs}ms 以读完 ${captionTextLength(caption.text)} 个字`,
+            message: `字幕 ${caption.id} 只显示 ${duration}ms，建议至少 ${readableMs}ms 以读完 ${captionTextLength(caption.text)} 个字`,
             captionId: caption.id,
             text: caption.text,
-            details: { durationMs, recommendedMs: readableMs },
+            details: { durationMs: duration, recommendedMs: readableMs },
           });
         }
       }
     }
     previousCaption = caption;
   }
+  return issues;
+};
 
-  const voiceTracks = (sheet.audioTracks ?? [])
-    .filter((track) => track.kind === "voice" && track.startMs !== undefined && track.durationMs !== undefined)
-    .sort((a, b) => (a.startMs ?? 0) - (b.startMs ?? 0));
+export interface NarrationTrackInput {
+  id?: string;
+  sceneId?: string;
+  path: string;
+  startMs?: number;
+  durationMs?: number;
+}
+
+export const narrationTimingIssues = (
+  tracks: readonly NarrationTrackInput[],
+  durationMs: number,
+): QualityIssue[] => {
+  const issues: QualityIssue[] = [];
+  const voiceTracks = tracks
+    .filter((track) => track.startMs !== undefined && track.durationMs !== undefined)
+    .sort((a, b) => (a.startMs as number) - (b.startMs as number));
   for (let index = 0; index < voiceTracks.length; index += 1) {
     const track = voiceTracks[index];
     if (!track) continue;
     const startMs = track.startMs as number;
     const endMs = startMs + (track.durationMs as number);
-    if (startMs < 0 || endMs > sheet.durationMs + 1) {
-      add({
+    if (startMs < 0 || endMs > durationMs + 1) {
+      issues.push({
         layer: "timeline",
         check: "narration-timing",
         code: "narration_out_of_bounds",
         severity: "error",
-        message: `旁白 ${track.id ?? track.path} 的范围 ${startMs}–${endMs}ms 超出作品时长 ${sheet.durationMs}ms`,
+        message: `旁白 ${track.id ?? track.path} 的范围 ${startMs}–${endMs}ms 超出作品时长 ${durationMs}ms`,
         path: track.path,
         ...(track.id === undefined ? {} : { narrationId: track.id }),
         ...(track.sceneId === undefined ? {} : { sceneId: track.sceneId }),
@@ -417,7 +490,7 @@ export const buildQualityReport = async (input: {
     if (previous) {
       const previousEnd = (previous.startMs as number) + (previous.durationMs as number);
       if (startMs < previousEnd) {
-        add({
+        issues.push({
           layer: "timeline",
           check: "narration-timing",
           code: "narration_overlap",
@@ -430,30 +503,85 @@ export const buildQualityReport = async (input: {
       }
     }
   }
+  return issues;
+};
 
-  for (const track of sheet.audioTracks ?? []) {
-    if (track.kind !== "sound" || track.startMs === undefined) continue;
+export interface SoundTrackInput {
+  kind?: string;
+  id?: string;
+  sceneId?: string;
+  path: string;
+  startMs?: number;
+  durationMs?: number;
+}
+
+export const soundBoundsIssues = (tracks: readonly SoundTrackInput[], durationMs: number): QualityIssue[] => {
+  const issues: QualityIssue[] = [];
+  for (const track of tracks) {
+    if (track.kind !== undefined && track.kind !== "sound") continue;
+    if (track.startMs === undefined) continue;
     const endMs = track.durationMs === undefined ? undefined : track.startMs + track.durationMs;
     if (
       track.startMs < 0 ||
-      track.startMs > sheet.durationMs + 1 ||
-      (endMs !== undefined && endMs > sheet.durationMs + 1)
+      track.startMs > durationMs + 1 ||
+      (endMs !== undefined && endMs > durationMs + 1)
     ) {
-      add({
+      issues.push({
         layer: "timeline",
         check: "sound-bounds",
         code: "sound_out_of_bounds",
         severity: "error",
         message:
           endMs === undefined
-            ? `音效 ${track.id ?? track.path} 的起点 ${track.startMs}ms 超出作品时长 ${sheet.durationMs}ms`
-            : `音效 ${track.id ?? track.path} 的范围 ${track.startMs}–${endMs}ms 超出作品时长 ${sheet.durationMs}ms`,
+            ? `音效 ${track.id ?? track.path} 的起点 ${track.startMs}ms 超出作品时长 ${durationMs}ms`
+            : `音效 ${track.id ?? track.path} 的范围 ${track.startMs}–${endMs}ms 超出作品时长 ${durationMs}ms`,
         path: track.path,
         ...(track.id === undefined ? {} : { soundId: track.id }),
         ...(track.sceneId === undefined ? {} : { sceneId: track.sceneId }),
       });
     }
   }
+  return issues;
+};
+
+/**
+ * 读取项目并汇总一次整体拼图检查。`timesMs` 局部检查也可以调用它获得诊断，
+ * 但是否写入 `.ff/quality.json` 由调用方决定。
+ */
+export const buildQualityReport = async (input: {
+  projectDir: string;
+  sheet: SheetResult;
+}): Promise<QualityReport> => {
+  const { projectDir, sheet } = input;
+  const issues: QualityIssue[] = [];
+  const add = (issue: QualityIssue): void => {
+    issues.push(issue);
+  };
+
+  /* ───────── engineering ───────── */
+
+  const engineering = await collectEngineeringIssues(projectDir);
+  const timeline = engineering.timeline;
+  for (const issue of engineering.issues) add(issue);
+
+  /* ───────── timeline ───────── */
+
+  if (timeline) {
+    for (const issue of timelineConflictIssues(timeline)) add(issue);
+  }
+
+  const invalidCaptionIds = new Set(
+    (timeline?.conflicts ?? [])
+      .filter((conflict) => conflict.code === "invalid_caption" && conflict.captionId !== undefined)
+      .map((conflict) => conflict.captionId as string),
+  );
+  const captions = getCaptions(sheet);
+  for (const issue of captionTimingIssues(captions, sheet.durationMs, { invalidCaptionIds })) add(issue);
+
+  const voiceTracks = (sheet.audioTracks ?? []).filter((track) => track.kind === "voice");
+  for (const issue of narrationTimingIssues(voiceTracks, sheet.durationMs)) add(issue);
+
+  for (const issue of soundBoundsIssues(sheet.audioTracks ?? [], sheet.durationMs)) add(issue);
 
   /* ───────── layout ───────── */
 

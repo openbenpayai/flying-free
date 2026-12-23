@@ -53,7 +53,7 @@ npx skills add openbenpayai/flying-free --skill flying-free
 npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 ```
 
-[flying-free Skill](skills/flying-free/SKILL.md) 优先使用 MCP，没有 MCP 时才调用 CLI。安装后可以直接对 Agent 说：
+[flying-free Skill](skills/flying-free/SKILL.md) 同时提供 MCP 与 CLI：工程管理、正式验收与交付走 MCP，静态检查、时间轴分析、独立组装与开发期综合诊断可走 CLI。安装后可以直接对 Agent 说：
 
 > $flying-free 给初中生做一个勾股定理交互课件。拖动直角三角形的顶点时，让三个正方形的面积跟着变化。先给我可操作的作品页。
 
@@ -121,7 +121,9 @@ npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 
 ## CLI 示例
 
-CLI 可以独立初始化项目、预览、合成旁白、检查和导出。它不代写页面，也没有保存方案、管理场景、组装工程、管理版本或打开 Viewer 的子命令。**`inspect` 和 `render` 读取已有的 `page.html`，不会从 `scenes/` 自动重建。**
+CLI 可以独立初始化项目、静态检查、查看时间轴、组装多场景工程、预览、合成旁白、截图检查和导出。方案、素材清单、字幕与版本管理仍优先由 MCP 管理（或直接编辑工程文件）；Viewer 交付由 MCP `open_viewer` 提供。**`lint` / `timeline` / `build --dry-run` 不启动 Chrome，也不写入工程数据；`inspect` / `render` 读取已有的 `page.html`，`build` 才会从 `composition.json` + `scenes/` 重新组装。**
+
+MCP 与终端同时可用时按职责选择：MCP 负责工程状态与正式记录，CLI 负责确定性、可脚本化的静态执行与诊断；同一操作不重复调用两者。CLI 不写入 `.ff/quality.json`、视觉验收或导出记录。
 
 ### 从空目录到 MP4
 
@@ -150,8 +152,15 @@ npx -y flying-free init ./demo --canvas 16:9 --title "移动的圆" --json
 ```
 
 ```bash
+# 静态检查（不启动 Chrome、不写工程）
+npx -y flying-free lint ./demo --json
+
 # 生成 demo/preview.jpg，查看拼图和 JSON 中的 quality、audit
 npx -y flying-free inspect ./demo --frames 6 --json
+# 精简摘要：状态、问题定位、覆盖情况与截图路径
+npx -y flying-free inspect ./demo --frames 6 --detail summary --json
+# 一次完成静态 + 浏览器运行时的综合检查（默认 standard）
+npx -y flying-free check ./demo --json
 
 # 导出 demo/result.mp4，检查 JSON 中的 technicalCheck
 npx -y flying-free render ./demo --canvas 16:9 --resolution 1080p --fps 30 --output result.mp4 --json
@@ -168,20 +177,25 @@ npx -y flying-free preview ./demo
 | --- | --- |
 | `npx -y flying-free skills --json` | 列出创作能力文档 |
 | `npx -y flying-free skill html-protocol` | 阅读页面协议全文 |
-| `npx -y flying-free inspect ./demo --preset standard --json` | 一次检查整体、首尾与转场（推荐）；`quick` / `refine` 可换档 |
+| `npx -y flying-free lint ./demo --json` | 静态检查工程配置、场景源码、素材完整性、音频引用与时间轴冲突；不启动 Chrome |
+| `npx -y flying-free timeline ./demo --json` | 只读输出多场景时长、起止、音轨、字幕与冲突 |
+| `npx -y flying-free build ./demo --dry-run --json` | 校验多场景工程时间轴，不写入任何工程数据 |
+| `npx -y flying-free build ./demo --json` | 组装 `page.html`；复用写入锁与版本保护，冲突时保留原页面 |
+| `npx -y flying-free check ./demo --preset standard --json` | 一次完成静态 + 运行时综合检查，默认摘要，`--detail full` 展开 |
+| `npx -y flying-free inspect ./demo --preset standard --json` | 一次检查整体、首尾与转场（推荐）；`quick` / `refine` 可换档；`--detail summary` 精简 |
 | `npx -y flying-free inspect ./demo --entry drafts/A.html --json` | 检查已有草稿，不覆盖正式封面 |
 | `npx -y flying-free inspect ./demo --times-ms 1400,1500,1600 --json` | 定点复看 1–24 个毫秒时刻，与 `--frames` 互斥 |
 | `npx -y flying-free inspect ./demo --sampling scenes --json` | 每幕取代表画面；改成 `transitions` 取转场前后。两者都要求 `window.__ff.scenes`，不能与 `--frames` 或 `--times-ms` 混用。 |
 | `npx -y flying-free voice ./demo --id intro --text "观察圆的位置变化。" --json` | 合成一句旁白，不会自动修改页面 |
 
-用 `npx -y flying-free <子命令> --help` 查看参数。CLI 的 `inspect` 和 `render` 支持 `--json` 返回检查结果，但不会像 MCP 工具那样写入 `.ff/quality.json` 和 `.ff/export.json`。`mcp` 使用 stdio 传输 JSON-RPC 消息，不是普通的 `--json` 命令。
+用 `npx -y flying-free <子命令> --help` 查看参数。CLI 的 `inspect` 和 `render` 支持 `--json` 返回检查结果，但不会像 MCP 工具那样写入 `.ff/quality.json` 和 `.ff/export.json`。`mcp` 使用 stdio 传输 JSON-RPC 消息，不是普通的 `--json` 命令。新增的 `lint` / `timeline` / `build` / `check` 默认返回摘要（支持 `--detail summary|full`），有阻塞问题时退出码非零，普通警告不阻塞；`--json` 保证 stdout 只输出一份 JSON。
 
 ## 配置与数据
 
 ### 项目目录
 
 - **MCP**：`dir` / `project` 可传绝对路径或相对作品根目录的项目名。根目录依次取 `FLYING_FREE_HOME`、`~/.flying-free/settings.json` 中的 `workCwd`、默认 `~/flying-free/`。旧配置里的 `workCwd` 若等于用户主目录，视为未设置。
-- **CLI**：相对路径从终端当前目录解析，不跟随 `FLYING_FREE_HOME`。`init` 必须指定目录，`inspect`、`render`、`voice`、`preview` 省略目录时使用当前目录。入口文件和输出文件使用项目内相对路径。
+- **CLI**：相对路径从终端当前目录解析，不跟随 `FLYING_FREE_HOME`。`init` 必须指定目录，`lint`、`timeline`、`build`、`check`、`inspect`、`render`、`voice`、`preview` 省略目录时使用当前目录。入口文件和输出文件使用项目内相对路径。
 - **Viewer**：默认监听 `127.0.0.1:31415`，多个 MCP 进程可复用同一服务。端口和访问密钥保存在 `~/.flying-free/viewer.json`。作品链接用于本机预览，跨设备分享请下载交付文件。
 
 项目目录名即项目 ID：以英文字母或数字开头，只含英文字母、数字、`.`、`_`、`-`，最长 64 个字符。标题可以用中文。若要在 CLI 中操作 MCP 默认目录下的作品，可运行 `npx -y flying-free inspect ~/flying-free/demo --json`。
@@ -211,7 +225,7 @@ npx -y flying-free preview ./demo
 | 场景与素材 | `manage_scenes`、`manage_assets`、`synth_voice`、`synth_audio`、`manage_captions`、`build_composition` |
 | 检查与交付 | `preview_sheet`、`confirm_visual_review`、`open_viewer`、`render_video` |
 
-`preview_sheet` 默认返回 `summary`，其他工具默认返回精简结果，需要完整诊断或时间轴时传 `detail: "full"`。`read_skill` 默认返回摘要、关键点和 Resource URI；读取全文可传 `detail: "full"` 或访问 `flying-free://skills/<id>`。
+`preview_sheet` 默认返回 `summary`，其他工具默认返回精简结果，需要完整诊断或时间轴时传 `detail: "full"`；修改单个场景（`manage_scenes`）或单条字幕（`manage_captions`）可传 `detail: "summary"`，只返回变更摘要、总时长 / 数量与冲突。`read_skill` 默认返回摘要、关键点和 Resource URI；读取全文可传 `detail: "full"` 或访问 `flying-free://skills/<id>`。旧调用不传 `detail` 时保持原有默认返回契约。
 
 - **Resources**：[入口指南](skills/flying-free/SKILL.md) 对应 `overview`，[参考文档](skills/flying-free/references/) 的文件名对应其余 ID：`creation`、`direction`、`visual-design`、`motion-design`、`html-protocol`、`animation`、`interaction`、`content-accuracy`、`quality-check`。
 - **Prompts**：`create-teaching-animation`、`create-product-launch-film`、`create-data-story`、`create-interactive-quiz`。

@@ -36,8 +36,8 @@ import {
   type InspectSheetGroupOptions,
   type SkillResult,
   type SkillsResult,
-} from "../cli/commands.ts";
-import { CliError } from "../cli/errors.ts";
+} from "../core/commands.ts";
+import { CliError } from "../core/errors.ts";
 import { PAGE_FILE, findVideoFile } from "../artifacts.ts";
 import { PROMPTS, promptListResult } from "./prompts.ts";
 import { validateArguments } from "./schema.ts";
@@ -122,7 +122,7 @@ import {
   saveBrief,
   saveDrafts,
 } from "./state.ts";
-import { QUALITY_REPORT_FILE, summarizeInspect } from "./summary.ts";
+import { QUALITY_REPORT_FILE, summarizeInspect, type InspectSummary } from "../core/summary.ts";
 import { PERF_FILE, readToolPerf, recordToolPerf } from "./perf.ts";
 
 /* ───────── JSON-RPC / MCP 类型 ───────── */
@@ -235,7 +235,8 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
 - preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project_state 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
 - 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
-- preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
+- preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。修改单个场景（manage_scenes）或单条字幕（manage_captions）可传 detail: "summary"，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕；旧调用不传 detail 时保持原契约。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
+- 终端可用时按职责选择 MCP 与 CLI：工程状态 / 方案 / 素材 / 字幕 / 版本 / 正式截图验收 / 正式导出 / 作品交付用 MCP；静态检查、时间轴分析、独立组装、独立渲染与开发期综合诊断可用 CLI（flying-free lint / timeline / build / check / render）。同一操作不重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径；CLI 不写入正式质量、视觉验收和导出记录。MCP 默认或 summary 精简返回足够判断时不要拉整份诊断。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
 - 用户要改已有作品时直接 read_page → edit_page 修改并重新 preview_sheet，不需要重新确认需求或方向（除非核心需求发生变化）。多场景作品用 manage_scenes.read → write_source / update 只改受影响的幕 → build_composition → preview_sheet；字幕用 manage_captions 改后重新组装。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份（只留最近一份，中间修改不备份）；如果改坏了或用户说想回到上一版，用 restore_page 恢复后重新 preview_sheet；需要回退整个工程时用 manage_versions.restore 恢复整版后再复检。
 
@@ -406,13 +407,20 @@ const DETAIL_PROP = {
   description: "返回详细度：默认 compact，只保留执行与验收所需信息；需要完整诊断或原始文档时传 full",
 } as const;
 
-type ToolDetail = "compact" | "full";
+const DETAIL_WITH_SUMMARY_PROP = {
+  type: "string",
+  enum: ["summary", "compact", "full"],
+  description:
+    "返回详细度：默认 compact；修改单个场景 / 字幕时可传 summary 只返回变更摘要与时长 / 数量 / 冲突；需要完整诊断或原始记录时传 full",
+} as const;
+
+type ToolDetail = "summary" | "compact" | "full";
 
 const detailOf = (args: Record<string, unknown>): ToolDetail => {
   const value = optionalString(args, "detail");
   if (value === undefined) return "compact";
-  if (value === "compact" || value === "full") return value;
-  throw invalidArgs("detail 可选 compact / full");
+  if (value === "summary" || value === "compact" || value === "full") return value;
+  throw invalidArgs("detail 可选 summary / compact / full");
 };
 
 const INSPECT_DETAIL_PROP = {
@@ -960,7 +968,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "manage_scenes",
     description:
-      "多场景源码工程的结构化入口：维护 composition.json 与 scenes/<id>.html，按幕新增、改写、排序、删除，不会重写其他场景。action=list 查看场景与时间轴；read 读某一幕源码；upsert 新增或更新一幕（新增需 html）；update 只改元信息；write_source 只改一幕源码；reorder 用 ids 重排；remove 删除一幕；configure 设置作品标题、durationMode（extend 自动随旁白扩幕 / fixed 固定片长）、fixedDurationMs、配乐 music 与音效 sounds。简单作品仍可直接只写 page.html，不必使用多场景。",
+      "多场景源码工程的结构化入口：维护 composition.json 与 scenes/<id>.html，按幕新增、改写、排序、删除，不会重写其他场景。action=list 查看场景与时间轴；read 读某一幕源码；upsert 新增或更新一幕（新增需 html）；update 只改元信息；write_source 只改一幕源码；reorder 用 ids 重排；remove 删除一幕；configure 设置作品标题、durationMode（extend 自动随旁白扩幕 / fixed 固定片长）、fixedDurationMs、配乐 music 与音效 sounds。修改类动作可传 detail: \"summary\"，只返回 action / sceneId / 变更摘要 / durationMs / sceneCount / conflicts，不重复返回完整 composition 与 timeline；默认 compact 与 detail: \"full\" 保持原契约。简单作品仍可直接只写 page.html，不必使用多场景。",
     inputSchema: {
       type: "object",
       properties: {
@@ -988,6 +996,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         fixedDurationMs: { type: ["integer", "null"], minimum: 250 },
         music: { type: ["object", "null"], description: "{ path, gainDb?, duckDb?, fadeInMs?, fadeOutMs? }" },
         sounds: { type: "array", items: { type: "object" }, description: "音效数组：{ id, path, sceneId?, atMs, gainDb?, fadeInMs?, fadeOutMs?, durationMs? }" },
+        detail: DETAIL_WITH_SUMMARY_PROP,
       },
       required: ["project", "action"],
       additionalProperties: false,
@@ -1069,7 +1078,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         mode: { type: "string", enum: ["replace", "merge"], description: "import / generate 时与已有字幕的合并方式" },
         maxChars: { type: "integer", minimum: 6, maximum: 120 },
         minDurationMs: { type: "integer", minimum: 100 },
-        detail: DETAIL_PROP,
+        detail: DETAIL_WITH_SUMMARY_PROP,
       },
       required: ["project", "action"],
       additionalProperties: false,
@@ -1230,11 +1239,247 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
     };
   };
 
+  const executePreviewSheetTool = async (
+    args: Record<string, unknown>,
+    progressToken: unknown,
+  ): Promise<{ result: ToolResult; payload: Record<string, unknown> | InspectSummary; imageContents: ToolContent[] }> => {
+        const project = requireString(args, "project");
+        const detail = inspectDetailOf(args);
+        const presetValue = optionalString(args, "preset");
+        let preset: SheetPreset | undefined;
+        if (presetValue !== undefined) {
+          if (!isSheetPreset(presetValue)) {
+            throw invalidArgs(`参数 preset 可选 ${SHEET_PRESETS.join(" / ")}`);
+          }
+          preset = presetValue;
+        }
+        let include: SheetIncludeOptions | undefined;
+        const rawInclude = args.include;
+        if (rawInclude !== undefined) {
+          if (rawInclude === null || typeof rawInclude !== "object" || Array.isArray(rawInclude)) {
+            throw invalidArgs("参数 include 需要是对象");
+          }
+          const item = rawInclude as Record<string, unknown>;
+          const flags: SheetIncludeOptions = {};
+          for (const key of ["overview", "firstLast", "transitions", "blankFrames", "detailCrops"] as const) {
+            const value = item[key];
+            if (value === undefined || value === null) continue;
+            if (typeof value !== "boolean") throw invalidArgs(`参数 include.${key} 需要是布尔值`);
+            flags[key] = value;
+          }
+          include = flags;
+        }
+        const frames = optionalPositiveInt(args, "frames");
+        const timesMs = optionalIntegerArray(args, "timesMs");
+        const samplingValue = optionalString(args, "sampling");
+        const canvas = optionalString(args, "canvas");
+        const entry = optionalString(args, "path");
+        const output = optionalString(args, "output");
+        const rawGroups = args.groups;
+        let groups: InspectSheetGroupOptions[] | undefined;
+        if (rawGroups !== undefined) {
+          if (!Array.isArray(rawGroups) || rawGroups.length === 0) {
+            throw invalidArgs("groups 需要非空数组");
+          }
+          groups = rawGroups.map((raw, index) => {
+            if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+              throw invalidArgs(`groups[${index}] 需要是对象`);
+            }
+            const item = raw as Record<string, unknown>;
+            const name = optionalString(item, "name");
+            const samplingItem = optionalString(item, "sampling");
+            let groupSampling: SheetSampling | undefined;
+            if (samplingItem !== undefined) {
+              if (!isSheetSampling(samplingItem)) {
+                throw invalidArgs(`groups[${index}].sampling 可选 ${SHEET_SAMPLINGS.join(" / ")}`);
+              }
+              groupSampling = samplingItem;
+            }
+            const groupFrames = optionalPositiveInt(item, "frames");
+            const groupTimes = optionalIntegerArray(item, "timesMs");
+            const groupOutput = optionalString(item, "output");
+            return {
+              ...(name === undefined ? {} : { name }),
+              ...(groupSampling === undefined ? {} : { sampling: groupSampling }),
+              ...(groupFrames === undefined ? {} : { frames: groupFrames }),
+              ...(groupTimes === undefined ? {} : { timesMs: groupTimes }),
+              ...(groupOutput === undefined ? {} : { output: groupOutput }),
+            };
+          });
+        }
+        let sampling: SheetSampling | undefined;
+        if (samplingValue !== undefined) {
+          if (!isSheetSampling(samplingValue)) {
+            throw invalidArgs(`参数 sampling 可选 ${SHEET_SAMPLINGS.join(" / ")}`);
+          }
+          sampling = samplingValue;
+        }
+        const projectDir = await resolveProjectDir(cwd, project);
+        sendProgress(progressToken, 0, undefined, "正在截图自检…");
+        const result = await commands.inspect({
+          projectDir,
+          ...(preset === undefined ? {} : { preset }),
+          ...(include === undefined ? {} : { include }),
+          ...(groups === undefined ? {} : { groups }),
+          ...(sampling === undefined ? {} : { sampling }),
+          ...(frames === undefined ? {} : { frames }),
+          ...(timesMs === undefined ? {} : { timesMs }),
+          ...(canvas === undefined ? {} : { canvas }),
+          ...(entry === undefined ? {} : { entry }),
+          ...(output === undefined ? {} : { output }),
+        });
+        const hasOverall =
+          timesMs === undefined &&
+          (groups === undefined || groups.some((group) => group.timesMs === undefined)) &&
+          include?.overview !== false;
+        if (hasOverall) {
+          // 完整报告留在工程目录，供需要时再读；Agent 日常只看 summary / compact
+          await atomicWriteJson(join(projectDir, QUALITY_REPORT_FILE), {
+            version: 1,
+            checkedAt: Date.now(),
+            ...result,
+          }).catch(() => undefined);
+          await recordQualityCheck(projectDir, result.entry, {
+            pageErrors: result.pageErrors,
+            blockedRequests: result.blockedRequests,
+            warnings: result.warnings,
+            width: result.width,
+            height: result.height,
+            durationMs: result.durationMs,
+            frames: result.frames,
+            audit: result.audit,
+          });
+        }
+        const previewUrl = previewUrlOf(projectDir);
+        const renderedGroups = result.groups ?? [];
+        const imagePaths =
+          renderedGroups.length > 0 ? renderedGroups.map((group) => group.outputPath) : [result.outputPath];
+        const images = await Promise.all(imagePaths.map((imagePath) => readFile(imagePath)));
+        const withImage = (bytes: number) => ({ mimeType: "image/jpeg", bytes });
+        const describedGroups = renderedGroups.map((group, index) => ({
+          ...group,
+          image: withImage(images[index]?.length ?? group.bytes),
+        }));
+        // 问题处的原分辨率局部截图：CLI 已写成项目里的文件，这里读回来作为独立 image 内容返回。
+        // 此前 compact 模式只回传描述，模型看不到高清细节，等于没解决"还要自己截图"。
+        const crops = result.detailCrops ?? [];
+        const cropImages = await Promise.all(
+          crops.map(async (crop) => {
+            try {
+              return await readFile(crop.outputPath);
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+        // 只有真的读到了图片才继续保留 cropIndex：否则编号会指向一张没有返回的图
+        const readableCrops = crops.filter((_, index) => cropImages[index] !== undefined);
+        const readableCropIndexes = new Set(readableCrops.map((crop) => crop.cropIndex));
+        const describedCrops = readableCrops.map((crop) => ({
+          timeMs: crop.timeMs,
+          selector: crop.selector,
+          ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
+          clip: crop.clip,
+          bytes: crop.bytes,
+          cropIndex: crop.cropIndex,
+          output: crop.output,
+          outputPath: crop.outputPath,
+        }));
+        const reportedIssues = result.issues?.map((issue) => {
+          if (issue.cropIndex === undefined || readableCropIndexes.has(issue.cropIndex)) return issue;
+          const { cropIndex: _dropped, ...rest } = issue;
+          return rest;
+        });
+        const payload =
+          detail === "full"
+            ? {
+                ...result,
+                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
+                ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
+                image: withImage(images[0]?.length ?? result.bytes),
+                ...(previewUrl === undefined ? {} : { previewUrl }),
+              }
+            : detail === "compact"
+              ? {
+                success: result.success,
+                project: result.project,
+                dir: result.dir,
+                entry: result.entry,
+                output: result.output,
+                outputPath: result.outputPath,
+                ...(result.cover === undefined ? {} : { cover: result.cover }),
+                width: result.width,
+                height: result.height,
+                frames: result.frames,
+                timesMs: result.timesMs,
+                durationMs: result.durationMs,
+                durationSource: result.durationSource,
+                sampling: result.sampling,
+                coverage: result.coverage,
+                layoutIssues: result.layoutIssues,
+                ...(result.preset === undefined ? {} : { preset: result.preset }),
+                ...(result.include === undefined ? {} : { include: result.include }),
+                ...(result.presetNotes === undefined ? {} : { presetNotes: result.presetNotes }),
+                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
+                ...(describedCrops.length === 0 ? {} : { detailCrops: describedCrops }),
+                audioTracks: result.audioTracks,
+                missingAudio: result.missingAudio,
+                blockedRequests: result.blockedRequests,
+                pageErrors: result.pageErrors,
+                quality: result.quality,
+                audit: result.audit,
+                bytes: result.bytes,
+                warnings: result.warnings,
+                elapsedMs: result.elapsedMs,
+                ...(result.timings === undefined ? {} : { timings: result.timings }),
+                ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
+                image: withImage(images[0]?.length ?? result.bytes),
+                ...(previewUrl === undefined ? {} : { previewUrl }),
+              }
+              : summarizeInspect(result, {
+                  ...(reportedIssues === undefined ? {} : { reportedIssues }),
+                });
+        const cropNote =
+          describedCrops.length > 0
+            ? `\n另有 ${describedCrops.length} 张问题处原分辨率局部截图，接在拼图之后；issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图。`
+            : "";
+        const instruction =
+          (images.length > 1
+            ? `\n共 ${images.length} 张拼图，按输出顺序在本结果的 image 内容里；请逐张查看，按 quality-check 集中修复阻塞问题后再决定是否交付。`
+            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按指南 quality-check 逐项检查后再决定是否交付。") +
+          cropNote;
+        const imageContents: ToolContent[] = [
+          ...images.map(
+            (image): ToolContent => ({ type: "image", data: image.toString("base64"), mimeType: "image/jpeg" }),
+          ),
+          ...cropImages
+            .filter((image) => image !== undefined)
+            .map(
+              (image): ToolContent => ({
+                type: "image",
+                data: (image as Buffer).toString("base64"),
+                mimeType: "image/jpeg",
+              }),
+            ),
+        ];
+        const toolResult: ToolResult = {
+          content: [
+            {
+              type: "text",
+              text: `${jsonText(payload)}${instruction}`,
+            },
+            ...imageContents,
+          ],
+        };
+        return { result: toolResult, payload, imageContents };
+  };
+
   const runTool = async (name: string, args: Record<string, unknown>, progressToken: unknown): Promise<ToolResult> => {
     switch (name) {
       case "manage_scenes": {
         const projectDir = await resolveProjectDir(cwd, requireString(args, "project"));
         const action = requireString(args, "action");
+        const detail = detailOf(args);
         if (action === "list") {
           const composition = await readComposition(projectDir);
           if (!composition) {
@@ -1272,6 +1517,22 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             return writeComposition(projectDir, next as unknown as Composition);
           });
           const timeline = await buildTimeline(projectDir, composition);
+          if (detail === "summary") {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: jsonText({
+                    success: true,
+                    action,
+                    durationMs: timeline.durationMs,
+                    sceneCount: composition.scenes.length,
+                    conflicts: timeline.conflicts,
+                  }),
+                },
+              ],
+            };
+          }
           return {
             content: [{ type: "text", text: jsonText({ success: true, composition, timeline, conflicts: timeline.conflicts }) }],
           };
@@ -1341,6 +1602,29 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         }
         const composition = await readComposition(projectDir);
         const timeline = composition ? await buildTimeline(projectDir, composition) : undefined;
+        if (detail === "summary") {
+          const removed =
+            action === "remove" && result !== null && typeof result === "object" && "deletedSource" in result
+              ? { deletedSource: (result as { deletedSource?: boolean }).deletedSource === true }
+              : {};
+          return {
+            content: [
+              {
+                type: "text",
+                text: jsonText({
+                  success: true,
+                  action,
+                  ...(id === undefined ? {} : { sceneId: id }),
+                  ...(action === "reorder" ? { order: composition?.scenes.map((scene) => scene.id) ?? [] } : {}),
+                  ...removed,
+                  durationMs: timeline?.durationMs ?? 0,
+                  sceneCount: composition?.scenes.length ?? 0,
+                  conflicts: timeline?.conflicts ?? [],
+                }),
+              },
+            ],
+          };
+        }
         return {
           content: [
             {
@@ -1585,6 +1869,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           detail === "full" ? { success: true, ...document } : { success: true, cues: document.cues };
         if (action === "list") {
           const document = await listCaptions(projectDir);
+          if (detail === "summary") {
+            return { content: [{ type: "text", text: jsonText({ success: true, action, count: document.cues.length }) }] };
+          }
           return { content: [{ type: "text", text: jsonText(captionDocument(document)) }] };
         }
         if (action === "export") {
@@ -1603,6 +1890,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               ...(args.mode === "merge" ? { replace: false } : {}),
             });
           });
+          if (detail === "summary") {
+            return { content: [{ type: "text", text: jsonText({ success: true, action, count: document.cues.length }) }] };
+          }
           return { content: [{ type: "text", text: jsonText(captionDocument(document)) }] };
         }
         if (action === "import") {
@@ -1614,6 +1904,9 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               ...(args.mode === "merge" ? { mode: "merge" as const } : {}),
             });
           });
+          if (detail === "summary") {
+            return { content: [{ type: "text", text: jsonText({ success: true, action, count: document.cues.length }) }] };
+          }
           return { content: [{ type: "text", text: jsonText(captionDocument(document)) }] };
         }
         if (action === "upsert") {
@@ -1633,6 +1926,29 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               ...(sceneId === undefined ? {} : { sceneId }),
             });
           });
+          if (detail === "summary") {
+            const changed =
+              (id === undefined ? undefined : document.cues.find((cue) => cue.id === id)) ??
+              document.cues.find(
+                (cue) =>
+                  cue.text === text.trim() &&
+                  cue.startMs === Math.round(args.startMs as number) &&
+                  cue.endMs === Math.round(args.endMs as number),
+              );
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: jsonText({
+                    success: true,
+                    action,
+                    ...(changed === undefined ? {} : { cue: changed }),
+                    count: document.cues.length,
+                  }),
+                },
+              ],
+            };
+          }
           return { content: [{ type: "text", text: jsonText(captionDocument(document)) }] };
         }
         if (action === "remove") {
@@ -1641,6 +1957,16 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             await protectProjectBeforeChange(projectDir, "删除字幕前自动留存");
             return removeCaption(projectDir, id);
           });
+          if (detail === "summary") {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: jsonText({ success: true, action, removedId: id, count: document.cues.length }),
+                },
+              ],
+            };
+          }
           return { content: [{ type: "text", text: jsonText(captionDocument(document)) }] };
         }
         throw invalidArgs("action 可选 list / upsert / remove / generate / import / export");
@@ -1688,21 +2014,16 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             ...(result.ok ? {} : { isError: true }),
           };
         }
-        // 组装成功后顺带自检：直接复用 preview_sheet，返回 summary + 拼图 / 局部截图
-        const inspected = await runTool("preview_sheet", inspectArgs, progressToken);
-        const first = inspected.content[0];
-        if (inspected.isError === true || first === undefined || first.type !== "text") return inspected;
-        const jsonEnd = first.text.lastIndexOf("\n}");
-        if (jsonEnd < 0) return inspected;
-        const inspectPayload = JSON.parse(first.text.slice(0, jsonEnd + 2)) as unknown;
-        const images = inspected.content.slice(1);
+        // 组装成功后顺带自检：直接复用结构化结果，不再从工具文本里二次解析 JSON
+        const inspected = await executePreviewSheetTool(inspectArgs, progressToken);
+        if (inspected.result.isError === true) return inspected.result;
         return {
           content: [
             {
               type: "text",
-              text: `${jsonText({ ...payload, inspect: inspectPayload })}\n组装已完成并已运行自检；拼图与局部截图接在本结果之后，请直接查看图片再决定是否交付。`,
+              text: `${jsonText({ ...payload, inspect: inspected.payload })}\n组装已完成并已运行自检；拼图与局部截图接在本结果之后，请直接查看图片再决定是否交付。`,
             },
-            ...images,
+            ...inspected.imageContents,
           ],
         };
       }
@@ -2057,233 +2378,8 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
         };
       }
 
-      case "preview_sheet": {
-        const project = requireString(args, "project");
-        const detail = inspectDetailOf(args);
-        const presetValue = optionalString(args, "preset");
-        let preset: SheetPreset | undefined;
-        if (presetValue !== undefined) {
-          if (!isSheetPreset(presetValue)) {
-            throw invalidArgs(`参数 preset 可选 ${SHEET_PRESETS.join(" / ")}`);
-          }
-          preset = presetValue;
-        }
-        let include: SheetIncludeOptions | undefined;
-        const rawInclude = args.include;
-        if (rawInclude !== undefined) {
-          if (rawInclude === null || typeof rawInclude !== "object" || Array.isArray(rawInclude)) {
-            throw invalidArgs("参数 include 需要是对象");
-          }
-          const item = rawInclude as Record<string, unknown>;
-          const flags: SheetIncludeOptions = {};
-          for (const key of ["overview", "firstLast", "transitions", "blankFrames", "detailCrops"] as const) {
-            const value = item[key];
-            if (value === undefined || value === null) continue;
-            if (typeof value !== "boolean") throw invalidArgs(`参数 include.${key} 需要是布尔值`);
-            flags[key] = value;
-          }
-          include = flags;
-        }
-        const frames = optionalPositiveInt(args, "frames");
-        const timesMs = optionalIntegerArray(args, "timesMs");
-        const samplingValue = optionalString(args, "sampling");
-        const canvas = optionalString(args, "canvas");
-        const entry = optionalString(args, "path");
-        const output = optionalString(args, "output");
-        const rawGroups = args.groups;
-        let groups: InspectSheetGroupOptions[] | undefined;
-        if (rawGroups !== undefined) {
-          if (!Array.isArray(rawGroups) || rawGroups.length === 0) {
-            throw invalidArgs("groups 需要非空数组");
-          }
-          groups = rawGroups.map((raw, index) => {
-            if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-              throw invalidArgs(`groups[${index}] 需要是对象`);
-            }
-            const item = raw as Record<string, unknown>;
-            const name = optionalString(item, "name");
-            const samplingItem = optionalString(item, "sampling");
-            let groupSampling: SheetSampling | undefined;
-            if (samplingItem !== undefined) {
-              if (!isSheetSampling(samplingItem)) {
-                throw invalidArgs(`groups[${index}].sampling 可选 ${SHEET_SAMPLINGS.join(" / ")}`);
-              }
-              groupSampling = samplingItem;
-            }
-            const groupFrames = optionalPositiveInt(item, "frames");
-            const groupTimes = optionalIntegerArray(item, "timesMs");
-            const groupOutput = optionalString(item, "output");
-            return {
-              ...(name === undefined ? {} : { name }),
-              ...(groupSampling === undefined ? {} : { sampling: groupSampling }),
-              ...(groupFrames === undefined ? {} : { frames: groupFrames }),
-              ...(groupTimes === undefined ? {} : { timesMs: groupTimes }),
-              ...(groupOutput === undefined ? {} : { output: groupOutput }),
-            };
-          });
-        }
-        let sampling: SheetSampling | undefined;
-        if (samplingValue !== undefined) {
-          if (!isSheetSampling(samplingValue)) {
-            throw invalidArgs(`参数 sampling 可选 ${SHEET_SAMPLINGS.join(" / ")}`);
-          }
-          sampling = samplingValue;
-        }
-        const projectDir = await resolveProjectDir(cwd, project);
-        sendProgress(progressToken, 0, undefined, "正在截图自检…");
-        const result = await commands.inspect({
-          projectDir,
-          ...(preset === undefined ? {} : { preset }),
-          ...(include === undefined ? {} : { include }),
-          ...(groups === undefined ? {} : { groups }),
-          ...(sampling === undefined ? {} : { sampling }),
-          ...(frames === undefined ? {} : { frames }),
-          ...(timesMs === undefined ? {} : { timesMs }),
-          ...(canvas === undefined ? {} : { canvas }),
-          ...(entry === undefined ? {} : { entry }),
-          ...(output === undefined ? {} : { output }),
-        });
-        const hasOverall =
-          timesMs === undefined &&
-          (groups === undefined || groups.some((group) => group.timesMs === undefined)) &&
-          include?.overview !== false;
-        if (hasOverall) {
-          // 完整报告留在工程目录，供需要时再读；Agent 日常只看 summary / compact
-          await atomicWriteJson(join(projectDir, QUALITY_REPORT_FILE), {
-            version: 1,
-            checkedAt: Date.now(),
-            ...result,
-          }).catch(() => undefined);
-          await recordQualityCheck(projectDir, result.entry, {
-            pageErrors: result.pageErrors,
-            blockedRequests: result.blockedRequests,
-            warnings: result.warnings,
-            width: result.width,
-            height: result.height,
-            durationMs: result.durationMs,
-            frames: result.frames,
-            audit: result.audit,
-          });
-        }
-        const previewUrl = previewUrlOf(projectDir);
-        const renderedGroups = result.groups ?? [];
-        const imagePaths =
-          renderedGroups.length > 0 ? renderedGroups.map((group) => group.outputPath) : [result.outputPath];
-        const images = await Promise.all(imagePaths.map((imagePath) => readFile(imagePath)));
-        const withImage = (bytes: number) => ({ mimeType: "image/jpeg", bytes });
-        const describedGroups = renderedGroups.map((group, index) => ({
-          ...group,
-          image: withImage(images[index]?.length ?? group.bytes),
-        }));
-        // 问题处的原分辨率局部截图：CLI 已写成项目里的文件，这里读回来作为独立 image 内容返回。
-        // 此前 compact 模式只回传描述，模型看不到高清细节，等于没解决"还要自己截图"。
-        const crops = result.detailCrops ?? [];
-        const cropImages = await Promise.all(
-          crops.map(async (crop) => {
-            try {
-              return await readFile(crop.outputPath);
-            } catch {
-              return undefined;
-            }
-          }),
-        );
-        // 只有真的读到了图片才继续保留 cropIndex：否则编号会指向一张没有返回的图
-        const readableCrops = crops.filter((_, index) => cropImages[index] !== undefined);
-        const readableCropIndexes = new Set(readableCrops.map((crop) => crop.cropIndex));
-        const describedCrops = readableCrops.map((crop) => ({
-          timeMs: crop.timeMs,
-          selector: crop.selector,
-          ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
-          clip: crop.clip,
-          bytes: crop.bytes,
-          cropIndex: crop.cropIndex,
-          output: crop.output,
-          outputPath: crop.outputPath,
-        }));
-        const reportedIssues = result.issues?.map((issue) => {
-          if (issue.cropIndex === undefined || readableCropIndexes.has(issue.cropIndex)) return issue;
-          const { cropIndex: _dropped, ...rest } = issue;
-          return rest;
-        });
-        const payload =
-          detail === "full"
-            ? {
-                ...result,
-                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
-                ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
-                image: withImage(images[0]?.length ?? result.bytes),
-                ...(previewUrl === undefined ? {} : { previewUrl }),
-              }
-            : detail === "compact"
-              ? {
-                success: result.success,
-                project: result.project,
-                dir: result.dir,
-                entry: result.entry,
-                output: result.output,
-                outputPath: result.outputPath,
-                ...(result.cover === undefined ? {} : { cover: result.cover }),
-                width: result.width,
-                height: result.height,
-                frames: result.frames,
-                timesMs: result.timesMs,
-                durationMs: result.durationMs,
-                durationSource: result.durationSource,
-                sampling: result.sampling,
-                coverage: result.coverage,
-                layoutIssues: result.layoutIssues,
-                ...(result.preset === undefined ? {} : { preset: result.preset }),
-                ...(result.include === undefined ? {} : { include: result.include }),
-                ...(result.presetNotes === undefined ? {} : { presetNotes: result.presetNotes }),
-                ...(reportedIssues === undefined ? {} : { issues: reportedIssues }),
-                ...(describedCrops.length === 0 ? {} : { detailCrops: describedCrops }),
-                audioTracks: result.audioTracks,
-                missingAudio: result.missingAudio,
-                blockedRequests: result.blockedRequests,
-                pageErrors: result.pageErrors,
-                quality: result.quality,
-                audit: result.audit,
-                bytes: result.bytes,
-                warnings: result.warnings,
-                elapsedMs: result.elapsedMs,
-                ...(result.timings === undefined ? {} : { timings: result.timings }),
-                ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
-                image: withImage(images[0]?.length ?? result.bytes),
-                ...(previewUrl === undefined ? {} : { previewUrl }),
-              }
-              : summarizeInspect(result, {
-                  ...(reportedIssues === undefined ? {} : { reportedIssues }),
-                });
-        const cropNote =
-          describedCrops.length > 0
-            ? `\n另有 ${describedCrops.length} 张问题处原分辨率局部截图，接在拼图之后；issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图。`
-            : "";
-        const instruction =
-          (images.length > 1
-            ? `\n共 ${images.length} 张拼图，按输出顺序在本结果的 image 内容里；请逐张查看，按 quality-check 集中修复阻塞问题后再决定是否交付。`
-            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按指南 quality-check 逐项检查后再决定是否交付。") +
-          cropNote;
-        return {
-          content: [
-            {
-              type: "text",
-              text: `${jsonText(payload)}${instruction}`,
-            },
-            ...images.map(
-              (image): ToolContent => ({ type: "image", data: image.toString("base64"), mimeType: "image/jpeg" }),
-            ),
-            ...cropImages
-              .filter((image) => image !== undefined)
-              .map(
-                (image): ToolContent => ({
-                  type: "image",
-                  data: (image as Buffer).toString("base64"),
-                  mimeType: "image/jpeg",
-                }),
-              ),
-          ],
-        };
-      }
+      case "preview_sheet":
+        return (await executePreviewSheetTool(args, progressToken)).result;
 
       case "synth_audio": {
         const projectDir = await resolveProjectDir(cwd, requireString(args, "project"));

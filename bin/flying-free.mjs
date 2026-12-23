@@ -42,7 +42,15 @@ const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可
   skill <id> [--json]                    输出某份能力文档的完整 Markdown
   init <目录> [--canvas 16:9] [--title <标题>] [--json]
                                          初始化项目（写入 .project.json）
-  inspect [目录] [--frames 6] [--canvas 16:9] [--entry page.html] [--output preview.jpg] [--json]
+  lint [目录] [--detail summary|full] [--json]
+                                         静态工程检查（不启动 Chrome、不写工程）
+  timeline [目录] [--detail summary|full] [--json]
+                                         时间轴分析（场景 / 旁白 / 音轨 / 字幕 / 冲突）
+  build [目录] [--dry-run] [--detail summary|full] [--json]
+                                         组装多场景工程 page.html（--dry-run 只校验）
+  check [目录] [--preset quick|standard|refine] [--detail summary|full] [--json]
+                                         一次完成静态 + 浏览器运行时综合质量检查
+  inspect [目录] [--detail summary|full] [--frames 6] [--canvas 16:9] [--entry page.html] [--output preview.jpg] [--json]
                                          多帧截图拼图 + 页面报错 / 外网请求检查
   render [目录] [--output 成片.mp4] [--canvas 16:9] [--resolution 1080p] [--fps 30] [--json]
                                          导出 MP4
@@ -61,7 +69,22 @@ const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可
 
 要求：Node.js >= 22.19.0。截图自检另需 Chrome / Chromium / Edge 之一；导出成片另需 ffmpeg（含 ffprobe）。`;
 
-const SUBCOMMANDS = new Set(["doctor", "skills", "skill", "init", "inspect", "render", "voice", "preview", "mcp", "help"]);
+const SUBCOMMANDS = new Set([
+  "doctor",
+  "skills",
+  "skill",
+  "init",
+  "lint",
+  "timeline",
+  "build",
+  "check",
+  "inspect",
+  "render",
+  "voice",
+  "preview",
+  "mcp",
+  "help",
+]);
 
 /**
  * 子命令转发到源码或编译产物：
