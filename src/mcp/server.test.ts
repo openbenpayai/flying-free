@@ -253,6 +253,16 @@ test("initialize：协商协议版本、声明 tools/resources/prompts 能力并
   assert.match(result.instructions, /工具默认用 MCP，CLI 兜底/, "默认路径：工具默认 MCP，CLI 兜底");
   assert.match(result.instructions, /不要把内部检查的技术细节.*展示给用户/);
   assert.match(result.instructions, /用户可以在作品页面里自己选择比例 \/ 分辨率、导出 MP4/, "默认策略：作品页面自助导出，不再强制确认");
+  assert.match(result.instructions, /验收通过即收敛/, "验收收敛规则要写进 Server Instructions");
+  assert.match(result.instructions, /普通视频默认只检查目标交付画幅/, "默认只验收目标交付画幅");
+  assert.match(result.instructions, /已有有效自检结果直接复用/, "已有有效自检结果直接复用，不重复检查");
+  assert.match(result.instructions, /浏览器失败停止规则/);
+  assert.match(result.instructions, /第一次失败即停止浏览器排障/);
+  assert.match(result.instructions, /不自行编写 CDP \/ Playwright 或其他验证脚本/);
+  assert.match(result.instructions, /导出技术检查通过后立即交付/);
+  assert.match(result.instructions, /coverageComplete/);
+  assert.match(result.instructions, /canvas 是 preview_sheet \/ inspect 的顶层参数/);
+  assert.doesNotMatch(result.instructions, /真实播放检查|作品页验证|用同一套控制栏检查章节跳转/, "不应保留强制 Viewer / MP4 播放测试要求");
   assert.doesNotMatch(result.instructions, /\b(save_brief|create_project|get_project_state|list_projects|list_skills|write_page|edit_page)\b/, "Instructions 不再引导调用已合并的旧工具名");
   assert.doesNotMatch(result.instructions, /nextInstruction/);
 
@@ -263,6 +273,20 @@ test("initialize：协商协议版本、声明 tools/resources/prompts 能力并
   // 通知不回应；ping 正常
   assert.equal(await server.handleMessage({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
   assert.deepEqual(resultOf(await rpc(server, "ping", undefined, 3)), {});
+});
+
+test("工具描述：验收规则与 Server Instructions 一致，不暗示强制播放器测试或重复检查", () => {
+  const described = new Map(TOOLS.map((tool) => [tool.name, tool.description]));
+  const previewSheet = described.get("preview_sheet") ?? "";
+  assert.match(previewSheet, /验收通过即收敛/);
+  assert.match(previewSheet, /canvas 是顶层参数/, "多画幅规则：canvas 是顶层参数，groups 不能按组切画幅");
+  assert.match(previewSheet, /coverageComplete 为 false/);
+  assert.match(previewSheet, /只修 P0 \/ P1/);
+  assert.match(described.get("open_viewer") ?? "", /不要求测试通用播放器或触发浏览器自动化/);
+  assert.match(described.get("confirm_visual_review") ?? "", /不需要额外验证通用播放器/);
+  assert.match(described.get("render_video") ?? "", /技术检查通过.*立即交付/);
+  assert.match(described.get("build_composition") ?? "", /不再调用 preview_sheet 复检/);
+  assert.match(described.get("read_skill") ?? "", /验收规则以 quality-check 为权威来源/);
 });
 
 test("tools/list：工具齐全，与实现表一致", async () => {
@@ -2236,6 +2260,13 @@ test("prompts：列出预设提示词，必填参数缺失时报错，参数会�
   assert.match(text, /用户可在作品页面里自己切换比例 \/ 分辨率/);
   assert.match(text, /明确说“直接导出 \/ 生成 MP4/);
   assert.match(text, /不要把内部检查的技术细节全部展示给用户/);
+  assert.match(text, /验收通过即收敛/, "预设提示词共享的 WORKFLOW_FOOTER 要带上收敛规则");
+  assert.match(text, /已有有效结果直接复用/, "预设提示词要求复用有效自检结果");
+  assert.match(text, /浏览器工具不可用时停止排障/);
+  assert.match(text, /第一次失败即停止排障/);
+  assert.match(text, /只检查用户实际要求交付的画幅/);
+  assert.match(text, /导出技术检查通过后立即交付|技术上通过且无影响交付的警告时立即交付/);
+  assert.doesNotMatch(text, /真实播放检查|用同一套控制栏检查章节跳转/, "预设提示词不应保留强制 Viewer / MP4 播放测试");
   assert.doesNotMatch(text, /submit_decision/);
 });
 

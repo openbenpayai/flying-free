@@ -649,6 +649,51 @@ test("skills/flying-free：不再出现已废弃的工具名", async () => {
   }
 });
 
+test("skills/flying-free：验收规则收敛、按需验收，且不残留强制播放器验证与额外画幅检查", async () => {
+  const root = packageRootOf();
+  const skillDir = join(root, "skills", "flying-free");
+  const read = (file: string) => readFile(join(skillDir, file), "utf8");
+  const skill = await read("SKILL.md");
+  const qualityCheck = await read("references/quality-check.md");
+  const creation = await read("references/creation.md");
+  const animation = await read("references/animation.md");
+  const htmlProtocol = await read("references/html-protocol.md");
+  const motionDesign = await read("references/motion-design.md");
+  const visualDesign = await read("references/visual-design.md");
+
+  // 两个入口与权威验收文档共享同一段高优先级规则
+  for (const [name, text] of [
+    ["SKILL.md", skill],
+    ["quality-check.md", qualityCheck],
+    ["creation.md", creation],
+  ] as const) {
+    assert.match(text, /验收通过即收敛/, `${name} 缺少收敛规则`);
+    assert.match(text, /普通视频默认只检查目标交付画幅/, `${name} 缺少目标画幅验收规则`);
+  }
+  assert.match(skill, /默认执行路径/);
+  assert.match(skill, /按交付类型区分验收责任/);
+  assert.match(skill, /浏览器失败停止规则/);
+  assert.match(skill, /第一次失败即停止浏览器排障/);
+  assert.match(skill, /不自行编写 CDP、Playwright 或其他验证脚本/);
+  assert.match(skill, /已有有效结果优先复用/);
+  assert.match(skill, /references\/quality-check\.md/);
+  assert.match(qualityCheck, /coverageComplete: false/);
+  assert.match(qualityCheck, /独立转场拼图实际已经覆盖 `4\/4`/);
+  assert.match(qualityCheck, /canvas` 是顶层参数/);
+  assert.match(qualityCheck, /修改预算：上限不是目标次数/);
+  assert.match(qualityCheck, /导出：技术检查通过即结束/);
+
+  // 专项文档不再要求普通视频实测 Viewer / MP4 播放，也不强制额外画幅
+  assert.doesNotMatch(animation, /真实播放检查/);
+  assert.doesNotMatch(animation, /导出后的 MP4 用同一套控制栏检查章节跳转/);
+  assert.doesNotMatch(creation, /真实播放检查/);
+  assert.doesNotMatch(creation, /做播放验收/);
+  assert.doesNotMatch(qualityCheck, /在 `open_viewer` 的作品页验证/);
+  assert.doesNotMatch(htmlProtocol, /除主画幅外至少自检一种比例/);
+  assert.doesNotMatch(visualDesign, /横屏、竖屏、方形至少各检查一次构图/);
+  assert.match(motionDesign, /不要求在导出后重复抽检或测试通用播放器/);
+});
+
 test("doctor：旁白就绪单独判断，缺 ffprobe / ffmpeg 时给出可执行建议", async () => {
   const root = packageRootOf();
   // 只放行 chrome：ffmpeg / ffprobe 缺失

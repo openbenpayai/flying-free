@@ -97,11 +97,11 @@ render(0);
 
 ## 自检时怎么看动画
 
-- `inspect` / `preview_sheet` 的 `uniform` 采样按成片时长等间隔截 N 帧（1–24，默认 6，含首帧和末帧），拼成一张带时刻标签的图；`scenes` 采样每幕取一个代表画面，`transitions` 采样每个转场边界前后各一帧（上限同为 24 帧，依赖页面 `window.__ff.scenes`）。MCP 需要同轮检查整体与局部时用 `preview_sheet.groups`（最多 8 组）一次打开作品页；每个动作关键点仍集中检查，不为单个元素反复截帧。
-- 短动画至少确认首帧、中段、末帧；分幕长视频优先 `sampling: "scenes"`（六幕以上尤其有用），再按需用 `sampling: "transitions"` 或 `timesMs` 检查转场，确认每一幕都出现过、进度条 / 高亮同步、没有白屏或元素堆叠。`coverage` 里 `omittedScenes` 非空时补查漏掉的幕。
-- 整体检查默认返回 summary：`issues` 已汇总四层全部阻塞问题（`status` / `coverage` / `audio` 也在其中）；需要完整 `quality` / `audit`（engineering / layout / timeline / render 四层）与 `layoutIssues` 时传 `detail: "compact"`。它们能发现时间轴冲突、缺失音频、文本越界等，但**不判断动画观感与节奏**，仍要实际看图。
+- 默认一次 `standard` 整体自检（`preview_sheet` 不传采样参数）已覆盖首帧、中段、末帧与转场；已有有效结果直接复用，未发生修改不重复检查。`inspect` / `preview_sheet` 的 `uniform` 按成片时长等间隔截 N 帧（1–24，默认 6，含首帧和末帧），拼成一张带时刻标签的图；`scenes` 每幕取一个代表画面，`transitions` 每个转场边界前后各一帧（上限同为 24 帧，依赖页面 `window.__ff.scenes`）。MCP 同轮需要整体与局部时用 `preview_sheet.groups`（最多 8 组）一次打开作品页，只组合同一画幅；不为单个元素反复截帧。
+- 整体检查未覆盖时再按需补查：短动画确认首帧、中段、末帧；分幕长视频可用 `sampling: "scenes"`，转场密集时用 `sampling: "transitions"` 或按分镜时间一次选好 `timesMs`，确认每一幕都出现过、进度条 / 高亮同步、没有白屏或元素堆叠。`coverage` 里 `omittedScenes` 非空时，先结合本次全部返回拼图与已有报告判断是否真的漏看，确有未覆盖的关键画面再合并为一次定点补查。
+- 整体检查默认返回 summary：`issues` 已汇总四层全部阻塞问题（`status` / `coverage` / `audio` 也在其中）；需要完整 `quality` / `audit`（engineering / layout / timeline / render 四层）与 `layoutIssues` 时先读已有 `.ff/quality-report.json`，或传 `detail: "compact"`。它们能发现时间轴冲突、缺失音频、文本越界等，但**不判断动画观感与节奏**，仍要实际看图。
 - 首帧（`t=0.0s`）必须是有意义的初始画面，不要空白、不要停在未触发的隐藏状态。
 - 末帧（最后一帧）应停在完整的结论 / 结果页，而不是动画中间的半透明状态。
-- **真实播放检查**：截图只看单帧，不能证明页面在作品页里能连续播放。交付前在 `open_viewer` 的作品页确认：HTML 预览自动从头播到最后一幕、分镜条高亮与画面同步、拖动进度 / 点击分镜能定位（而不是只停在第一帧）；导出后的 MP4 用同一套控制栏检查章节跳转。
-- **独立 HTML 检查**：下载后的 HTML 单独打开也应能播放 / 翻页 / 重置（作品页注入的播放运行时提供控制栏），且导出 MP4 时控制栏不出现（渲染环境会跳过运行时）。
-- **多场景生成页面**：`build_composition` 会把每幕 CSS 动画按本幕局部时间定位，并驱动 `window.__ff.scenes` / `captions` / `meta.audio`；修改场景源码、字幕或 composition 后要重新组装 `page.html`，再自检。
+- **确有异常才做针对性验证**：截图只看单帧，不能把静态拼图当作连续播放的证明。普通视频完成 standard 整体自检并实际查看拼图后即可验收；只有交互作品需要验证核心操作、用户明确要求实测，或发现明显动态 / 音画异常时，才做针对性验证（必要时才检查 Viewer 播放；不主动测试 MP4 章节跳转）。浏览器工具不可用时按 `quality-check.md` 的失败停止规则处理，不自行编写验证脚本。
+- **独立 HTML 能力**：下载后的 HTML 也应能独立播放 / 翻页 / 重置（作品页注入的播放运行时提供控制栏），且导出 MP4 时控制栏不出现（渲染环境会跳过运行时）。这是页面协议要求，不需要每次创作都单独验证。
+- **多场景生成页面**：`build_composition` 会把每幕 CSS 动画按本幕局部时间定位，并驱动 `window.__ff.scenes` / `captions` / `meta.audio`；修改场景源码、字幕或 composition 后要重新组装 `page.html`，再自检（组装默认已含自检，直接复用结果）。

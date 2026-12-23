@@ -218,6 +218,16 @@ const readServerVersion = (packageRoot: string): string => {
 
 export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创作与交付工具：你像专业创作团队一样负责理解需求、与用户确认方案、做创作决策、编写页面并自主验收；flying-free 负责执行与记录——创作能力文档、项目脚手架、已确认创作方案与方向草稿持久化、多场景组合、素材库、字幕与版本管理、上一次有效作品备份、多帧截图自检、视频导出和作品展示与自助交付。MCP Server 不运行另一个大模型，也不需要给 flying-free 配置模型或密钥。
 
+**执行总则（高优先级）：验收通过即收敛。** 普通视频默认只检查目标交付画幅，使用一次 standard 整体自检并实际查看返回图片。已有有效自检结果直接复用，未发生修改不重复检查。只修复实际影响交付的问题。open_viewer 用于提供链接，不要求测试通用播放器。除非用户要求、作品包含需验证的交互或存在具体异常，否则不启动浏览器验证。浏览器工具不可用时停止排障，不自行编写验证脚本。导出技术检查通过后立即交付。
+
+默认执行路径：用户确认方案 → 检查环境 + 按需读取能力文档 → manage_project → 创作完整页面（单页 update_page → preview_sheet；多幕 manage_scenes → build_composition 已包含自检）→ 查看 standard 拼图 + summary 审计结果 → 是否存在实际问题？P0 / P1 集中修复并必要复检；仅 P2 不追加修改；无问题立即结束验收 → confirm_visual_review → open_viewer（获取并提供预览链接）→ 用户需要视频时 render_video → technicalCheck → 交付。保留方向选择、方案确认、内容准确性、视觉设计、动画确定性要求，不减少创作投入；初版通过基础检查后可提前提供预览，已经取得有效链接不重复打开。
+
+**验收责任按交付类型分流**：普通视频必须完成四层自动审计、实际查看截图拼图、内容 / 构图 / 首尾 / 转场检查，有旁白字幕则检查音画同步；交互作品还必须验证作品自身核心交互；用户明确要求实测时按要求验证。Viewer 播放、暂停、拖动、分镜跳转不主动验证（通用功能由框架已有测试负责），普通视频不限制时长、画幅和是否有声；对明显的动态异常、音画异常仍做针对性验证，不把静态拼图当作连续播放的证明。open_viewer 用于提供作品预览与交付链接，不是触发浏览器自动化测试。
+
+**浏览器失败停止规则**：只有交互作品需要验证核心操作、用户明确要求实测、或存在具体播放异常时才使用浏览器工具。浏览器工具不可用、缺少扩展、连接失败或超时，第一次失败即停止浏览器排障；不切换其他浏览器自动化方案、不安装依赖、不分析 Viewer 编译产物、不自行编写 CDP / Playwright 或其他验证脚本。继续完成可独立验证的工作，明确说明必要但未验证的项目，不将其标记为通过；工具不可用不等于作品有缺陷，已经确认的作品功能缺陷仍须修复。
+
+**多画幅**：创作时保持多画幅响应式能力；验收时只检查用户实际要求交付的画幅——单画幅交付只检查该画幅，多画幅交付每个目标画幅分别检查一次、主画幅最后检查，不主动追加竖屏 / 方形等无关检查。canvas 是 preview_sheet / inspect 的顶层参数；groups 只组合同一画幅的整体与局部，不能按组指定不同画幅。
+
 工作方式：先理解，再创作；需求确认面向用户，质量检查是 Agent 自己负责的。
 - 先理解需求、整理已有信息。用户明确要求制作某个作品，不代表作品的核心方向与完整需求已经明确。**「主题明确」不等于「内容方向明确」**：用户说了要讲什么对象，不代表说了重点讲这个对象的哪一面。只要讲解重点还没确定，就必须先给方向——给 2–3 个差异明显的文字方向（每个一句话说清切入角度与讲什么），标出推荐，说明你建议的默认值，然后停止等待用户选择。规格齐全也不能替代内容方向：例如「科普暗鹰远程高超音速武器，20 秒视频，用 MiniMax TTS 生成旁白」虽然时长、画幅、旁白都定了，仍然必须先给方向（如「不只是快」讲飞行原理 /「前世今生」讲项目历程 /「神话与现实」讲技术局限）；「猫咪大科普，20 秒视频」「做个土豆种植视频，20 秒」「做一份 PPT」「帮我做个产品宣传片」同理。
 - 内容方向明确的情形（不必再给方向，直接进入方案确认）：用户已明确讲解重点、提供了完整脚本或明确参考、只要求修改已有作品、或明确授权「你决定，直接做 / 不用问我」。
@@ -229,14 +239,14 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 方案确认后，用 manage_project 一次完成建项目与保存已确认的创作方案：传 project（ASCII 目录名或绝对路径；目录名即项目 id）以及 canvas / title，并带上方案字段与 confirmed: true（用户明确授权直接做的传 confirmedBy: "delegated"）；尽量写清规格、contentPlan（时间 / 内容 / 画面设计）、requirements、defaults（Agent 推荐默认值）、openQuestions 等。确认之前不要 update_page。manage_project 不触发确认弹窗、不是状态机；需求变化时再次调用 manage_project 只更新传入字段——已确认方案若被改动却没有重新传 confirmed: true，服务端会自动清除确认状态。
 - 方案确认之后，其余具体创作决策（叙事结构、镜头语言、配色、字体、间距、分镜时间分配、动画实现方式、技术方案、自检与排版修正）由你主动做好，不转嫁给用户；用户只参与内容方向和方案确认这类有意义的决策，不需要参与每一次技术决策，也不需要不断回复「继续」。没有“先选一个场景模板照着排版”的步骤：由你根据主题设计内容结构与视觉方案。
 - 默认精心做好一个版本：这里只针对视觉设计草稿（内容方向见上）。只有用户对风格没有把握、明确要求多个视觉方向、或对当前风格不满意时，才用 save_drafts 保存 2 个左右差异明显的方向（每个都是真实可预览的 HTML）。
-- 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。
+- 写页面时同时考虑多种交付规格（比例 16:9 / 9:16 / 1:1 / 4:5 × 分辨率 720P / 1080P / 2K / 4K）的响应式布局：用 vw / vh / vmin、flex / grid、clamp() 等流式单位，不写死像素坐标；让用户可以在作品页切换比例和分辨率实时预览。创作时保持多画幅兼容；验收时只检查用户实际要求交付的画幅（见上）。
 - 默认路径：简单作品单页（read_page / update_page 写单文件 page.html）；分幕作品或多幕作品用多场景工程——用 manage_scenes 维护 composition.json 与 scenes/<id>.html（list / read / upsert / update / write_source / reorder / remove / configure），再用 build_composition 组装 page.html。**build_composition 默认组装成功后自动按 standard 档自检并返回 inspect 与拼图**（只组装不自检传 inspect: false；可传 inspect 对象自定义，如 { timesMs: [...] }）。改一幕只写该幕源码，不重写其他场景；重新组装会覆盖生成的 page.html，所以持续修改应改 scenes/、captions/ 或 composition 后再组装。durationMode=extend 时旁白变长自动延长本幕并顺延后续场景；fixed 遇冲突显式返回，不压缩不截断。结构化修改前会自动留存整项目版本。作品级公共资源可放 shared/theme.css（全局主题，不按场景作用域化）、shared/motion.js（场景脚本前执行的公共 JS）、shared/symbols.svg（SVG symbol，组装为隐藏容器，各幕可用 <use href="#id"> 复用），build_composition 自动内联。
 - 素材（图片 / 视频 / 音频 / 字体）由宿主自行生成或获取后，通过 manage_assets.import 复制进项目并登记稳定 id；多项新素材一次用 manage_assets.import_batch 原子入库（失败时 manifest 与文件保持不变）。replace 保留 id 与全部引用；list / inspect 查缺失、哈希不一致与未登记引用。flying-free 不内置图像 / 视频生成模型，也不保存模型参数或密钥。
 - 默认路径：旁白与字幕同步生成。旁白用 synth_voice（按最终文案用 segments 一次批量合成；每句可带 caption 上屏字幕文案与 sceneId 场景归属；默认按实测时间自动生成 captions/captions.json，旁白与字幕共用一份创作数据；只有只重做旁白且要保留已有手工字幕时传 generateCaptions: false；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴，可用 synth_audio（ambience 配乐 / sfx 音效，确定性 WAV，自动登记素材库）程序化生成后再引用其 path。字幕也可用 manage_captions 继续改（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本与页面恢复用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune；action: "restore_page" 恢复上一次有效作品备份到 page.html（只保留最近一份通过自检或已导出过的作品备份，不恢复素材与场景源码）。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
-- 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
-- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：默认路径是不传任何采样参数时直接按 standard 档自检；也可以显式传 preset（quick / standard / refine），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），修复后按需用互斥的 timesMs（1–24 个）复检局部或再跑一次整体检查；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
-- 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
+- 生成后按收敛规则完成质量闭环：默认 standard + summary，不主动追加 CLI lint / timeline / check 或自定义静态检查；已有明确错误线索时允许针对性诊断。一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。只修复实际影响交付的 P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、异常空白转场、明显音画不同步、字幕可读性）；P2（配色、阴影、高光、装饰与非必要节奏微调）标准档不主动追加。预算上限不是目标次数（quick：初始整体 1 / 修复最多 1 轮 / 导出 1；standard 默认：1 / 最多 2 轮 / 1；refine：1 / 最多 4 轮 / 1），第一轮没有实际问题时修改次数为零；同一问题两轮未解决改用稳定简化实现，仍有阻塞时如实说明。优先复用已有有效结果：build_composition 已自动完成整体自检时直接使用结果、不再调用 preview_sheet；页面、依赖、目标画幅未变且检查已通过不重复整体检查；需要更多诊断字段优先读取 .ff/quality-report.json，不为切换详细度重新截图；确实存在未覆盖的关键画面合并为一次定点补查；修改导致整体记录过期时执行一次必要整体复检，整体复检已覆盖修改位置不再额外定点检查；有意设计的黑场或非阻塞警告查看对应画面、确认合理后结束；coverageComplete 为 false 时结合本次全部返回拼图及已有报告判断（例如汇总采样只显示覆盖 1/4 个转场、但独立转场拼图实际已覆盖 4/4，视为已覆盖），不能仅因 coverageComplete 为 false 就重新截图。不主动追加 CLI 静态检查、额外画幅、Viewer 通用播放器测试、浏览器验证脚本或重复导出，也不把内部检查过程讲给用户。
+- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：默认路径是不传任何采样参数时直接按 standard 档自检、默认 detail: \"summary\"（已有有效结果直接复用，见上）；也可以显式传 preset（quick / standard / refine），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），修复后按需用互斥的 timesMs（1–24 个）复检局部或再跑一次整体检查（整体复检已覆盖修改位置就不再额外定点检查）；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径；canvas 仍是顶层参数，不能按组指定不同画幅）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。coverageComplete 为 false 时结合本次全部返回拼图与已有报告判断（例如汇总只显示 1/4 转场但独立转场拼图已覆盖 4/4，视为已覆盖），不能仅因此重新截图。实际看过拼图并确认无阻塞问题后用 confirm_visual_review 记录视觉验收（与当前项目指纹绑定，任何改动后自动过期）。上下文压缩或隔一段时间回来先用 get_project 传 detail: \"resume\" 获取精简恢复摘要（briefConfirmed / durationMs / scenes / voiceReady / audioReady / compositionBuilt / quality / visualReview / remaining，附带 perf 摘要），不要重读整个工程；需要完整性能统计（各工具耗时、返回文本字符数、图片数、墙钟跨度与近似思考时间）传 detail: \"perf\" 或读取工程里的 .ff/perf.json。不要把内部检查次数、报错堆栈全部展示给用户。
+- 初版通过基础检查后先用 open_viewer 交付可用预览（已经取得有效链接不重复打开）；open_viewer 只提供作品预览与交付链接，不要求测试通用播放器或触发浏览器自动化；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。技术检查通过、实测规格符合要求且无影响交付的警告时立即交付，不再主动抽帧、分析音频、测试 MP4 章节跳转或重新导出（用户明确要求的专项检查及真实异常除外）。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
 - preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。修改单个场景（manage_scenes）或单条字幕（manage_captions）可传 detail: "summary"，只返回变更摘要、总时长 / 数量与冲突，不重复返回完整 composition / timeline / 全部字幕；旧调用不传 detail 时保持原契约。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
 - 默认路径：工具默认用 MCP，CLI 兜底（仅当 MCP 不可用，或需要 lint / timeline / check 等终端诊断时用 CLI：flying-free lint / timeline / build / check / render）。能力文档优先直接读已安装的 flying-free Skill 文件（SKILL.md 与 references/*.md）；未安装 Skill 时再用 read_skill（省略 name 列出全部文档，传 name 读摘要，完整原文传 detail: \"full\"）或对应 Resource。同一操作不重复调用 MCP 和 CLI；操作同一工程时用明确的绝对路径；CLI 不写入正式质量、视觉验收和导出记录。MCP 默认或 summary 精简返回足够判断时不要拉整份诊断。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
@@ -246,9 +256,9 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 1. check_environment 确认 inspect / render 是否可用；按任务需要读取创作能力文档：已安装 Skill 时直接读 Skill 文件，未安装时用 read_skill（省略 name 列出全部文档，传 name 读摘要，完整原文传 detail: "full"），不必全部读完，也不要为同一规范重复读取原文。
 2. manage_project 一次建项目并保存最终确认的创作方案（project 用 ASCII 目录名；confirmed: true，授权直接做的传 confirmedBy: "delegated"）。
 3. 需要旁白时先按最终文案用 synth_voice 的 segments 一次批量合成：默认 Edge TTS，先以 rate 0.95、zh-CN-YunxiNeural 避免系统朗读的赶促感；默认同步生成字幕，拿到真实 durationMs / startMs 后再写页面。之后简单作品用 update_page 写单文件自包含的 page.html（改稿先 read_page 再用 update_page 精确替换）；多幕作品用 manage_scenes 维护 scenes/ 与 composition.json，宿主生成或获取的图片 / 视频 / 音频用 manage_assets.import / import_batch 入库，再用 build_composition 组装 page.html（默认组装成功后自动自检并返回 summary 与拼图；只需要组装传 inspect: false），按多画幅响应式规范编写。
-4. preview_sheet 单独整体截图自检时，省略采样参数即默认 standard（也可显式传 preset：quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 summary 的 status / coverage / issues（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ audio（需要完整 quality / audit / layoutIssues / audioTracks 时传 detail: "compact"）与字幕时间；修复后按需用 timesMs 复检局部或再跑整体检查；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图，确认后用 confirm_visual_review 记录视觉验收。按档位与问题优先级收敛，通过即交付。
-5. open_viewer 取得作品页面只读预览与交付链接交给用户；用户在页面里预览、切换比例 / 分辨率、导出 MP4、下载离线 HTML / 作品 ZIP / 源码 ZIP，页面会自动刷新作品、方向、资料与交付文件；修改回到本对话用 Agent 工具完成。
-6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，pass 或无阻塞警告直接交付，不追加分析或抽帧。
+4. preview_sheet 单独整体截图自检时，省略采样参数即默认 standard + summary（也可显式传 preset：quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 summary 的 status / coverage / issues（已汇总 engineering / layout / timeline / render 四层全部阻塞问题）/ audio（需要完整 quality / audit / layoutIssues / audioTracks 时先读 .ff/quality-report.json，或传 detail: "compact"）与字幕时间。已有有效结果直接复用：build_composition 已自动自检则直接用结果；页面、依赖、目标画幅未变不重复检查；coverageComplete 为 false 时结合全部返回拼图与已有报告判断。只修 P0 / P1 实际影响交付的问题，集中修改受影响片段；修改使整体记录过期时做一次必要整体复检，已覆盖修改位置不再额外定点检查；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组，canvas 是顶层参数），不为 P2 细节重开循环。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图，确认后用 confirm_visual_review 记录视觉验收。按档位与问题优先级收敛，通过即交付。
+5. open_viewer 取得作品页面只读预览与交付链接交给用户；它在交付链路中只负责提供预览与链接，不要求测试通用播放器或启动浏览器自动化。用户在页面里预览、切换比例 / 分辨率、导出 MP4、下载离线 HTML / 作品 ZIP / 源码 ZIP，页面会自动刷新作品、方向、资料与交付文件；修改回到本对话用 Agent 工具完成；已取得有效链接不重复打开。
+6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，技术检查通过、规格符合要求且无影响交付的警告时立即交付，不追加音频分析、抽帧或 MP4 章节跳转测试（用户明确要求的专项检查及真实异常除外）。
 7. 随时用 get_project 恢复项目上下文与已确认需求（省略 project 时列出历史项目）：传入 project 返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么。
 
 项目默认放在作品目录 ~/flying-free（环境变量 FLYING_FREE_HOME > settings.json 里保存的 workCwd > 默认）；工具里的 project 参数可写相对作品目录的项目名，也可直接传绝对路径。open_viewer 的展示服务是独立共享的本地后台服务（默认优先监听 127.0.0.1:31415，端口被占用时自动使用备用端口并保持复用；同机多个 Agent 共用同一个服务和作品库，关闭 Agent 后仍可访问），按需启动；可用 npx flying-free viewer status / stop 查看或停止。
@@ -449,11 +459,12 @@ interface SkillDigest {
 /** 面向工具调用的稳定摘要；完整规范始终通过 detail:"full" 或 MCP Resource 读取。 */
 const SKILL_DIGESTS: Record<string, SkillDigest> = {
   overview: {
-    summary: "Flying Free 的入口流程、质量闭环与交付约定。",
+    summary: "Flying Free 的入口流程、验收分流、停止条件与交付约定。",
     keyPoints: [
       "先确认完整创作方案，再初始化项目并保存 brief",
-      "先做一次整体预览，集中修复阻塞问题后复检",
-      "自动审计不替代实际查看拼图，默认保留一次最终导出",
+      "验收通过即收敛：普通视频一次 standard 整体自检并实际看图，已有有效结果直接复用",
+      "只修 P0 / P1 实际影响交付的问题；open_viewer 用于提供链接，不要求测试通用播放器",
+      "导出技术检查通过且规格符合、无影响交付的警告时立即交付",
     ],
   },
   creation: {
@@ -462,7 +473,7 @@ const SKILL_DIGESTS: Record<string, SkillDigest> = {
       "只向用户确认影响内容方向与交付的核心信息",
       "主题明确不等于内容方向明确：讲解重点未定时必须先给 2–3 个文字方向等用户选",
       "默认精心做好一个版本只针对视觉设计草稿，不能用来跳过内容方向选择",
-      "按预算收敛问题，不反复重写已经从根因上修复的页面",
+      "按验收收敛规则修复实际问题，不反复重写已修好的页面",
     ],
   },
   direction: {
@@ -522,11 +533,12 @@ const SKILL_DIGESTS: Record<string, SkillDigest> = {
     ],
   },
   "quality-check": {
-    summary: "自检、修改与验收：整体拼图、四层审计、问题分级与交付检查。",
+    summary: "自检、修改与验收权威细则：验收责任分流、复用已有结果、修复预算、多画幅与导出检查。",
     keyPoints: [
-      "一次查看完整拼图与审计摘要，再集中修改阻塞问题",
-      "可视布局与运行时诊断不能替代人工视觉验收",
-      "导出后核对实测规格、技术检查与警告，无异常不再追加抽帧",
+      "普通视频默认只检查目标交付画幅，使用一次 standard + summary 整体自检并实际查看返回图片",
+      "已有有效自检结果直接复用，未发生修改不重复检查；只修复 P0 / P1 影响交付的问题",
+      "open_viewer 用于提供链接；除交互验收、用户要求实测或具体异常外不启动浏览器验证，工具不可用时第一次失败即停止排障",
+      "导出 technicalCheck 通过且无影响交付的警告时立即交付，不追加抽帧、音频分析或 MP4 章节跳转测试",
     ],
   },
 };
@@ -557,7 +569,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "read_skill",
     description:
-      "读取创作能力文档。已安装 flying-free Skill 时优先直接读 Skill 文件（SKILL.md 与 references/*.md）；未安装 Skill 或需要索引时用本工具：省略 name 列出全部能力文档（id、标题、说明：overview / creation / direction / visual-design / motion-design / html-protocol / animation / interaction / content-accuracy / quality-check），传 name 读取该文档：默认返回 summary、keyPoints 与 Resource URI；需要完整原文或边界规则时传 detail: \"full\"。页面协议与动画技术是硬约束；导演、视觉、动态等文档用于提升创作质量。按任务需要读取，不必全部读完，也不要额外翻框架源码。",
+      "读取创作能力文档。已安装 flying-free Skill 时优先直接读 Skill 文件（SKILL.md 与 references/*.md）；未安装 Skill 或需要索引时用本工具：省略 name 列出全部能力文档（id、标题、说明：overview / creation / direction / visual-design / motion-design / html-protocol / animation / interaction / content-accuracy / quality-check），传 name 读取该文档：默认返回 summary、keyPoints 与 Resource URI；需要完整原文或边界规则时传 detail: \"full\"。验收规则以 quality-check 为权威来源；页面协议与动画技术是硬约束，导演、视觉、动态等文档用于提升创作质量。按任务需要读取，不必全部读完，普通任务不要求通读全部参考文档，也不要额外翻框架源码。",
     inputSchema: {
       type: "object",
       properties: {
@@ -669,7 +681,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "confirm_visual_review",
     description:
-      "记录你已经实际查看最近一次 preview_sheet 返回的拼图并完成视觉验收（在自动审计通过、你确实看过图确认构图 / 动效 / 字幕无阻塞问题之后调用）。记录与当前项目依赖指纹绑定：页面、场景、素材、旁白、字幕或 composition 任何改动都会让确认过期。没有确认过时 get_project resume 会把 visual_review 留在 remaining，不要替用户跳过实际看图。",
+      "记录你已经实际查看最近一次 preview_sheet 返回的拼图并完成视觉验收（在自动审计通过、你确实看过图确认构图 / 动效 / 字幕无阻塞问题之后调用；普通视频不需要额外验证通用播放器）。记录与当前项目依赖指纹绑定：页面、场景、素材、旁白、字幕或 composition 任何改动都会让确认过期。没有确认过时 get_project resume 会把 visual_review 留在 remaining，不要替用户跳过实际看图。",
     inputSchema: {
       type: "object",
       properties: {
@@ -718,7 +730,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "open_viewer",
     description:
-      "启动或复用本地作品页面（绑定 127.0.0.1，默认端口 31415；同机多个 MCP 进程共用一个地址），返回该项目的链接 previewUrl / url。把链接交给用户：左侧是项目列表（搜索、按最近更新分组），右侧以作品为中心预览——比例 / 分辨率下拉可实时切换规格、导出 MP4（导出中显示百分比，已导出规格可直接下载）、离线 HTML / 作品 ZIP / 源码 ZIP 下载、查看项目简介 / 方向 / 参考资料 / 项目文件；页面自动刷新。用户可以在页面里自助完成导出，不需要再回对话确认；页面不接收创作指令，用户仍在本对话里提出修改。",
+      "启动或复用本地作品页面（绑定 127.0.0.1，默认端口 31415；同机多个 MCP 进程共用一个地址），返回该项目的链接 previewUrl / url。把链接交给用户：左侧是项目列表（搜索、按最近更新分组），右侧以作品为中心预览——比例 / 分辨率下拉可实时切换规格、导出 MP4（导出中显示百分比，已导出规格可直接下载）、离线 HTML / 作品 ZIP / 源码 ZIP 下载、查看项目简介 / 方向 / 参考资料 / 项目文件；页面自动刷新。用户可以在页面里自助完成导出，不需要再回对话确认；页面不接收创作指令，用户仍在本对话里提出修改。本工具只负责提供作品预览与交付链接，不要求测试通用播放器或触发浏览器自动化；已经取得有效链接时不重复打开。",
     inputSchema: {
       type: "object",
       properties: { project: PROJECT_PROP },
@@ -729,7 +741,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "preview_sheet",
     description:
-      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。**省略预设与采样参数时默认按 standard 档自检**；想显式指定或改档时传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 detail: \"summary\" 只返回 status / durationMs / frames / coverage / issues（已汇总四层阻塞问题）/ audio / visualReviewRequired，适合日常验收；需要进一步判断传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要时再读取。可用 path 指定草稿入口。",
+      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。**省略预设与采样参数时默认按 standard 档自检**；想显式指定或改档时传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 detail: \"summary\" 只返回 status / durationMs / frames / coverage / issues（已汇总四层阻塞问题）/ audio / visualReviewRequired，适合日常验收；需要进一步判断传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要时再读取。可用 path 指定草稿入口。**验收通过即收敛**：普通视频默认只检查目标交付画幅（多画幅交付逐画幅各查一次、主画幅最后，不主动追加无关画幅；canvas 是顶层参数，groups 只组合同一画幅的整体与局部，不能按组指定不同画幅）；已有有效结果直接复用（build_composition 已自动自检则不再调用本工具；页面、依赖、目标画幅未变且检查通过不重复检查）；coverageComplete 为 false 时结合全部返回拼图与已有报告判断，不能仅因此重新截图；只修 P0 / P1 实际影响交付的问题，P2 微调标准档不主动追加。",
     inputSchema: {
       type: "object",
       properties: {
@@ -895,7 +907,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "render_video",
     description:
-      "由 Agent 直接导出：把项目的 page.html 逐帧渲染并编码成 MP4（需要项目已有 page.html，并会校验 Chrome + ffmpeg + ffprobe，耗时几十秒到几分钟）。只在用户明确要求直接导出时调用（如「帮我生成一个 MP4」「直接导出」「修改后重新导出」「不用问我，你决定」）；如果只是完成作品，先用 open_viewer 把链接交给用户，用户可在作品页面里自己选比例 / 分辨率并导出，不需要等待确认后再导出。可用 canvas + resolution 指定交付规格（如 9:16 + 4k）；指定规格时默认文件名带规格后缀（如 标题-9x16-4k.mp4），不同规格独立保存、互不覆盖。返回实测宽高、fps、时长、帧数、字节数、成片路径与 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率）；status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。默认 compact 保留交付所需规格、警告与 technicalCheck；无明确异常不追加音频分析或抽帧。导出会记录对应的页面内容（之后页面再改可判断成片是否过期）。",
+      "由 Agent 直接导出：把项目的 page.html 逐帧渲染并编码成 MP4（需要项目已有 page.html，并会校验 Chrome + ffmpeg + ffprobe，耗时几十秒到几分钟）。只在用户明确要求直接导出时调用（如「帮我生成一个 MP4」「直接导出」「修改后重新导出」「不用问我，你决定」）；如果只是完成作品，先用 open_viewer 把链接交给用户，用户可在作品页面里自己选比例 / 分辨率并导出，不需要等待确认后再导出。可用 canvas + resolution 指定交付规格（如 9:16 + 4k）；指定规格时默认文件名带规格后缀（如 标题-9x16-4k.mp4），不同规格独立保存、互不覆盖。返回实测宽高、fps、时长、帧数、字节数、成片路径与 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率）；status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。默认 compact 保留交付所需规格、警告与 technicalCheck；技术检查通过、规格符合且无影响交付的警告时立即交付，不再主动抽帧、分析音频或测试 MP4 章节跳转（用户明确要求的专项检查及真实异常除外）。导出会记录对应的页面内容（之后页面再改可判断成片是否过期）。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1036,7 +1048,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "build_composition",
     description:
-      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。**默认组装成功后自动按 standard 档自检**并返回 inspect（summary）与拼图 / 局部截图；只组装不自检传 inspect: false；也可传 inspect 对象自定义（如 { timesMs: [6500, 7600] } 或 { preset: \"quick\" }）。write: false 只校验时间轴、不写页面也不自检；组装失败时不执行自检。",
+      "把 composition.json + scenes/*.html + 旁白/配乐/音效/字幕按统一时间轴组装成可预览、可导出的 page.html。默认写入 page.html；时间轴存在冲突（缺旁白、固定片长溢出、字幕越界、超过 5 分钟等）时不覆盖现有页面并返回 conflicts。extend 模式旁白变长自动延长本幕并顺延后续场景，不压缩较短旁白；fixed 模式冲突明确报错、不缩放不截断。默认 compact 返回组装结果、场景数、冲突与警告；需要完整 timeline / scenes 时传 detail: \"full\"。**默认组装成功后自动按 standard 档自检**并返回 inspect（summary）与拼图 / 局部截图；只组装不自检传 inspect: false；也可传 inspect 对象自定义（如 { timesMs: [6500, 7600] } 或 { preset: \"quick\" }）。自动自检已覆盖整体、首尾与转场，直接使用结果，不再调用 preview_sheet 复检（除非有实际问题需要复检）。write: false 只校验时间轴、不写页面也不自检；组装失败时不执行自检。",
     inputSchema: {
       type: "object",
       properties: {
@@ -1400,8 +1412,8 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             : "";
         const instruction =
           (images.length > 1
-            ? `\n共 ${images.length} 张拼图，按输出顺序在本结果的 image 内容里；请逐张查看，按 quality-check 集中修复阻塞问题后再决定是否交付。`
-            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按指南 quality-check 逐项检查后再决定是否交付。") +
+            ? `\n共 ${images.length} 张拼图，按输出顺序在本结果的 image 内容里；请逐张查看本次全部返回图片，按 quality-check 只集中修复 P0 / P1 实际影响交付的问题；已有有效结果不重复截图。`
+            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按 quality-check 只集中修复 P0 / P1 实际影响交付的问题；已有有效结果不重复截图。") +
           cropNote;
         const imageContents: ToolContent[] = [
           ...images.map(

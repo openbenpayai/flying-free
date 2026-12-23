@@ -64,7 +64,7 @@
 - SVG 用 `viewBox` + `preserveAspectRatio` 或按 `innerWidth / innerHeight` 计算并随 `resize` 重算，不缓存一次视口尺寸。
 - 一屏一个结论；长文案换行 / 缩写 / 拆幕，不靠缩小字号硬塞。
 - `meta.width/height` 只是设计基准与回退，不要据此固定 `body { width: 1920px }`。
-- 除主画幅外至少自检一种比例：`preview_sheet({ project, canvas: "9:16" })`（CLI `inspect --canvas 9:16`），或用 `groups` 同轮检查。
+- 画幅验收规则：创作时保持多画幅响应式能力，验收时只检查用户实际要求交付的画幅。单画幅交付只检查该画幅；多画幅交付每个目标画幅分别检查一次、主画幅最后检查；不主动追加竖屏、方形等无关检查。`canvas` 是 `preview_sheet` / `inspect` 的顶层参数，`groups` 只组合同一画幅的整体与局部，不能按组指定不同画幅。
 
 ## 时长
 
