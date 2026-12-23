@@ -21,7 +21,7 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInside } from "../shared/path-guard.ts";
-import { atomicWriteFile } from "../shared/fs.ts";
+import { atomicWriteFile, atomicWriteJson } from "../shared/fs.ts";
 import { loadGuides, type Guide, type GuideIndex } from "../skills/index.ts";
 import {
   doctorCommand,
@@ -117,6 +117,7 @@ import {
   saveBrief,
   saveDrafts,
 } from "./state.ts";
+import { QUALITY_REPORT_FILE, summarizeInspect } from "./summary.ts";
 
 /* ───────── JSON-RPC / MCP 类型 ───────── */
 
@@ -228,7 +229,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
 - preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。不要把内部检查次数、报错堆栈全部展示给用户。
 - 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
-- MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
+- preview_sheet 默认 detail: "summary"，只返回 status / durationMs / frames / coverage / issues（汇总四层阻塞问题）/ audio / visualReviewRequired；需要更多字段传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要分析时再读。其他 MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
 - 用户要改已有作品时直接 read_page → edit_page 修改并重新 preview_sheet，不需要重新确认需求或方向（除非核心需求发生变化）。多场景作品用 manage_scenes.read → write_source / update 只改受影响的幕 → build_composition → preview_sheet；字幕用 manage_captions 改后重新组装。覆盖已通过自检或已导出的 page.html 前会自动保留一份上次有效作品备份（只留最近一份，中间修改不备份）；如果改坏了或用户说想回到上一版，用 restore_page 恢复后重新 preview_sheet；需要回退整个工程时用 manage_versions.restore 恢复整版后再复检。
 
@@ -406,6 +407,22 @@ const detailOf = (args: Record<string, unknown>): ToolDetail => {
   if (value === undefined) return "compact";
   if (value === "compact" || value === "full") return value;
   throw invalidArgs("detail 可选 compact / full");
+};
+
+const INSPECT_DETAIL_PROP = {
+  type: "string",
+  enum: ["summary", "compact", "full"],
+  description:
+    '返回详细度：默认 summary（只回状态、覆盖、问题清单与音频计数，适合日常验收）；需要进一步判断传 compact；完整诊断传 full。完整报告始终保留在工程目录 .ff/quality-report.json',
+} as const;
+
+type InspectDetail = "summary" | "compact" | "full";
+
+const inspectDetailOf = (args: Record<string, unknown>): InspectDetail => {
+  const value = optionalString(args, "detail");
+  if (value === undefined) return "summary";
+  if (value === "summary" || value === "compact" || value === "full") return value;
+  throw invalidArgs("detail 可选 summary / compact / full");
 };
 
 interface SkillDigest {
@@ -727,7 +744,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "preview_sheet",
     description:
-      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 compact 保留验收所需字段，完整诊断传 detail: \"full\"。可用 path 指定草稿入口。",
+      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 detail: \"summary\" 只返回 status / durationMs / frames / coverage / issues（已汇总四层阻塞问题）/ audio / visualReviewRequired，适合日常验收；需要进一步判断传 compact，完整诊断传 full。完整报告始终写到 .ff/quality-report.json，需要时再读取。可用 path 指定草稿入口。",
     inputSchema: {
       type: "object",
       properties: {
@@ -793,7 +810,7 @@ export const TOOLS: readonly ToolDefinition[] = [
             additionalProperties: false,
           },
         },
-        detail: DETAIL_PROP,
+        detail: INSPECT_DETAIL_PROP,
       },
       required: ["project"],
       additionalProperties: false,
@@ -1865,7 +1882,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
 
       case "preview_sheet": {
         const project = requireString(args, "project");
-        const detail = detailOf(args);
+        const detail = inspectDetailOf(args);
         const presetValue = optionalString(args, "preset");
         let preset: SheetPreset | undefined;
         if (presetValue !== undefined) {
@@ -1954,6 +1971,12 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           (groups === undefined || groups.some((group) => group.timesMs === undefined)) &&
           include?.overview !== false;
         if (hasOverall) {
+          // 完整报告留在工程目录，供需要时再读；Agent 日常只看 summary / compact
+          await atomicWriteJson(join(projectDir, QUALITY_REPORT_FILE), {
+            version: 1,
+            checkedAt: Date.now(),
+            ...result,
+          }).catch(() => undefined);
           await recordQualityCheck(projectDir, result.entry, {
             pageErrors: result.pageErrors,
             blockedRequests: result.blockedRequests,
@@ -2014,7 +2037,8 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 image: withImage(images[0]?.length ?? result.bytes),
                 ...(previewUrl === undefined ? {} : { previewUrl }),
               }
-            : {
+            : detail === "compact"
+              ? {
                 success: result.success,
                 project: result.project,
                 dir: result.dir,
@@ -2049,7 +2073,10 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
                 image: withImage(images[0]?.length ?? result.bytes),
                 ...(previewUrl === undefined ? {} : { previewUrl }),
-              };
+              }
+              : summarizeInspect(result, {
+                  ...(reportedIssues === undefined ? {} : { reportedIssues }),
+                });
         const cropNote =
           describedCrops.length > 0
             ? `\n另有 ${describedCrops.length} 张问题处原分辨率局部截图，接在拼图之后；issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图。`

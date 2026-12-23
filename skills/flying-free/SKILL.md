@@ -135,7 +135,7 @@ open_viewer 交付 → 按需导出 MP4
 3. 都没有 → 提示用户安装配置。
 4. **不要对同一个操作重复调用 MCP 和 CLI。**
 
-工具默认返回 compact，只保留执行与验收所需字段；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`。`read_skill` 默认返回摘要与关键点，完整原文传 `detail: "full"` 或读 Resource。
+`preview_sheet` 默认 `detail: "summary"`，只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`；需要更多字段传 `detail: "compact"`。其他工具默认返回 compact，只保留执行与验收所需字段；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`。完整自检报告始终保存在工程目录 `.ff/quality-report.json`，需要再读。`read_skill` 默认返回摘要与关键点，完整原文传 `detail: "full"` 或读 Resource。
 
 **恢复进度**：`get_project_state` 返回已确认方案（`brief`）、产物（`page` / `video` / `drafts`）、自检状态（`quality`：`checked` / `errors` / `stale` / `audit`）、`composition` 与 `timeline`、素材与版本摘要、`previewUrl`。先看 `brief` 再对照产物与 `quality` 决定下一步。
 

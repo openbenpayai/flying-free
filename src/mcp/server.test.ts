@@ -819,7 +819,7 @@ test("preview_sheet：直接返回图片、写 preview.jpg，并把自检结果�
   await callTool(server, "create_project", { dir: "demo" });
   await callTool(server, "write_page", { project: "demo", content: "<html><body>demo</body></html>" });
 
-  const result = await callTool(server, "preview_sheet", { project: "demo", frames: 2 });
+  const result = await callTool(server, "preview_sheet", { project: "demo", frames: 2, detail: "compact" });
   assert.equal(result.isError, undefined);
   assert.equal(result.content.length, 2);
   const image = result.content[1];
@@ -874,6 +874,89 @@ test("preview_sheet：直接返回图片、写 preview.jpg，并把自检结果�
   // 参数校验：帧数越界由命令层拒绝并作为工具错误返回
   const tooMany = await callTool(server, "preview_sheet", { project: "demo", frames: 99 });
   assert.equal(tooMany.isError, true);
+});
+
+test("preview_sheet：默认 summary 精简返回，汇总四层问题并把完整报告留在工程目录", async () => {
+  const cwd = await tempDir("ff-mcp-summary-inspect-");
+  const spyInspect: typeof inspectCommand = async (options) =>
+    inspectCommand({
+      ...options,
+      runSheet: async () =>
+        fakeSheet({
+          layoutIssues: [
+            {
+              code: "clipped_text",
+              timeMs: 1200,
+              selector: ".title",
+              text: "被截断的标题",
+              rect: { left: 10, top: 10, right: 100, bottom: 50, width: 90, height: 40 },
+            },
+          ],
+        }),
+    });
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "summary-check" });
+  await callTool(server, "write_page", { project: "summary-check", content: "<!doctype html><h1>摘要</h1>" });
+
+  const result = await callTool(server, "preview_sheet", { project: "summary-check", frames: 2 });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.content.length, 2, "精简返回仍要有拼图图片");
+  const text = textOf(result);
+  const summary = JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) as {
+    status: string;
+    durationMs: number;
+    frames: number;
+    coverageComplete: boolean;
+    issues: Array<{ type: string; severity: string; layer: string; selector?: string; timeMs?: number; scene?: string }>;
+    audio: { tracks: number; missing: number };
+    visualReviewRequired: boolean;
+    report: string;
+    quality?: unknown;
+    audit?: unknown;
+    layoutIssues?: unknown;
+    output?: unknown;
+  };
+  assert.equal(summary.status, "needs_fix");
+  assert.equal(summary.durationMs, 5000);
+  assert.equal(summary.frames, 2);
+  assert.equal(summary.coverageComplete, true);
+  assert.equal(summary.visualReviewRequired, true);
+  assert.equal(summary.report, ".ff/quality-report.json");
+  assert.deepEqual(summary.audio, { tracks: 0, missing: 0 });
+  assert.equal(summary.quality, undefined, "summary 不带完整四层报告");
+  assert.equal(summary.audit, undefined);
+  assert.equal(summary.layoutIssues, undefined);
+  assert.equal(summary.output, undefined);
+  const clipped = summary.issues.find((issue) => issue.type === "clipped_text");
+  assert.ok(clipped, "summary 必须汇总布局层的阻塞问题");
+  assert.equal(clipped.layer, "layout");
+  assert.equal(clipped.severity, "P0");
+  assert.equal(clipped.selector, ".title");
+  assert.equal(clipped.timeMs, 1200);
+
+  const report = JSON.parse(await readFile(join(cwd, "summary-check", ".ff", "quality-report.json"), "utf8")) as {
+    version: number;
+    entry: string;
+    quality: { version: number; issues: Array<{ code: string }>; layers: Record<string, unknown> };
+  };
+  assert.equal(report.version, 1);
+  assert.equal(report.entry, "page.html");
+  assert.equal(report.quality.version, 1);
+  assert.ok(report.quality.issues.some((issue) => issue.code === "clipped_text"));
+  assert.ok(report.quality.layers.layout);
+
+  // 需要看 compact 字段时可显式传 compact
+  const compact = await callTool(server, "preview_sheet", { project: "summary-check", frames: 2, detail: "compact" });
+  const compactMeta = JSON.parse(textOf(compact).slice(0, textOf(compact).lastIndexOf("\n}") + 2)) as {
+    quality?: { overall?: string };
+    layoutIssues?: unknown[];
+  };
+  assert.ok(compactMeta.quality);
+  assert.ok(compactMeta.layoutIssues && compactMeta.layoutIssues.length > 0);
 });
 
 test("preview_sheet：path 参数用于草稿页自检，传给 inspectCommand 作为入口", async () => {
@@ -972,7 +1055,7 @@ test("preview_sheet：scenes 整体采样透传到命令层，刷新四层质量
   await callTool(server, "create_project", { dir: "scenes-check" });
   await callTool(server, "write_page", { project: "scenes-check", content: "<!doctype html><h1>demo</h1>" });
 
-  const result = await callTool(server, "preview_sheet", { project: "scenes-check", sampling: "scenes" });
+  const result = await callTool(server, "preview_sheet", { project: "scenes-check", sampling: "scenes", detail: "compact" });
   assert.equal(result.isError, undefined);
   assert.equal(receivedSampling, "scenes");
   assert.equal(receivedFrames, undefined);
@@ -1023,6 +1106,7 @@ test("preview_sheet groups：一次运行覆盖整体与局部，分别返回图
       { name: "overview", frames: 2, output: "shots/overview.jpg" },
       { name: "transition", timesMs: [400, 500], output: "shots/transition.jpg" },
     ],
+    detail: "compact",
   });
   assert.equal(result.isError, undefined);
   assert.equal(sheetCalls, 1, "作品页只打开一次，所有分组共享时间点");
@@ -1088,7 +1172,7 @@ test("preview_sheet：问题处局部截图作为独立 image 内容返回，并
   await callTool(server, "create_project", { dir: "crop-check" });
   await callTool(server, "write_page", { project: "crop-check", content: "<!doctype html><h1>局部截图</h1>" });
 
-  const result = await callTool(server, "preview_sheet", { project: "crop-check", preset: "refine" });
+  const result = await callTool(server, "preview_sheet", { project: "crop-check", preset: "refine", detail: "compact" });
   assert.equal(result.isError, undefined);
   const images = result.content.filter((item) => item.type === "image");
   assert.equal(images.length, 2, "1 张拼图 + 1 张问题处局部截图，都要交给模型看");
