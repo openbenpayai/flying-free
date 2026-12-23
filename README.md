@@ -187,6 +187,8 @@ npx -y flying-free preview ./demo
 | `npx -y flying-free inspect ./demo --times-ms 1400,1500,1600 --json` | 定点复看 1–24 个毫秒时刻，与 `--frames` 互斥 |
 | `npx -y flying-free inspect ./demo --sampling scenes --json` | 每幕取代表画面；改成 `transitions` 取转场前后。两者都要求 `window.__ff.scenes`，不能与 `--frames` 或 `--times-ms` 混用。 |
 | `npx -y flying-free voice ./demo --id intro --text "观察圆的位置变化。" --json` | 合成一句旁白，不会自动修改页面 |
+| `npx -y flying-free viewer status --json` | 查看共享 Viewer 后台服务状态（PID / 端口 / 版本 / 项目数 / 导出数） |
+| `npx -y flying-free viewer stop --json` | 停止共享 Viewer 后台服务；有导出进行中时拒绝，保留项目注册表、历史端口和访问 key |
 
 用 `npx -y flying-free <子命令> --help` 查看参数。CLI 的 `inspect` 和 `render` 支持 `--json` 返回检查结果，但不会像 MCP 工具那样写入 `.ff/quality.json` 和 `.ff/export.json`。`mcp` 使用 stdio 传输 JSON-RPC 消息，不是普通的 `--json` 命令。新增的 `lint` / `timeline` / `build` / `check` 默认返回摘要（支持 `--detail summary|full`），有阻塞问题时退出码非零，普通警告不阻塞；`--json` 保证 stdout 只输出一份 JSON。
 
@@ -196,7 +198,7 @@ npx -y flying-free preview ./demo
 
 - **MCP**：`project` 可传绝对路径或相对作品根目录的项目名。根目录依次取 `FLYING_FREE_HOME`、`~/.flying-free/settings.json` 中的 `workCwd`、默认 `~/flying-free/`。旧配置里的 `workCwd` 若等于用户主目录，视为未设置。
 - **CLI**：相对路径从终端当前目录解析，不跟随 `FLYING_FREE_HOME`。`init` 必须指定目录，`lint`、`timeline`、`build`、`check`、`inspect`、`render`、`voice`、`preview` 省略目录时使用当前目录。入口文件和输出文件使用项目内相对路径。
-- **Viewer**：默认监听 `127.0.0.1:31415`，多个 MCP 进程可复用同一服务。端口和访问密钥保存在 `~/.flying-free/viewer.json`。作品链接用于本机预览，跨设备分享请下载交付文件。
+- **Viewer**：独立的本地共享后台服务（Viewer Daemon），默认优先监听 `127.0.0.1:31415`，被占用时自动回退到历史备用端口或系统分配端口。首次 `open_viewer` 按需启动，之后所有 Agent 进程与所有项目共用一个服务、一个作品库；关闭 Agent 后 Viewer 仍可访问。页面访问 key 与最近端口保存在 `~/.flying-free/viewer.json`；服务身份、PID、管理凭证、项目注册表与轮转日志保存在 `~/.flying-free/viewer-runtime/`（`runtime.json`、`runtime.lock`、`projects.json`、`viewer.log`，敏感文件权限 0600）。默认作品根目录下的项目自动发现；其他位置的项目仅在 `open_viewer` 后登记，保留原始位置不复制不迁移；同名项目用 `目录名-短路径摘要` 区分，侧栏仍显示真实标题并提示来源目录。用 `npx -y flying-free viewer status [--json]` 查看、`viewer stop [--json]` 停止（有 Viewer 导出进行中时拒绝）。作品链接用于本机预览，跨设备分享请下载交付文件。
 
 项目目录名即项目 ID：以英文字母或数字开头，只含英文字母、数字、`.`、`_`、`-`，最长 64 个字符。标题可以用中文。若要在 CLI 中操作 MCP 默认目录下的作品，可运行 `npx -y flying-free inspect ~/flying-free/demo --json`。
 

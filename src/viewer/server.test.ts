@@ -338,7 +338,7 @@ test("展示服务只读边界：隐藏文件与越界拒绝、非 GET/HEAD 405�
   }
 });
 
-test("共享 Viewer：viewer.json 让第二个进程复用同一地址，宿主退出后自动接管同一端口", async () => {
+test("进程内展示服务：viewer.json 保留访问 key 与端口（0600），重启后沿用同一 key", async () => {
   const cwd = await tempDir("ff-viewer-shared-");
   const projectDir = join(cwd, "demo");
   await mkdir(projectDir, { recursive: true });
@@ -347,7 +347,7 @@ test("共享 Viewer：viewer.json 让第二个进程复用同一地址，宿主�
   const stateDir = await tempDir("ff-viewer-state-");
   const stateFile = join(stateDir, "viewer.json");
 
-  // A 用 0 端口起（测试不抢 31415），实际端口写回 viewer.json
+  // 用 0 端口起（测试不抢 31415），实际端口写回 viewer.json
   const a = createViewerService({ cwd, port: 0, stateFile });
   const openedA = await a.open(projectDir, "demo");
   assert.equal(openedA.reused, false);
@@ -356,25 +356,19 @@ test("共享 Viewer：viewer.json 让第二个进程复用同一地址，宿主�
   assert.equal(saved.port, openedA.port);
   assert.ok(saved.key.length >= 16);
   if (process.platform !== "win32") assert.equal((await stat(stateFile)).mode & 0o777, 0o600);
-
-  // B 用 viewer.json 里的端口 + 同一个 key：命中 EADDRINUSE 后探活复用同一地址
-  const b = createViewerService({ cwd, port: saved.port, stateFile });
-  const openedB = await b.open(projectDir, "demo");
-  assert.equal(openedB.url, openedA.url);
-  assert.equal(openedB.port, openedA.port);
-  assert.equal(openedB.reused, true);
-  const sharedState = await fetch(`${openedB.url}state`);
-  assert.equal(sharedState.status, 200);
-  await sharedState.arrayBuffer();
-
-  // 宿主退出：B 再 open 时能自己接管同一端口 / 同一地址
   await a.close();
-  const reopened = await b.open(projectDir, "demo");
-  assert.equal(reopened.url, openedA.url);
-  assert.equal(reopened.reused, false);
-  const state = (await (await fetch(`${reopened.url}state`)).json()) as StateShape;
-  assert.equal(state.title, "共享演示");
-  await b.close();
+
+  // 新服务沿用 viewer.json 里的 key：预览链接路径中的访问 key 保持不变
+  const b = createViewerService({ cwd, port: 0, stateFile });
+  try {
+    const openedB = await b.open(projectDir, "demo");
+    assert.equal(new URL(openedB.url).pathname, new URL(openedA.url).pathname);
+    const sharedState = await fetch(`${openedB.url}state`);
+    assert.equal(sharedState.status, 200);
+    await sharedState.arrayBuffer();
+  } finally {
+    await b.close();
+  }
 });
 
 test("展示自动刷新：页面修改 / 导出成片后 revision 与内容随之变化，不再生成历史版本", async () => {
@@ -535,9 +529,13 @@ test("导出进度：render_video 期间展示页 state.busy 有百分比与文�
 test("展示服务：cwd 下没有登记的项目目录不允许访问，项目 id 校验挡住穿越", async () => {
   const cwd = await tempDir("ff-viewer-cwd-");
   await mkdir(join(cwd, "not-a-project"), { recursive: true });
+  const projectDir = join(cwd, "demo");
+  await mkdir(projectDir, { recursive: true });
+  await writeFile(join(projectDir, ".project.json"), JSON.stringify({ id: "demo", title: "可访问项目", canvas: "16:9" }));
+  await writeFile(join(projectDir, "page.html"), "<!doctype html><h1>demo</h1>");
   const viewer = ephemeralViewer(cwd);
   try {
-    const opened = await viewer.open(cwd);
+    const opened = await viewer.open(projectDir);
     assert.match(opened.url, /\//);
     // 没有 .project.json / .ff 的目录不算项目
     const state = await fetch(`${opened.url}../not-a-project/state`);
@@ -663,73 +661,6 @@ test("跨 MCP / Viewer 导出互斥：已有项目导出锁时 POST /export 返�
   } finally {
     await lease.finish(null);
     await viewer.close();
-  }
-});
-
-test("共享 Viewer：第二个进程复用同一地址时，POST /export 也能走到托管进程完成导出", async () => {
-  const cwd = await tempDir("ff-viewer-shared-export-");
-  const projectDir = join(cwd, "demo");
-  await mkdir(projectDir, { recursive: true });
-  await writeFile(join(projectDir, ".project.json"), JSON.stringify({ id: "demo", title: "共享导出", canvas: "16:9" }));
-  await writeFile(join(projectDir, "page.html"), "<!doctype html><h1>shared export</h1>");
-  const stateDir = await tempDir("ff-viewer-shared-export-state-");
-  const stateFile = join(stateDir, "viewer.json");
-
-  const runExport = async (options: ExportOptions): Promise<ExportResult> => {
-    options.onProgress?.({ phase: "render", done: 1, total: 1, text: "渲染 1 / 1 帧" });
-    const output = options.output ?? "out.mp4";
-    await writeFile(join(options.projectDir, output), Buffer.from("shared-mp4"));
-    return {
-      mp4: output,
-      width: 1920,
-      height: 1080,
-      fps: 30,
-      durationMs: 5000,
-      totalFrames: 150,
-      bytes: 10,
-      durationSource: "data-duration",
-      warnings: [],
-      elapsedMs: 5,
-      fingerprint: (await calculateProjectFingerprint(options.projectDir)).fingerprint,
-      technicalCheck: passTechnicalCheck(1920, 1080, 30, 5000),
-    };
-  };
-  const a = createViewerService({ cwd, port: 0, stateFile, runExport });
-  let b: ReturnType<typeof createViewerService> | undefined;
-  try {
-    const openedA = await a.open(projectDir, "demo");
-    const saved = JSON.parse(await readFile(stateFile, "utf8")) as { port: number };
-    b = createViewerService({ cwd, port: saved.port, stateFile });
-    const openedB = await b.open(projectDir, "demo");
-    assert.equal(openedB.url, openedA.url);
-    assert.equal(openedB.reused, true);
-
-    const accepted = await fetch(`${openedB.url}export`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ratio: "16:9", resolution: "1080p" }),
-    });
-    assert.equal(accepted.status, 202);
-    const deadline = Date.now() + 3000;
-    let done: { exports: { specKey: string; mp4: string }[]; busy: unknown } | null = null;
-    while (Date.now() < deadline) {
-      const state = (await (await fetch(`${openedB.url}state`)).json()) as {
-        exports: { specKey: string; mp4: string }[];
-        busy: unknown;
-      };
-      if (state.busy === null && state.exports.length > 0) {
-        done = state;
-        break;
-      }
-      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
-    }
-    assert.ok(done, "共享 Viewer 导出完成后 state.exports 应出现该规格");
-    assert.equal(done.exports[0]?.specKey, "16x9-1080p");
-    const file = await readFile(join(projectDir, done.exports[0]?.mp4 ?? ""));
-    assert.equal(file.toString(), "shared-mp4");
-  } finally {
-    await b?.close();
-    await a.close();
   }
 });
 

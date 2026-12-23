@@ -335,6 +335,15 @@ svg {
   text-overflow: ellipsis;
 }
 
+.v-project-source {
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  opacity: 0.82;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .v-project-time {
   flex: none;
   font-size: 11px;

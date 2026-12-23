@@ -119,6 +119,8 @@ export interface ViewerProjectCard {
   canvas: string | null;
   thumbnail: string | null;
   busy: ViewerBusy | null;
+  /** 同名作品并存时的来源目录提示 */
+  sourceDir?: string;
 }
 
 export interface ViewerAppInfo {

@@ -766,4 +766,21 @@ describe("作品空间 Viewer", () => {
     expect(screen.getByText(/在 Agent 对话中让 flying-free 创建一个项目/)).toBeInTheDocument();
     expect(screen.getByText("还没有作品项目", { selector: ".v-rail-empty" })).toBeInTheDocument();
   });
+
+  test("同名项目在侧栏显示来源目录提示", async () => {
+    mountBackend(baseState(), [
+      card({ projectId: "moon-mass", title: "月球质量", sourceDir: "~/flying-free" }),
+      card({
+        projectId: "moon-mass-a7f3c21b",
+        title: "月球质量",
+        sourceDir: "~/WorkBuddy/2026-12-23-17-24-17",
+      }),
+    ]);
+    renderViewer("moon-mass");
+
+    const rail = await screen.findByLabelText("最近项目");
+    expect(await within(rail).findByText("~/flying-free")).toBeInTheDocument();
+    expect(within(rail).getByText("~/WorkBuddy/2026-12-23-17-24-17")).toBeInTheDocument();
+    expect(within(rail).getAllByText("月球质量")).toHaveLength(2);
+  });
 });

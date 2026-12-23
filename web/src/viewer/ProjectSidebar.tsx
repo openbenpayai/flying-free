@@ -84,6 +84,11 @@ export const ProjectSidebar = ({ projects, activeId, sync, onSelect, onRefresh }
               <span className="v-project-body">
                 <span className="v-project-title">{item.title}</span>
                 <span className="v-project-sub">{sub || item.projectId}</span>
+                {item.sourceDir ? (
+                  <span className="v-project-source" title={item.sourceDir}>
+                    {item.sourceDir}
+                  </span>
+                ) : null}
               </span>
               <span className="v-project-time">{relativeTime(item.updatedAt, now)}</span>
               {item.busy ? <i className="v-project-busy" title="导出中" /> : null}

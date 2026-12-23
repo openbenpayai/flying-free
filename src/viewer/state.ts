@@ -160,6 +160,8 @@ export interface ViewerProjectCard {
   /** 侧栏缩略图（项目内相对路径，目前用自检拼图 preview.jpg）；没有为 null */
   thumbnail: string | null;
   busy: ViewerBusy | null;
+  /** 同名作品并存时的来源目录提示（如 `~/WorkBuddy/2026-12-23-17-24-17`） */
+  sourceDir?: string;
 }
 
 const asText = (value: unknown): string | undefined =>
@@ -235,6 +237,8 @@ const draftDurationOrNull = (brief: ViewerBrief | null): number | null =>
 interface SnapshotCache<T> {
   fingerprint: string;
   projectId: string;
+  /** 项目原始名称：外部项目 Viewer ID 带路径摘要，标题 / 元信息缺省回退仍用真实目录名 */
+  fallbackId: string;
   value: T;
 }
 
@@ -418,13 +422,14 @@ const exportsOf = async (
 export const buildViewerState = async (
   projectDir: string,
   projectId = basename(projectDir),
-  options: { busy?: ViewerBusy | null; exportError?: ViewerExportError | null } = {},
+  options: { busy?: ViewerBusy | null; exportError?: ViewerExportError | null; fallbackId?: string } = {},
 ): Promise<ViewerState | null> => {
   const info = await stat(projectDir).catch(() => undefined);
   if (!info?.isDirectory()) return null;
+  const fallbackId = options.fallbackId ?? projectId;
   const fingerprint = await projectFingerprint(projectDir);
   const cached = stateCache.get(projectDir);
-  if (cached?.fingerprint === fingerprint && cached.projectId === projectId) {
+  if (cached?.fingerprint === fingerprint && cached.projectId === projectId && cached.fallbackId === fallbackId) {
     return {
       ...cached.value,
       busy: options.busy ?? null,
@@ -434,7 +439,7 @@ export const buildViewerState = async (
 
   const [meta, briefRaw, draftsRaw, research, listing, video, quality, exportRecords, pageHash, dependencyFingerprint] =
     await Promise.all([
-      readProjectMeta(projectDir, projectId),
+      readProjectMeta(projectDir, fallbackId),
       readBrief(projectDir),
       readDrafts(projectDir),
       readResearch(projectDir),
@@ -465,7 +470,7 @@ export const buildViewerState = async (
 
   const selectedDraft = draftsRaw?.selected ?? null;
   const brief = briefOf(briefRaw);
-  const title = brief?.title || meta.title || projectId;
+  const title = brief?.title || meta.title || fallbackId;
   const declaredCanvas = canvasOf(meta, brief);
   const drafts = draftsOf(draftsRaw, selectedDraft);
   // 实际尺寸：页面看 page.html 声明 / 有效自检记录；成片看 MP4 真实宽高 / 导出记录；都没有才回退声明画幅
@@ -559,6 +564,7 @@ export const buildViewerState = async (
   remember(stateCache, projectDir, {
     fingerprint,
     projectId,
+    fallbackId,
     value: { ...snapshot, busy: null, exportError: null },
   });
   return snapshot;
@@ -568,17 +574,18 @@ export const buildViewerState = async (
 export const buildViewerCard = async (
   projectDir: string,
   projectId = basename(projectDir),
-  options: { busy?: ViewerBusy | null } = {},
+  options: { busy?: ViewerBusy | null; fallbackId?: string } = {},
 ): Promise<ViewerProjectCard | null> => {
   const info = await stat(projectDir).catch(() => undefined);
   if (!info?.isDirectory()) return null;
+  const fallbackId = options.fallbackId ?? projectId;
   const fingerprint = await projectFingerprint(projectDir);
   const cached = cardCache.get(projectDir);
-  if (cached?.fingerprint === fingerprint && cached.projectId === projectId) {
+  if (cached?.fingerprint === fingerprint && cached.projectId === projectId && cached.fallbackId === fallbackId) {
     return { ...cached.value, busy: options.busy ?? null };
   }
   const [meta, briefRaw, video, drafts, listing] = await Promise.all([
-    readProjectMeta(projectDir, projectId),
+    readProjectMeta(projectDir, fallbackId),
     readBrief(projectDir),
     findVideoFile(projectDir),
     readDrafts(projectDir),
@@ -607,7 +614,7 @@ export const buildViewerCard = async (
   ]);
   const snapshot: ViewerProjectCard = {
     projectId,
-    title: brief?.title || meta.title || projectId,
+    title: brief?.title || meta.title || fallbackId,
     updatedAt: Math.max(
       meta.updatedAt,
       info.mtimeMs,
@@ -631,6 +638,7 @@ export const buildViewerCard = async (
   remember(cardCache, projectDir, {
     fingerprint,
     projectId,
+    fallbackId,
     value: { ...snapshot, busy: null },
   });
   return snapshot;

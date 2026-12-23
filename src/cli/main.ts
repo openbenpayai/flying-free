@@ -34,6 +34,7 @@ import { summarizeInspect } from "../core/summary.ts";
 import { CliError } from "../core/errors.ts";
 import { openBrowser } from "./open.ts";
 import { startPreviewServer } from "./preview.ts";
+import { viewerStatus, viewerStop, type ViewerStatusResult } from "../viewer/client.ts";
 import type { ExportProgress } from "../render/export.ts";
 import {
   isSheetPreset,
@@ -80,6 +81,8 @@ export const USAGE = `flying-free — 用自然语言把想法变成可交互、
                                                     合成一段旁白并写入旁白清单（默认 Edge TTS）
   preview [目录] [--port 4173] [--no-open] [--json]
                                                     启动交互页面预览（本地静态服务）
+  viewer status [--json]                            查看共享 Viewer 后台服务状态（PID / 端口 / 项目数 / 导出数）
+  viewer stop [--json]                              停止共享 Viewer 后台服务（有导出进行中时拒绝）
 
 通用：
   -h, --help    显示帮助
@@ -136,6 +139,11 @@ MiniMax 使用 MINIMAX_API_KEY（可选 MINIMAX_GROUP_ID）；豆包使用 DOUBA
 也可用 FLYING_FREE_TTS_ENGINE / VOICE / RATE / PITCH / VOLUME / EMOTION 设置默认值。`,
   preview: `用法：npx -y flying-free preview [目录] [--port 4173] [--no-open] [--json]
 启动只读本地静态服务预览 page.html（http://127.0.0.1:<port>/，默认自动打开浏览器），Ctrl+C 结束。`,
+  viewer: `用法：npx -y flying-free viewer status [--json]
+      npx -y flying-free viewer stop [--json]
+查看 / 停止共享的 Viewer 后台服务（独立常驻，多个 Agent 共用同一个服务与作品库）。
+status 显示运行状态、PID、端口、版本、已登记项目数量与导出任务数量，不输出访问密钥。
+stop 在有 Viewer 导出进行中时拒绝停止；正常停止会释放端口、清理当前实例的锁与运行记录，保留项目注册表、历史端口和页面访问密钥；下次 open_viewer 自动重新启动。`,
 };
 
 const emitJson = (io: CliIo, value: unknown): void => {
@@ -881,6 +889,49 @@ const runCheck = async (rest: readonly string[], io: CliIo): Promise<number> => 
   }
 };
 
+const viewerStatusText = (result: ViewerStatusResult): string => {
+  if (!result.running) return "Viewer 后台服务：未运行\n";
+  const lines = [
+    "Viewer 后台服务：运行中",
+    `  PID：${result.pid}`,
+    `  端口：${result.port}`,
+    `  版本：${result.version}（协议 ${result.protocolVersion}）`,
+    `  项目：${result.projectCount ?? 0} 个已登记作品`,
+    `  导出：${result.activeExports ?? 0} 个进行中`,
+    ...(result.startedAt === undefined ? [] : [`  启动时间：${new Date(result.startedAt).toLocaleString()}`]),
+    ...(result.warning === undefined ? [] : [`  提示：${result.warning}`]),
+  ];
+  return `${lines.join("\n")}\n`;
+};
+
+const runViewer = async (rest: readonly string[], io: CliIo): Promise<number> => {
+  const args = parseArgv(rest, { boolean: ["json", "help"], aliases: { j: "json", h: "help" } });
+  const json = args.flags.json === true;
+  try {
+    if (wantsHelp(args)) {
+      io.stdout(`${COMMAND_HELP.viewer}\n`);
+      return 0;
+    }
+    assertNoErrors(args, { min: 1, max: 1, name: "status|stop" });
+    const action = args.positionals[0];
+    if (action === "status") {
+      const result = await viewerStatus();
+      if (json) emitJson(io, result);
+      else io.stdout(viewerStatusText(result));
+      return 0;
+    }
+    if (action === "stop") {
+      const result = await viewerStop();
+      if (json) emitJson(io, { success: true, ...result });
+      else io.stdout(result.stopped ? "已停止 Viewer 后台服务。\n" : "Viewer 后台服务未运行，无需停止。\n");
+      return 0;
+    }
+    throw new CliError("viewer 只支持 status / stop", { code: "invalid_args" });
+  } catch (error) {
+    return fail(io, json, error);
+  }
+};
+
 const RUNNERS: Record<string, (rest: readonly string[], io: CliIo) => Promise<number>> = {
   doctor: runDoctor,
   skills: runSkills,
@@ -894,6 +945,7 @@ const RUNNERS: Record<string, (rest: readonly string[], io: CliIo) => Promise<nu
   render: runRender,
   voice: runVoice,
   preview: runPreview,
+  viewer: runViewer,
 };
 
 export const runCli = async (argv: readonly string[], io: CliIo = defaultIo): Promise<number> => {

@@ -58,6 +58,8 @@ const usage = `flying-free v${pkg.version} — 用自然语言把想法变成可
                                          合成旁白并测量时长（默认 Edge TTS）
   preview [目录] [--port 4173] [--no-open] [--json]
                                          启动交互页面预览（本地静态服务）
+  viewer status [--json]                 查看共享 Viewer 后台服务状态
+  viewer stop [--json]                   停止共享 Viewer 后台服务
   mcp                                    以 MCP Server（stdio）方式运行，供外部 Agent 调用
   help, -h, --help                       显示帮助
   -v, --version                          显示版本
@@ -82,6 +84,7 @@ const SUBCOMMANDS = new Set([
   "render",
   "voice",
   "preview",
+  "viewer",
   "mcp",
   "help",
 ]);

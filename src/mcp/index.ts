@@ -38,7 +38,9 @@ const USAGE = `用法：npx flying-free mcp
   Prompts    create-teaching-animation / create-product-launch-film /
              create-data-story / create-interactive-quiz
   作品目录   默认 ~/flying-free（FLYING_FREE_HOME > settings.json 的 workCwd > 默认）
-  Viewer     默认 http://127.0.0.1:31415（多个 MCP 进程共用同一地址）
+  Viewer     独立共享后台服务（默认优先 127.0.0.1:31415，被占用自动回退备用端口）；
+             多个 MCP 进程 / Agent 共用同一服务与作品库，关闭 Agent 后仍可访问；
+             用 npx flying-free viewer status / stop 查看或停止
 `;
 
 const args = process.argv.slice(2);

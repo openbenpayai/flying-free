@@ -42,7 +42,8 @@ import { assembleCompositionSafely } from "../core/static.ts";
 import { PAGE_FILE, findVideoFile } from "../artifacts.ts";
 import { PROMPTS, promptListResult } from "./prompts.ts";
 import { validateArguments } from "./schema.ts";
-import { createViewerService, type ViewerService } from "../viewer/server.ts";
+import type { ViewerService } from "../viewer/server.ts";
+import { createViewerClient } from "../viewer/client.ts";
 import { ensureVideoCover } from "../render/cover.ts";
 import type { VoiceSegmentInput } from "../audio/tts.ts";
 import { AMBIENCE_STYLES, SFX_STYLES, generateProceduralAudio } from "../audio/procedural.ts";
@@ -250,7 +251,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，pass 或无阻塞警告直接交付，不追加分析或抽帧。
 7. 随时用 get_project 恢复项目上下文与已确认需求（省略 project 时列出历史项目）：传入 project 返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么。
 
-项目默认放在作品目录 ~/flying-free（环境变量 FLYING_FREE_HOME > settings.json 里保存的 workCwd > 默认）；工具里的 project 参数可写相对作品目录的项目名，也可直接传绝对路径。open_viewer 的展示服务默认监听 127.0.0.1:31415，同机多个 MCP 进程通过 ~/.flying-free/viewer.json 复用同一个地址。
+项目默认放在作品目录 ~/flying-free（环境变量 FLYING_FREE_HOME > settings.json 里保存的 workCwd > 默认）；工具里的 project 参数可写相对作品目录的项目名，也可直接传绝对路径。open_viewer 的展示服务是独立共享的本地后台服务（默认优先监听 127.0.0.1:31415，端口被占用时自动使用备用端口并保持复用；同机多个 Agent 共用同一个服务和作品库，关闭 Agent 后仍可访问），按需启动；可用 npx flying-free viewer status / stop 查看或停止。
 
 不维护五阶段状态机或待确认决定：按用户意图直接调用对应工具即可。
 
@@ -1093,10 +1094,10 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
   };
   let viewer: ViewerService | undefined = options.viewer;
   const ensureViewer = (): ViewerService => {
-    if (!viewer) viewer = createViewerService({ cwd });
+    if (!viewer) viewer = createViewerClient({ cwd });
     return viewer;
   };
-  const previewUrlOf = (projectDir: string): string | undefined => viewer?.urlOf(basename(projectDir));
+  const previewUrlOf = (projectDir: string): string | undefined => viewer?.urlOf(projectDir);
 
   const guideIndex = async (): Promise<GuideIndex> => loadGuides(packageRoot);
 
@@ -2189,6 +2190,7 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
               text: jsonText({
                 success: true,
                 projectId,
+                ...(opened.viewerProjectId === undefined ? {} : { viewerProjectId: opened.viewerProjectId }),
                 url: opened.url,
                 port: opened.port,
                 reused: opened.reused,

@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runCli } from "./main.ts";
 import { USAGE } from "./main.ts";
+import { createViewerClient, viewerStatus, viewerStop } from "../viewer/client.ts";
+import { startViewerDaemon } from "../viewer/daemon.ts";
+import { readRuntimeRecord, readViewerSharedState } from "../viewer/runtime.ts";
 
 const tmp = (prefix: string): Promise<string> => mkdtemp(join(tmpdir(), prefix));
 
@@ -47,6 +50,11 @@ test("USAGE：列出新增的 lint / timeline / build / check 与 inspect --deta
   for (const token of ["lint", "timeline", "build", "check", "--detail summary|full"]) {
     assert.ok(USAGE.includes(token), `USAGE 缺少 ${token}`);
   }
+});
+
+test("USAGE：列出 viewer status / viewer stop 管理命令", () => {
+  assert.ok(USAGE.includes("viewer status [--json]"));
+  assert.ok(USAGE.includes("viewer stop [--json]"));
 });
 
 test("CLI lint / timeline / build：--json 单份 JSON，阻塞问题返回非零退出码", async () => {
@@ -143,4 +151,78 @@ test("CLI check / inspect：参数校验失败时输出单份 JSON 并返回非�
   const checkHelp = await run(["check", "--help"]);
   assert.equal(checkHelp.code, 0);
   assert.match(checkHelp.stdout, /flying-free check/);
+});
+
+test("CLI viewer status / stop：不启动服务、隔离配置目录、不输出访问密钥", async () => {
+  const root = await tmp("ff-cli-viewer-");
+  const cfg = join(root, "cfg");
+  const ws = join(root, "ws");
+  const projectDir = join(ws, "demo");
+  await writeFiles(projectDir, {
+    ".project.json": JSON.stringify({ id: "demo", title: "CLI 查看", canvas: "16:9" }),
+    "page.html": "<!doctype html><h1>demo</h1>",
+  });
+  const previous = process.env.FLYING_FREE_CONFIG_DIR;
+  process.env.FLYING_FREE_CONFIG_DIR = cfg;
+  let daemon: Awaited<ReturnType<typeof startViewerDaemon>> | undefined;
+  try {
+    // 未运行：status 正常返回且不启动任何服务
+    const idleJson = await run(["viewer", "status", "--json"]);
+    assert.equal(idleJson.code, 0);
+    const idle = JSON.parse(idleJson.stdout) as { running: boolean };
+    assert.equal(idle.running, false);
+    assert.equal((await viewerStatus({ configDir: cfg })).running, false);
+    assert.equal((await run(["viewer", "status"])).stdout.includes("未运行"), true);
+    assert.equal((await run(["viewer", "stop", "--json"])).code, 0);
+    assert.equal(JSON.parse((await run(["viewer", "stop", "--json"])).stdout).stopped, false);
+    const help = await run(["viewer", "--help"]);
+    assert.equal(help.code, 0);
+    assert.match(help.stdout, /viewer status/);
+    assert.match(help.stdout, /viewer stop/);
+
+    // 运行中：status 展示 PID / 端口 / 项目数 / 导出数，不输出访问 key 与管理凭证
+    daemon = await startViewerDaemon({ configDir: cfg, workspaceDir: ws, port: 0 });
+    const client = createViewerClient({ cwd: ws, configDir: cfg });
+    const opened = await client.open(projectDir);
+    const statusJson = await run(["viewer", "status", "--json"]);
+    assert.equal(statusJson.code, 0);
+    const status = JSON.parse(statusJson.stdout) as {
+      running: boolean;
+      pid: number;
+      port: number;
+      version: string;
+      projectCount: number;
+      activeExports: number;
+    };
+    assert.equal(status.running, true);
+    assert.equal(status.pid, daemon.pid);
+    assert.equal(status.port, daemon.port);
+    assert.match(status.version, /^\d+\.\d+\.\d+/);
+    assert.equal(status.projectCount, 1);
+    assert.equal(status.activeExports, 0);
+    const statusText = await run(["viewer", "status"]);
+    assert.equal(statusText.code, 0);
+    assert.match(statusText.stdout, /Viewer 后台服务：运行中/);
+    assert.match(statusText.stdout, /项目：1 个/);
+    const key = (await readViewerSharedState(join(cfg, "viewer.json")))?.key ?? "";
+    const runtime = await readRuntimeRecord(join(cfg, "viewer-runtime"));
+    assert.ok(key.length >= 16);
+    assert.ok(runtime?.adminToken);
+    for (const output of [statusJson.stdout, statusText.stdout]) {
+      assert.equal(output.includes(key), false, "status 不应输出访问 key");
+      assert.equal(output.includes(runtime?.adminToken ?? "?"), false, "status 不应输出管理凭证");
+    }
+    // stop：停止服务并保留 key / 项目注册表
+    const stopped = await run(["viewer", "stop", "--json"]);
+    assert.equal(stopped.code, 0);
+    assert.deepEqual(JSON.parse(stopped.stdout), { success: true, stopped: true, wasRunning: true });
+    assert.equal((await viewerStatus({ configDir: cfg })).running, false);
+    assert.equal((await readViewerSharedState(join(cfg, "viewer.json")))?.key, key);
+    assert.equal((await run(["viewer", "stop"])).stdout.includes("未运行"), true);
+  } finally {
+    await viewerStop({ configDir: cfg }).catch(() => undefined);
+    await daemon?.stop().catch(() => undefined);
+    if (previous === undefined) delete process.env.FLYING_FREE_CONFIG_DIR;
+    else process.env.FLYING_FREE_CONFIG_DIR = previous;
+  }
 });

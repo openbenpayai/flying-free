@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { realpathSync } from "node:fs";
 import { readFile, rm, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
@@ -96,7 +97,14 @@ const activeLock = async (projectDir: string): Promise<ExportLockRecord | null> 
 };
 
 const localRuntime = new Map<string, ExportRuntimeStatus & { token: string }>();
-const runtimeKey = (projectDir: string): string => resolve(projectDir);
+// 同一项目可能经符号链接路径（如 macOS /var → /private/var）打开：内存进度按真实路径归一
+const runtimeKey = (projectDir: string): string => {
+  try {
+    return realpathSync(projectDir);
+  } catch {
+    return resolve(projectDir);
+  }
+};
 
 export const readExportRuntimeStatus = async (projectDir: string): Promise<ExportRuntimeStatus> => {
   const key = runtimeKey(projectDir);

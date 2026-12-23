@@ -28,11 +28,21 @@ const expandTilde = (value: string, home: string): string => {
   return value;
 };
 
-/** 全局配置目录：`~/.flying-free/`。 */
-export const configDir = (home = homedir()): string => join(home, CONFIG_DIR_NAME);
+/**
+ * 全局配置目录：默认 `~/.flying-free/`。
+ * 显式传入 `home` 时使用 `<home>/.flying-free`；测试 / 高级部署可用
+ * `FLYING_FREE_CONFIG_DIR` 整体重定向配置目录（不污染真实配置与运行中的 Viewer）。
+ */
+export const configDir = (home?: string): string => {
+  if (home !== undefined) return join(home, CONFIG_DIR_NAME);
+  const override = process.env.FLYING_FREE_CONFIG_DIR?.trim();
+  if (override) return resolve(override);
+  return join(homedir(), CONFIG_DIR_NAME);
+};
 
 /** 全局配置文件：`~/.flying-free/<name>`。 */
-export const configFile = (name: string, home = homedir()): string => join(configDir(home), name);
+export const configFile = (name: string, home?: string): string =>
+  home === undefined ? join(configDir(), name) : join(configDir(home), name);
 
 /** 默认作品目录：`~/flying-free/`。 */
 export const defaultWorkspaceDir = (home = homedir()): string => join(home, WORKSPACE_DIR_NAME);
@@ -40,6 +50,9 @@ export const defaultWorkspaceDir = (home = homedir()): string => join(home, WORK
 export const defaultSettingsFile = (): string => configFile("settings.json");
 /** Viewer 的端口与访问 key（0600）；多个 MCP 进程共用同一个展示服务。 */
 export const defaultViewerFile = (): string => configFile("viewer.json");
+
+/** Viewer 后台服务的共享运行时目录：`~/.flying-free/viewer-runtime/`。 */
+export const viewerRuntimeDir = (): string => join(configDir(), "viewer-runtime");
 
 /**
  * 读取全局设置文件里保存的 `workCwd`（只认这一个字段，不加载模型 / 密钥配置）。

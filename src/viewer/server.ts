@@ -1,7 +1,7 @@
 /**
- * 作品展示服务（Viewer）：绑定 127.0.0.1，供浏览器查看作品并自助交付。
+ * 作品展示服务（Viewer）HTTP 服务端。
  *
- * 路由（key 为进程内随机值，不出现在日志 / stdout）：
+ * 浏览器路由（key 为访问 key，不出现在日志 / stdout）：
  * - GET /view/<key>/                        作品空间前端（React 打包产物 viewer.html）
  * - GET /view/<key>/<projectId>/            同上（前端按地址解析当前项目）
  * - GET /view/<key>/assets/<file>           前端静态资源（key 门控；与 viewer.html 的相对路径对应）
@@ -11,26 +11,31 @@
  * - GET /view/<key>/<projectId>/download/html|zip|source 只读交付下载（离线 HTML / 作品 ZIP / 源码 ZIP）
  * - POST /view/<key>/<projectId>/export     按比例 × 分辨率导出一份 MP4（异步任务，进度走 state.busy）
  *
- * 边界：作品文件与状态通道只允许 GET / HEAD；只有 export 接受 POST（同源 + key 门控，需要 page.html）；
- * 只开放项目内非隐藏产出物（.project.json / .ff 一律拒绝）；不接受创作指令，不改页面内容。
+ * 私有管理接口（仅本机 MCP / CLI 使用，独立管理凭证，拒绝浏览器来源）：
+ * - POST /internal/health                   服务身份、版本、端口与健康状态
+ * - POST /internal/register                 注册或重新打开项目
+ * - POST /internal/status                   服务状态、已登记项目数与正在进行的导出数
+ * - POST /internal/stop                     安全停止后台服务（有 Viewer 导出进行中时拒绝）
+ *
+ * 边界：作品文件与状态通道只允许 GET / HEAD；只有 export 与管理接口接受 POST
+ * （export 同源 + key 门控，需要 page.html）；只开放项目内非隐藏产出物
+ * （.project.json / .ff 一律拒绝）；不接受创作指令，不改页面内容。
  */
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInside } from "../shared/path-guard.ts";
-import { atomicWriteJson } from "../shared/fs.ts";
 import { PAGE_FILE, defaultSpecVideoFile } from "../artifacts.ts";
 import { DEFAULT_VIEWER_PORT, defaultViewerFile } from "../locations.ts";
 import { ensureVideoCover } from "../render/cover.ts";
 import { ExportError, exportVideo, type ExportOptions, type ExportResult } from "../render/export.ts";
 import { isRatio, isResolution, specOf } from "../render/specs.ts";
 import { recordExport } from "../mcp/state.ts";
-import { isProjectId } from "../project/project.ts";
-import { contentTypeOf } from "../project/project.ts";
+import { isProjectId, contentTypeOf } from "../project/project.ts";
 import {
   ExportBusyError,
   acquireExportLease,
@@ -38,8 +43,61 @@ import {
   type ExportLease,
 } from "../project/export-coordinator.ts";
 import { injectPlayerRuntime } from "./player-runtime.ts";
-import { buildViewerCard, buildViewerState, discoverProjects, type ViewerBusy, type ViewerExportError } from "./state.ts";
+import { buildViewerCard, buildViewerState, type ViewerBusy, type ViewerExportError, type ViewerProjectCard } from "./state.ts";
 import { buildProjectZip, buildSourceZip, buildStandaloneHtml } from "../delivery/deliver.ts";
+import { createProjectStore, type ProjectEntry, type ProjectStore } from "./projects.ts";
+import {
+  VIEWER_ADMIN_HEADER,
+  isRecord,
+  loadOrCreateViewerSharedState,
+  newViewerKey,
+  readAppVersion,
+  readViewerSharedState,
+  writeViewerSharedState,
+} from "./runtime.ts";
+
+/** 私有管理接口的配置（仅 Daemon 设置；普通展示服务没有管理面） */
+export interface ViewerAdminOptions {
+  token: string;
+  instanceId: string;
+  protocolVersion: number;
+  appVersion: string;
+  startedAt: number;
+  /** 收到合法 stop 请求且没有导出进行中时调用 */
+  onStop: () => void;
+}
+
+export interface ViewerServerOptions {
+  /** 默认作品根目录：用于自动发现与展示路径 */
+  cwd: string;
+  host?: string;
+  /** 浏览器页面访问 key */
+  key: string;
+  projectStore: ProjectStore;
+  /** 诊断日志（默认丢弃：绝不能写 stdout，会污染 MCP stdio） */
+  onLog?: (line: string) => void;
+  /** 作品空间前端构建产物目录（viewer.html + assets/）；默认仓库的 `web/dist` */
+  viewerDist?: string;
+  /** 测试注入：替换默认的视频导出实现（展示页 POST /export 会调用它） */
+  runExport?: (options: ExportOptions) => Promise<ExportResult>;
+  /** 独立 Daemon 需常驻（不 unref HTTP server）；进程内展示服务默认 unref，不拖住退出 */
+  keepAlive?: boolean;
+  admin?: ViewerAdminOptions;
+}
+
+export interface ViewerHttpService {
+  /** 监听端口并返回实际端口；只调用一次 */
+  listen: (port: number) => Promise<number>;
+  port: () => number;
+  urlFor: (viewerProjectId: string) => string;
+  registerProject: (projectDir: string) => Promise<{ entry: ProjectEntry; url: string }>;
+  listProjectCards: () => Promise<ViewerProjectCard[]>;
+  /** 上报 / 清除项目正在进行的耗时操作（如导出进度），只影响展示页状态，不写磁盘 */
+  setBusy: (viewerProjectId: string, busy: ViewerBusy | null) => void;
+  activeExports: () => number;
+  stats: () => Promise<{ projectCount: number; activeExports: number }>;
+  close: () => Promise<void>;
+}
 
 export interface ViewerOptions {
   /** 工作目录：用于扫描项目索引，也允许直接访问其下的项目目录 */
@@ -51,7 +109,7 @@ export interface ViewerOptions {
   onLog?: (line: string) => void;
   /**
    * 共享状态文件（端口 + 访问 key，0600）；默认 `~/.flying-free/viewer.json`。
-   * 同机多个 MCP 进程靠它复用同一个 Viewer 地址；`null` = 不共享（每进程随机 key）。
+   * 同机多个进程靠它复用同一个访问 key；`null` = 不共享（每进程随机 key）。
    */
   stateFile?: string | null;
   /** 作品空间前端构建产物目录（viewer.html + assets/）；默认仓库的 `web/dist` */
@@ -62,16 +120,19 @@ export interface ViewerOptions {
 
 export interface OpenViewerResult {
   projectId: string;
+  /** Viewer 路由标识（默认作品目录内等于目录名；外部项目带稳定路径摘要） */
+  viewerProjectId?: string;
   url: string;
   port: number;
-  /** 复用了已经在运行的展示服务（而不是这次新起的） */
+  /** 复用了已经在运行的服务（而不是这次新起的） */
   reused: boolean;
 }
 
+/** MCP 使用的展示服务接口：默认由 Viewer Client（共享 Daemon）实现，测试可注入进程内实现 */
 export interface ViewerService {
   open: (projectDir: string, projectId?: string) => Promise<OpenViewerResult>;
-  /** 本项目已通过 open() 注册时返回展示页地址 */
-  urlOf: (projectId: string) => string | undefined;
+  /** 本项目已通过 open() 登记时返回展示页地址（按项目真实路径查找） */
+  urlOf: (projectDir: string) => string | undefined;
   /** 上报 / 清除项目正在进行的耗时操作（如导出进度），只影响展示页状态，不写磁盘 */
   setBusy: (projectId: string, busy: ViewerBusy | null) => void;
   close: () => Promise<void>;
@@ -81,7 +142,6 @@ const VIEW_PREFIX = "/view";
 const RANGE_RE = /^bytes=(\d*)-(\d*)$/;
 /** 构建产物定位：不依赖 cwd；`web/dist` 由 `npm run build` 产出。 */
 const DEFAULT_VIEWER_DIST = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
-const PACKAGE_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json");
 /** 没有构建产物时的兜底壳（CI 先跑测试后构建；真实使用前都会 npm run build）。 */
 const VIEWER_FALLBACK_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -98,7 +158,7 @@ const VIEWER_FALLBACK_HTML = `<!doctype html>
 const ASSET_NAME_RE = /^[A-Za-z0-9._-]+$/;
 
 /** 作品目录的展示路径：主目录前缀缩写为 `~`。 */
-const workDirLabelOf = (dir: string): string => {
+export const workDirLabelOf = (dir: string): string => {
   const home = homedir();
   if (dir === home) return "~";
   if (dir.startsWith(`${home}${sep}`)) return `~${dir.slice(home.length)}`;
@@ -215,164 +275,77 @@ const exportPercent = (progress: { phase: string; done: number; total: number })
 /** 只允许访问项目内的非隐藏文件（拒绝 .project.json、.ff、.DS_Store 等）。 */
 const isHiddenRelative = (parts: readonly string[]): boolean => parts.some((part) => part === "" || part.startsWith("."));
 
-/* ───────── 共享 Viewer 状态（~/.flying-free/viewer.json）───────── */
-
-interface ViewerSharedState {
-  port: number;
-  key: string;
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const newViewerKey = (): string => randomBytes(18).toString("base64url");
-
-const readViewerState = async (file: string): Promise<ViewerSharedState | undefined> => {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-    if (!isRecord(parsed)) return undefined;
-    const { port, key } = parsed;
-    if (typeof key !== "string" || key.length < 16) return undefined;
-    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-    return { port, key };
-  } catch {
-    return undefined;
-  }
-};
-
-const writeViewerState = async (file: string, state: ViewerSharedState, exclusive = false): Promise<void> => {
-  await mkdir(dirname(file), { recursive: true });
-  const payload = `${JSON.stringify(state, null, 2)}\n`;
-  if (exclusive) {
-    await writeFile(file, payload, { encoding: "utf8", mode: 0o600, flag: "wx" });
-  } else {
-    await atomicWriteJson(file, state, { mode: 0o600 });
-  }
-  await chmod(file, 0o600).catch(() => undefined);
-};
-
-/** 读已有 viewer.json；没有就生成一份（`wx` 防多进程同时初始化时互相覆盖 key）。 */
-const loadOrCreateViewerState = async (file: string, defaultPort: number): Promise<ViewerSharedState | undefined> => {
-  const existing = await readViewerState(file);
-  if (existing) return existing;
-  const fresh: ViewerSharedState = { port: defaultPort, key: newViewerKey() };
-  try {
-    await writeViewerState(file, fresh, true);
-    return fresh;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-      const raced = await readViewerState(file);
-      if (raced) return raced;
-      // 文件存在但内容坏了：直接覆盖
-      try {
-        await writeViewerState(file, fresh);
-        return fresh;
-      } catch {
-        return undefined;
-      }
-    }
-    // 配置目录不可写等：不阻断本次展示，退回进程内随机 key
-    return undefined;
-  }
-};
-
-const probeViewer = async (port: number, key: string, resource: string, timeoutMs = 500): Promise<boolean> => {
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/view/${encodeURIComponent(key)}/${resource}`, {
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { connection: "close" },
-    });
-    await response.body?.cancel().catch(() => undefined);
-    return response.ok;
-  } catch {
-    return false;
-  }
-};
-
-/** 等另一个进程刚起好的共享 Viewer 开始响应（并发打开时的短暂竞态）。 */
-const waitForViewerAlive = async (port: number, key: string, timeoutMs = 1500): Promise<boolean> => {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await probeViewer(port, key, "projects.json", 400)) return true;
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolveWait) => setTimeout(resolveWait, 40));
-  }
-};
-
-export const createViewerService = (options: ViewerOptions): ViewerService => {
+export const createViewerHttpServer = (options: ViewerServerOptions): ViewerHttpService => {
   const cwd = resolve(options.cwd);
   const host = options.host ?? "127.0.0.1";
   const viewerDist = options.viewerDist ?? DEFAULT_VIEWER_DIST;
-  let versionPromise: Promise<string> | undefined;
-  const appVersion = (): Promise<string> => {
-    versionPromise ??= readFile(PACKAGE_FILE, "utf8")
-      .then((text) => {
-        const parsed: unknown = JSON.parse(text);
-        const version =
-          typeof parsed === "object" && parsed !== null && typeof (parsed as { version?: unknown }).version === "string"
-            ? (parsed as { version: string }).version
-            : "";
-        return version || "0.0.0";
-      })
-      .catch(() => "0.0.0");
-    return versionPromise;
-  };
-  const configuredStateFile = options.stateFile === undefined ? defaultViewerFile() : options.stateFile;
+  const key = options.key;
   const log = options.onLog ?? (() => undefined);
-  /** projectId → 实际项目目录（open() 注册，允许项目在 cwd 之外） */
-  const registry = new Map<string, string>();
-  /** projectId → 正在进行的耗时操作（导出进度等），仅存内存 */
+  const store = options.projectStore;
+  const admin = options.admin;
+  /** viewerProjectId → 正在进行中的耗时操作（导出进度等），仅存内存 */
   const busyRegistry = new Map<string, ViewerBusy>();
-  /** projectId → 最近一次展示页导出失败原因，仅存内存 */
+  /** viewerProjectId → 最近一次展示页导出失败原因，仅存内存 */
   const exportErrors = new Map<string, ViewerExportError>();
   let httpServer: Server | undefined;
   let actualPort = 0;
-  let starting: Promise<void> | undefined;
-  let key = newViewerKey();
-  let preferredPort = options.port;
-  let stateFile: string | null = null;
-  let identityReady = false;
-  /** 当前端口上是别的进程的 Viewer（只读复用，不归本进程关闭） */
-  let external = false;
+  let activeExportCount = 0;
+  let versionPromise: Promise<string> | undefined;
 
-  const origin = (): string => `http://${host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host}:${actualPort}`;
-  const baseUrlOf = (projectId: string): string => `${origin()}${VIEW_PREFIX}/${key}/${encodeURIComponent(projectId)}/`;
-
-  /** 解析 URL 里的项目：先查注册表，再允许 cwd 下看起来像 flying-free 项目的子目录。 */
-  const resolveProjectDir = async (projectId: string): Promise<string | undefined> => {
-    if (!isProjectId(projectId)) return undefined;
-    const registered = registry.get(projectId);
-    if (registered !== undefined) {
-      const info = await stat(registered).catch(() => undefined);
-      return info?.isDirectory() ? registered : undefined;
-    }
-    if (projectId === "." || projectId === "..") return undefined;
-    const candidate = join(cwd, projectId);
-    const info = await stat(candidate).catch(() => undefined);
-    if (!info?.isDirectory()) return undefined;
-    if (!existsSync(join(candidate, ".project.json")) && !existsSync(join(candidate, ".ff"))) return undefined;
-    return candidate;
+  const appVersion = (): Promise<string> => {
+    if (admin) return Promise.resolve(admin.appVersion);
+    versionPromise ??= readAppVersion();
+    return versionPromise;
   };
 
-  const listProjectCards = async () => {
-    const projects = new Map<string, string>();
-    for (const [id, dir] of registry) projects.set(id, dir);
-    for (const item of await discoverProjects(cwd)) {
-      if (!projects.has(item.projectId)) projects.set(item.projectId, item.dir);
-    }
-    const entries = [...projects];
-    const cards = [];
+  const origin = (): string => `http://${host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host}:${actualPort}`;
+  const baseUrlOf = (viewerProjectId: string): string =>
+    `${origin()}${VIEW_PREFIX}/${encodeURIComponent(key)}/${encodeURIComponent(viewerProjectId)}/`;
+
+  /** 解析 URL 里的 Viewer 项目 ID：按项目注册表（持久化 + 默认目录自动发现）查找真实目录。 */
+  const resolveProjectDir = async (viewerProjectId: string): Promise<string | undefined> => {
+    if (!isProjectId(viewerProjectId)) return undefined;
+    const dir = await store.resolveDir(viewerProjectId);
+    if (dir === undefined) return undefined;
+    const info = await stat(dir).catch(() => undefined);
+    return info?.isDirectory() ? dir : undefined;
+  };
+
+  const listProjectCards = async (): Promise<ViewerProjectCard[]> => {
+    const entries = await store.list();
+    const shown: Array<{ card: ViewerProjectCard; entry: ProjectEntry }> = [];
     for (let index = 0; index < entries.length; index += 6) {
       const batch = await Promise.all(
-        entries.slice(index, index + 6).map(async ([id, dir]) => {
-          const runtime = await readExportRuntimeStatus(dir);
-          return buildViewerCard(dir, id, { busy: busyRegistry.get(id) ?? runtime.busy });
+        entries.slice(index, index + 6).map(async (entry) => {
+          const runtime = await readExportRuntimeStatus(entry.dir);
+          const card = await buildViewerCard(entry.dir, entry.viewerProjectId, {
+            busy: busyRegistry.get(entry.viewerProjectId) ?? runtime.busy,
+            fallbackId: entry.name,
+          });
+          return card === null ? undefined : { card, entry };
         }),
       );
-      for (const card of batch) if (card) cards.push(card);
+      for (const item of batch) if (item) shown.push(item);
     }
-    cards.sort((a, b) => b.updatedAt - a.updatedAt || a.projectId.localeCompare(b.projectId));
-    return cards;
+    shown.sort(
+      (a, b) =>
+        b.card.updatedAt - a.card.updatedAt || a.card.projectId.localeCompare(b.card.projectId),
+    );
+    const titleCounts = new Map<string, number>();
+    for (const { card } of shown) titleCounts.set(card.title, (titleCounts.get(card.title) ?? 0) + 1);
+    return shown.map(({ card, entry }) =>
+      (titleCounts.get(card.title) ?? 0) > 1
+        ? { ...card, sourceDir: workDirLabelOf(dirname(entry.dir)) }
+        : card,
+    );
+  };
+
+  const stats = async (): Promise<{ projectCount: number; activeExports: number }> => {
+    const entries = await store.list();
+    const present = await Promise.all(
+      entries.map(async (entry) => (await stat(entry.dir).catch(() => undefined))?.isDirectory() === true),
+    );
+    return { projectCount: present.filter(Boolean).length, activeExports: activeExportCount };
   };
 
   /** 前端壳：读取构建好的 viewer.html，并在 <head> 里注入 `<base href="/view/<key>/">` 让资源与路由都落在 key 下。 */
@@ -481,7 +454,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
   /** 展示页发起导出：校验 → 启动异步任务 → 立即返回 202，进度 / 结果通过 state 轮询。 */
   const handleExport = async (
     projectDir: string,
-    projectId: string,
+    viewerProjectId: string,
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> => {
@@ -508,7 +481,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
       sendJson(res, { error: "NO_PAGE", message: "项目还没有 page.html，先让 Agent 生成页面再导出。" }, false, 400);
       return;
     }
-    if (busyRegistry.has(projectId)) {
+    if (busyRegistry.has(viewerProjectId)) {
       sendJson(res, { error: "EXPORT_BUSY", message: "已有导出任务在进行中，请稍候。" }, false, 409);
       return;
     }
@@ -531,8 +504,8 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
       }
       throw error;
     }
-    exportErrors.delete(projectId);
-    busyRegistry.set(projectId, {
+    exportErrors.delete(viewerProjectId);
+    busyRegistry.set(viewerProjectId, {
       kind: "export",
       progress: 1,
       text: "准备导出…",
@@ -540,6 +513,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
       resolution,
       specKey: spec.key,
     });
+    activeExportCount += 1;
     const run = options.runExport ?? exportVideo;
     void (async () => {
       try {
@@ -557,7 +531,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
               specKey: spec.key,
             };
             lease.update(nextBusy);
-            busyRegistry.set(projectId, {
+            busyRegistry.set(viewerProjectId, {
               ...nextBusy,
             });
           },
@@ -580,11 +554,12 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
           message,
           at: Date.now(),
         };
-        exportErrors.set(projectId, failure);
+        exportErrors.set(viewerProjectId, failure);
         await lease.finish(failure).catch(() => undefined);
-        log(`[viewer] 导出失败（${projectId} · ${spec.key}）：${message}`);
+        log(`[viewer] 导出失败（${viewerProjectId} · ${spec.key}）：${message}`);
       } finally {
-        busyRegistry.delete(projectId);
+        busyRegistry.delete(viewerProjectId);
+        activeExportCount = Math.max(0, activeExportCount - 1);
       }
     })();
     sendJson(
@@ -595,12 +570,140 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
     );
   };
 
+  /** 私有管理接口：仅本机管理凭证 + 拒绝浏览器来源。 */
+  const handleAdmin = async (
+    req: IncomingMessage,
+    res: ServerResponse,
+    action: string | undefined,
+    head: boolean,
+  ): Promise<void> => {
+    const method = req.method ?? "GET";
+    if (method !== "POST") {
+      res.setHeader("allow", "POST");
+      sendJson(res, { error: "METHOD_NOT_ALLOWED", message: "管理接口只支持 POST。" }, head, 405);
+      return;
+    }
+    // 浏览器发出的请求带 Origin 或 Sec-Fetch-Site / Dest；Node fetch 只带 sec-fetch-mode: cors
+    const fromBrowser =
+      req.headers.origin !== undefined ||
+      req.headers["sec-fetch-site"] !== undefined ||
+      req.headers["sec-fetch-dest"] !== undefined;
+    if (fromBrowser) {
+      sendJson(res, { error: "FORBIDDEN_ORIGIN", message: "管理接口拒绝浏览器来源请求。" }, head, 403);
+      return;
+    }
+    const presented = typeof req.headers[VIEWER_ADMIN_HEADER] === "string" ? req.headers[VIEWER_ADMIN_HEADER] : "";
+    if (!admin || !keyMatches(presented, admin.token)) {
+      sendJson(res, { error: "UNAUTHORIZED", message: "未认证的管理请求。" }, head, 401);
+      return;
+    }
+    if (action === "health") {
+      sendJson(
+        res,
+        {
+          ok: true,
+          instanceId: admin.instanceId,
+          pid: process.pid,
+          port: actualPort,
+          appVersion: admin.appVersion,
+          protocolVersion: admin.protocolVersion,
+          startedAt: admin.startedAt,
+        },
+        head,
+      );
+      return;
+    }
+    if (action === "status") {
+      const current = await stats();
+      sendJson(
+        res,
+        {
+          ok: true,
+          running: true,
+          instanceId: admin.instanceId,
+          pid: process.pid,
+          port: actualPort,
+          appVersion: admin.appVersion,
+          protocolVersion: admin.protocolVersion,
+          startedAt: admin.startedAt,
+          projectCount: current.projectCount,
+          activeExports: current.activeExports,
+        },
+        head,
+      );
+      return;
+    }
+    if (action === "register") {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(await readBody(req));
+      } catch {
+        sendJson(res, { error: "INVALID_BODY", message: "请求体需要是 JSON（projectDir）。" }, head, 400);
+        return;
+      }
+      const projectDir = isRecord(payload) && typeof payload.projectDir === "string" ? payload.projectDir.trim() : "";
+      if (projectDir === "") {
+        sendJson(res, { error: "INVALID_BODY", message: "缺少 projectDir。" }, head, 400);
+        return;
+      }
+      try {
+        const { entry } = await store.register(projectDir);
+        sendJson(
+          res,
+          {
+            ok: true,
+            viewerProjectId: entry.viewerProjectId,
+            projectId: entry.name,
+            port: actualPort,
+            url: baseUrlOf(entry.viewerProjectId),
+          },
+          head,
+        );
+      } catch (error) {
+        sendJson(
+          res,
+          { error: "INVALID_PROJECT", message: error instanceof Error ? error.message : String(error) },
+          head,
+          400,
+        );
+      }
+      return;
+    }
+    if (action === "stop") {
+      if (activeExportCount > 0) {
+        sendJson(
+          res,
+          {
+            error: "EXPORT_ACTIVE",
+            message: `仍有 ${activeExportCount} 个导出任务在进行中，暂时不能停止 Viewer 服务。`,
+          },
+          head,
+          409,
+        );
+        return;
+      }
+      sendJson(res, { ok: true, stopping: true }, head);
+      setImmediate(() => admin.onStop());
+      return;
+    }
+    sendJson(res, { error: "NOT_FOUND", message: "未知的管理操作。" }, head, 404);
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? "GET";
     const head = isHead(req);
     const url = new URL(req.url ?? "/", `http://${host}`);
     const rawPath = url.pathname;
     const segments = rawPath.split("/").filter((part) => part !== "");
+    if (segments[0] === "internal") {
+      const action = segments.length === 2 ? safeDecode(segments[1] ?? "") : undefined;
+      if (action === undefined) {
+        sendJson(res, { error: "NOT_FOUND", message: "Not Found" }, head, 404);
+        return;
+      }
+      await handleAdmin(req, res, action, head);
+      return;
+    }
     const isExportPath = segments[0] === "view" && segments.length === 4 && segments[3] === "export";
     if (method !== "GET" && method !== "HEAD" && !(method === "POST" && isExportPath)) {
       res.setHeader("allow", "GET, HEAD");
@@ -620,7 +723,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
     // 索引页：/view/<key>/ 或 /view/<key>
     if (segments.length === 2) {
       if (!rawPath.endsWith("/")) {
-        res.writeHead(308, { location: `${VIEW_PREFIX}/${key}/`, "cache-control": "no-store" });
+        res.writeHead(308, { location: `${VIEW_PREFIX}/${encodeURIComponent(key)}/`, "cache-control": "no-store" });
         res.end();
         return;
       }
@@ -658,7 +761,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
     // 项目展示页
     if (segments.length === 3) {
       if (!rawPath.endsWith("/")) {
-        res.writeHead(308, { location: `${VIEW_PREFIX}/${key}/${encodeURIComponent(projectId)}/`, "cache-control": "no-store" });
+        res.writeHead(308, { location: `${VIEW_PREFIX}/${encodeURIComponent(key)}/${encodeURIComponent(projectId)}/`, "cache-control": "no-store" });
         res.end();
         return;
       }
@@ -680,6 +783,7 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
       const snapshot = await buildViewerState(projectDir, projectId, {
         busy: busyRegistry.get(projectId) ?? runtime.busy,
         exportError: exportErrors.get(projectId) ?? runtime.error,
+        fallbackId: basename(projectDir),
       });
       if (!snapshot) {
         sendJson(res, { error: "项目不存在" }, head);
@@ -737,34 +841,8 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
     sendText(res, 404, "Not Found", head);
   };
 
-  /** 读取 / 创建共享状态（只做一次）：key 与首选端口来自 viewer.json。 */
-  const prepareIdentity = async (): Promise<void> => {
-    if (identityReady) return;
-    identityReady = true;
-    if (configuredStateFile === null) {
-      preferredPort ??= DEFAULT_VIEWER_PORT;
-      return;
-    }
-    const shared = await loadOrCreateViewerState(
-      configuredStateFile,
-      options.port !== undefined && options.port > 0 ? options.port : DEFAULT_VIEWER_PORT,
-    );
-    if (!shared) {
-      preferredPort ??= DEFAULT_VIEWER_PORT;
-      return;
-    }
-    stateFile = configuredStateFile;
-    key = shared.key;
-  };
-
-  const persistActualPort = async (): Promise<void> => {
-    if (!stateFile) return;
-    // 成功监听后把实际端口写回：显式 0 端口 / 主端口被占退回临时端口时，其他进程也能找到它
-    await writeViewerState(stateFile, { port: actualPort, key }).catch(() => undefined);
-  };
-
-  const listen = (port: number): Promise<void> =>
-    new Promise<void>((resolveStart, rejectStart) => {
+  const listen = (port: number): Promise<number> =>
+    new Promise<number>((resolveStart, rejectStart) => {
       const server = createServer((req, res) => {
         void handle(req, res).catch((error: unknown) => {
           log(`[viewer] 请求失败：${error instanceof Error ? error.message : String(error)}`);
@@ -778,130 +856,185 @@ export const createViewerService = (options: ViewerOptions): ViewerService => {
       };
       const onListening = (): void => {
         server.off("error", onError);
-        // 不让展示服务拖住进程退出：MCP 客户端关闭 stdin 后进程要能正常结束
-        server.unref();
+        if (!options.keepAlive) server.unref();
         const address = server.address();
         actualPort = typeof address === "object" && address !== null ? address.port : port;
         httpServer = server;
-        external = false;
-        log(`[viewer] listening on ${origin()}${VIEW_PREFIX}/<key>/`);
-        resolveStart();
+        log(`[viewer] listening on ${origin()}`);
+        resolveStart(actualPort);
       };
       server.once("error", onError);
       server.once("listening", onListening);
       server.listen(port, host);
     });
 
-  const ensureStarted = async (projectId: string): Promise<{ reused: boolean }> => {
-    if (actualPort > 0) {
-      if (!external) return { reused: true };
-      // 复用了别的进程的共享 Viewer：它可能随宿主进程退出，还在就直接复用，不在了自己重新拉起
-      if (await probeViewer(actualPort, key, `${encodeURIComponent(projectId)}/state`, 500)) {
-        return { reused: true };
-      }
-      actualPort = 0;
-      external = false;
-      httpServer = undefined;
-    }
-    if (starting) {
-      await starting;
-      return { reused: true };
-    }
-    const failStart = (cause: unknown): Error =>
-      new Error(`启动作品展示服务失败：${cause instanceof Error ? cause.message : String(cause)}`);
-    let reused = false;
-    starting = (async () => {
-      await prepareIdentity();
-      // 默认端口固定优先 31415（除非显式指定）；读上次的 viewer.json 只用于「复用运行中的共享 Viewer」
-      const desired = preferredPort ?? DEFAULT_VIEWER_PORT;
-      try {
-        await listen(desired);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "EADDRINUSE") throw failStart(error);
-        const stored = configuredStateFile !== null ? await readViewerState(configuredStateFile) : undefined;
-        // 端口被占：若同机另一个 flying-free Viewer（viewer.json 同一个 key）在跑且能展示这个项目，就复用它
-        if (configuredStateFile !== null) {
-          const sharedKey = stored?.key ?? key;
-          const candidates = stored !== undefined && stored.port !== desired ? [desired, stored.port] : [desired];
-          for (const candidate of candidates) {
-            const waitMs = candidate === desired ? 1500 : 300;
-            if (!(await waitForViewerAlive(candidate, sharedKey, waitMs))) continue;
-            if (await probeViewer(candidate, sharedKey, `${encodeURIComponent(projectId)}/state`, 500)) {
-              key = sharedKey;
-              actualPort = candidate;
-              external = true;
-              reused = true;
-              return;
-            }
-          }
-        }
-        // 端口被别的程序占了 / 对方的 Viewer 看不到这个项目：优先沿用上次的备用端口，再退回临时端口
-        log(`[viewer] 端口 ${desired} 不可复用，改用备用端口`);
-        if (stored !== undefined && stored.port !== desired) {
-          try {
-            await listen(stored.port);
-          } catch (reuseError) {
-            if ((reuseError as NodeJS.ErrnoException).code !== "EADDRINUSE") throw failStart(reuseError);
-            try {
-              await listen(0);
-            } catch (fallbackError) {
-              throw failStart(fallbackError);
-            }
-          }
-        } else {
-          try {
-            await listen(0);
-          } catch (fallbackError) {
-            throw failStart(fallbackError);
-          }
-        }
-      }
-      await persistActualPort();
-    })();
-    try {
-      await starting;
-    } finally {
-      starting = undefined;
-    }
-    return { reused };
-  };
-
-  const open = async (projectDir: string, projectId?: string): Promise<OpenViewerResult> => {
-    const dir = resolve(projectDir);
-    const info = await stat(dir).catch(() => undefined);
-    if (!info?.isDirectory()) throw new Error(`项目目录不存在：${dir}`);
-    const id = projectId ?? basename(dir);
-    if (!isProjectId(id)) throw new Error(`项目目录名「${id}」不能作为展示项目 id（需字母或数字开头，只含字母数字 . _ -）。`);
-    registry.set(id, dir);
-    const started = await ensureStarted(id);
-    return { projectId: id, url: baseUrlOf(id), port: actualPort, reused: started.reused };
-  };
-
   const close = async (): Promise<void> => {
     const server = httpServer;
     httpServer = undefined;
     actualPort = 0;
-    external = false;
-    starting = undefined;
-    registry.clear();
     busyRegistry.clear();
-    // 不删除共享 viewer.json：key / 端口留给下一个进程，展示地址保持稳定
+    exportErrors.clear();
     if (!server) return;
     server.closeAllConnections?.();
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
   };
 
   return {
+    listen,
+    port: () => actualPort,
+    urlFor: (viewerProjectId: string) => baseUrlOf(viewerProjectId),
+    registerProject: async (projectDir: string) => {
+      const { entry } = await store.register(projectDir);
+      return { entry, url: baseUrlOf(entry.viewerProjectId) };
+    },
+    listProjectCards,
+    setBusy: (viewerProjectId: string, busy: ViewerBusy | null): void => {
+      if (busy === null) busyRegistry.delete(viewerProjectId);
+      else busyRegistry.set(viewerProjectId, busy);
+    },
+    activeExports: () => activeExportCount,
+    stats,
+    close,
+  };
+};
+
+/**
+ * 进程内展示服务（单进程生命周期，不派生后台 Daemon）。
+ * 保留给测试注入与工具内直接使用；MCP 默认通过 Viewer Client 连接共享 Daemon。
+ */
+export const createViewerService = (options: ViewerOptions): ViewerService => {
+  const cwd = resolve(options.cwd);
+  const host = options.host;
+  const configuredStateFile = options.stateFile === undefined ? defaultViewerFile() : options.stateFile;
+  const log = options.onLog ?? (() => undefined);
+  const store = createProjectStore({ workspaceDir: cwd, file: null });
+  const urlByDir = new Map<string, string>();
+  const urlByViewerId = new Map<string, string>();
+  let key = newViewerKey();
+  let preferredPort = options.port;
+  let stateFile: string | null = null;
+  let identityReady = false;
+  let server: ViewerHttpService | undefined;
+  let starting: Promise<void> | undefined;
+
+  const prepareIdentity = async (): Promise<void> => {
+    if (identityReady) return;
+    identityReady = true;
+    if (configuredStateFile === null) {
+      preferredPort ??= DEFAULT_VIEWER_PORT;
+      return;
+    }
+    const shared = await loadOrCreateViewerSharedState(
+      configuredStateFile,
+      options.port !== undefined && options.port > 0 ? options.port : DEFAULT_VIEWER_PORT,
+    );
+    if (!shared) {
+      preferredPort ??= DEFAULT_VIEWER_PORT;
+      return;
+    }
+    stateFile = configuredStateFile;
+    key = shared.key;
+  };
+
+  const ensureStarted = async (): Promise<{ reused: boolean }> => {
+    if (server && server.port() > 0) return { reused: true };
+    if (starting) {
+      await starting;
+      return { reused: true };
+    }
+    starting = (async () => {
+      await prepareIdentity();
+      const http = createViewerHttpServer({
+        cwd,
+        ...(host === undefined ? {} : { host }),
+        key,
+        projectStore: store,
+        onLog: log,
+        ...(options.viewerDist === undefined ? {} : { viewerDist: options.viewerDist }),
+        ...(options.runExport === undefined ? {} : { runExport: options.runExport }),
+      });
+      const desired = preferredPort ?? DEFAULT_VIEWER_PORT;
+      try {
+        if (desired === 0) {
+          await http.listen(0);
+        } else {
+          const stored = configuredStateFile !== null ? await readViewerSharedState(configuredStateFile) : undefined;
+          const candidates = [desired];
+          if (stored !== undefined && stored.port !== desired) candidates.push(stored.port);
+          candidates.push(0);
+          let bound = false;
+          let lastError: unknown;
+          for (const candidate of candidates) {
+            try {
+              await http.listen(candidate);
+              bound = true;
+              break;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+              lastError = error;
+            }
+          }
+          if (!bound) throw lastError;
+        }
+      } catch (error) {
+        await http.close().catch(() => undefined);
+        throw new Error(`启动作品展示服务失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+      server = http;
+      if (stateFile) {
+        await writeViewerSharedState(stateFile, { port: http.port(), key }).catch(() => undefined);
+      }
+    })();
+    try {
+      await starting;
+    } finally {
+      starting = undefined;
+    }
+    return { reused: false };
+  };
+
+  const open = async (projectDir: string, projectId?: string): Promise<OpenViewerResult> => {
+    const dir = resolve(projectDir);
+    const info = await stat(dir).catch(() => undefined);
+    if (!info?.isDirectory()) throw new Error(`项目目录不存在：${dir}`);
+    let registered;
+    try {
+      registered = await store.register(dir);
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error));
+    }
+    const viewerProjectId = registered.entry.viewerProjectId;
+    const started = await ensureStarted();
+    const active = server;
+    if (!active) throw new Error("启动作品展示服务失败：服务未就绪");
+    const url = active.urlFor(viewerProjectId);
+    urlByDir.set(dir, url);
+    urlByDir.set(registered.entry.dir, url);
+    urlByViewerId.set(viewerProjectId, url);
+    return {
+      projectId: projectId ?? basename(dir),
+      viewerProjectId,
+      url,
+      port: active.port(),
+      reused: started.reused,
+    };
+  };
+
+  return {
     open,
-    urlOf: (projectId: string): string | undefined => {
-      if (actualPort <= 0 || !registry.has(projectId)) return undefined;
-      return baseUrlOf(projectId);
+    urlOf: (projectDir: string): string | undefined => {
+      const dir = resolve(projectDir);
+      return urlByDir.get(dir) ?? urlByDir.get(projectDir) ?? urlByViewerId.get(projectDir);
     },
     setBusy: (projectId: string, busy: ViewerBusy | null): void => {
-      if (busy === null) busyRegistry.delete(projectId);
-      else busyRegistry.set(projectId, busy);
+      server?.setBusy(projectId, busy);
     },
-    close,
+    close: async (): Promise<void> => {
+      const active = server;
+      server = undefined;
+      urlByDir.clear();
+      urlByViewerId.clear();
+      if (active) await active.close();
+    },
   };
 };
