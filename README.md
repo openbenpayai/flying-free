@@ -100,8 +100,8 @@ npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 
 ### 自检与交付
 
-1. **一次调用完成验收**：`preview_sheet` 传 `preset` 即可——`quick`（整体 6 帧 + 首尾）、`standard`（整体 9 帧 + 首尾 + 转场，推荐默认）、`refine`（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。`include` 可关掉其中某项。正式页面整体检查同时生成 `cover.jpg`，并将工程、布局、时间轴、渲染四层审计摘要记录到 `.ff/quality.json`。
-2. **看问题清单，不看天书**：返回的 `issues` 是结构化问题清单（`type` / `severity` / `timeMs` / `selector` / `text`），照着改即可。`layout` 层已自动检测字幕末行孤字（`caption_orphan`）与疑似空白帧（`possible_blank_frame`，仅提示，黑场可能是刻意设计）。`timesMs` 可定点复看，默认写 `preview-detail.jpg`，不更新整体自检状态。`groups` 可自定义最多 8 组检查。自动审计不能替代看图，局部复看不能替代整体复检。
+1. **一次调用完成验收**：`preview_sheet` 传 `preset` 即可——`quick`（整体 6 帧 + 首尾）、`standard`（整体 9 帧 + 首尾 + 转场，推荐默认）、`refine`（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。`include` 按项覆盖预设默认（只传一项不会清掉其它默认）。预设会按页面实际情况自动降级：没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多时自动拆成多组，原因写在 `presetNotes` 里。正式页面整体检查同时生成 `cover.jpg`，并将工程、布局、时间轴、渲染四层审计摘要记录到 `.ff/quality.json`。
+2. **看问题清单，不看天书**：返回的 `issues` 是结构化问题清单（`type` / `severity` / `timeMs` / `selector` / `text`），照着改即可。问题处的原分辨率局部截图作为**独立图片**接在拼图之后返回（`cropIndex` 对应第 `cropIndex+1` 张，同时写到 `preview-crop-<n>.jpg`），不用自己再写截图脚本。`layout` 层已自动检测字幕末行孤字（`caption_orphan`）与疑似空白帧（`possible_blank_frame`，仅提示，黑场可能是刻意设计；它按"是否真的画出内容"判断，纯 CSS 画面不会被误判）。`timesMs` 可定点复看，默认写 `preview-detail.jpg`，不更新整体自检状态。`groups` 可自定义最多 8 组检查。CLI 的 `--json` 只返回路径、字节数与结构化数据，图片二进制不进 JSON。自动审计不能替代看图，局部复看不能替代整体复检。
 3. **交付作品页**：初版通过基础检查后，`open_viewer` 返回本地作品链接。可以搜索项目、播放或操作页面、切换规格和下载文件。Viewer 不接收创作指令，修改仍在 Agent 对话里完成。
 4. **按需导出**：默认由用户在 Viewer 自助导出。已经明确要求 MP4 时，Agent 继续调用 `render_video`，不再重复询问。`technicalCheck` 核对分辨率、帧率、时长、音轨和采样率，失败时不交付新成片。
 

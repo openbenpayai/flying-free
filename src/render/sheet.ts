@@ -59,6 +59,11 @@ export interface SheetGroupOptions {
   frames?: number;
   /** 指定截图时刻（毫秒，1–24 个，自动排序去重）；与 sampling 的 scenes / transitions 互斥。 */
   timesMs?: number[];
+  /**
+   * 转场边界过多时由 preset 自动拆组：只取第 index 段（从 1 开始）边界。
+   * 手写 groups 时不必传；它让「转场 1/3」这类组保持整体检查语义，不会退化成定点检查。
+   */
+  transitionChunk?: { index: number; total: number };
 }
 
 export interface SheetOptions {
@@ -178,8 +183,8 @@ export interface SheetIssue {
   sceneId?: string;
   selector?: string;
   text?: string;
-  /** 该问题在原分辨率下的局部截图（JPEG），只在请求 include.detailCrops 时给出 */
-  crop?: Buffer;
+  /** 对应 detailCrops 里的序号（0 开始）；MCP 返回的图片内容也按这个序号排列 */
+  cropIndex?: number;
 }
 
 /** 问题处的高清局部截图（原分辨率裁剪，不是拼图）。 */
@@ -203,6 +208,16 @@ export interface SheetIncludeOptions {
   blankFrames?: boolean;
   /** 为每个布局问题补一张原分辨率局部截图（默认 false，refine 预设开启） */
   detailCrops?: boolean;
+}
+
+/** 自检分阶段耗时：定位慢在打开页面、逐帧截图还是拼图。 */
+export interface SheetTimings {
+  openMs: number;
+  auditMs: number;
+  shotsMs: number;
+  cropsMs: number;
+  sheetsMs: number;
+  totalMs: number;
 }
 
 export interface SheetResult {
@@ -245,6 +260,12 @@ export interface SheetResult {
   detailCrops?: SheetDetailCrop[];
   /** 实际生效的预设 */
   preset?: SheetPreset;
+  /** 预设合并后的采样开关（显式传入的优先，其余按预设默认） */
+  include?: SheetIncludeOptions;
+  /** 预设自动降级 / 拆组的原因（例如页面没声明场景、转场太多被分组），给 Agent 一句说明 */
+  presetNotes?: string[];
+  /** 分阶段耗时（毫秒） */
+  timings?: SheetTimings;
 }
 
 /** 取样时刻：含 t=0 与成片末尾（末帧 = 动画跑完的最终画面）。 */
@@ -319,6 +340,7 @@ const samplingTimes = (
   info: PageInfo,
   durationMs: number,
   count: number,
+  transitionChunk?: { index: number; total: number },
 ): number[] => {
   if (sampling === "uniform") return frameTimes(count, durationMs);
   const scenes = declaredScenes(info);
@@ -332,7 +354,7 @@ const samplingTimes = (
       return Math.max(0, Math.min(durationMs, preview));
     });
   } else {
-    const boundaries = [
+    const allBoundaries = [
       ...new Set(
         scenes
           .slice(1)
@@ -340,9 +362,17 @@ const samplingTimes = (
           .filter((boundary) => boundary > 0 && boundary <= durationMs),
       ),
     ].sort((a, b) => a - b);
-    if (boundaries.length === 0) {
+    if (allBoundaries.length === 0) {
       throw new Error("页面声明的场景没有可用转场边界，不能使用 transitions 采样");
     }
+    // preset 自动拆组时每组只看自己那一段边界
+    const boundaries =
+      transitionChunk === undefined
+        ? allBoundaries
+        : allBoundaries.filter((_, index) => {
+            const size = Math.ceil(allBoundaries.length / transitionChunk.total);
+            return Math.floor(index / size) === transitionChunk.index - 1;
+          });
     times = boundaries.flatMap((boundary) => [Math.max(0, boundary - 1), Math.min(durationMs, boundary)]);
   }
   const unique = [...new Set(times.map((time) => Math.round(time)))].sort((a, b) => a - b);
@@ -599,32 +629,115 @@ const LAYOUT_AUDIT_SCRIPT = `(() => {
       }
     }
   }
-  /* 疑似空白帧：只报"这一帧几乎没有任何可见内容"，黑场是否刻意由 Agent 判断。 */
+  /* 疑似空白帧：只报"这一帧几乎没有任何可见内容"，黑场是否刻意由 Agent 判断。
+     只看文字 / img / svg / canvas 的存在会误判两类常见作品：纯 CSS 画的动画被判空白，
+     空的 canvas / svg 被判非空白。所以改成判断"有没有真的画出东西"。 */
   {
     const active = Array.from(document.querySelectorAll(".ff-scene")).filter((node) => !node.hasAttribute("hidden"));
     const scope = active[0] || document.body;
-    let visibleChars = 0;
-    if (scope) {
+    const painted = (() => {
+      if (!scope) return true;
+      // 1) 可见文字
+      let visibleChars = 0;
       const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
       let textNode = walker.nextNode();
       while (textNode && visibleChars < 2) {
         const value = String(textNode.nodeValue || "").trim();
-        if (value && textNode.parentElement && isVisible(textNode.parentElement)) visibleChars += Array.from(value).length;
+        if (value && textNode.parentElement && isVisible(textNode.parentElement)) {
+          visibleChars += Array.from(value).length;
+        }
         textNode = walker.nextNode();
       }
-    }
-    let media = 0;
-    if (scope && visibleChars < 2) {
-      for (const node of scope.querySelectorAll("img, svg, canvas, video, picture")) {
+      if (visibleChars >= 2) return true;
+      const colorOf = (element) => {
+        const value = getComputedStyle(element).backgroundColor || "";
+        const match = /rgba?\\(([^)]+)\\)/.exec(value);
+        if (!match) return null;
+        const parts = match[1].split(",").map((part) => Number(part.trim()));
+        const alpha = parts.length > 3 ? parts[3] : 1;
+        if (!(alpha >= 0.06)) return null;
+        return parts.slice(0, 3).join(",");
+      };
+      const baseColor = colorOf(document.body) || colorOf(document.documentElement) || "0,0,0";
+      const hasDrawableChild = (node) =>
+        node.querySelector("path, rect, circle, ellipse, line, polygon, polyline, text, image, use, foreignObject") !== null;
+      const canvasHasPixels = (canvas) => {
+        try {
+          const context = canvas.getContext && canvas.getContext("2d");
+          // WebGL / 其他上下文取不到 2d：无法判断，按"画了东西"处理，避免误报
+          if (!context) return true;
+          const width = Math.min(canvas.width, 64);
+          const height = Math.min(canvas.height, 64);
+          if (width < 1 || height < 1) return false;
+          const data = context.getImageData(0, 0, width, height).data;
+          for (let index = 3; index < data.length; index += 4) {
+            if (data[index] > 8) return true;
+          }
+          return false;
+        } catch {
+          // 被跨域素材污染 / 已失效：当作有内容，宁可漏报也不要误报
+          return true;
+        }
+      };
+      // 2) 媒体：img / video / picture 只要有尺寸就算画了；svg / canvas 要真的有内容
+      for (const node of scope.querySelectorAll("img, video, picture")) {
         if (!isVisible(node)) continue;
         const box = node.getBoundingClientRect();
-        if (box.width >= 8 && box.height >= 8) {
-          media += 1;
-          break;
+        if (box.width >= 8 && box.height >= 8) return true;
+      }
+      for (const node of scope.querySelectorAll("svg")) {
+        if (!isVisible(node) || !hasDrawableChild(node)) continue;
+        const box = node.getBoundingClientRect();
+        if (box.width >= 8 && box.height >= 8) return true;
+      }
+      for (const node of scope.querySelectorAll("canvas")) {
+        if (!isVisible(node) || !canvasHasPixels(node)) continue;
+        const box = node.getBoundingClientRect();
+        if (box.width >= 8 && box.height >= 8) return true;
+      }
+      // 3) 纯 CSS 绘制的画面：背景图 / 渐变 / 边框 / 阴影 / clip-path / 与底色不同的填充
+      const candidates = [scope, ...scope.querySelectorAll("*")];
+      for (const node of candidates) {
+        if (!isVisible(node)) continue;
+        const box = node.getBoundingClientRect();
+        if (box.width < 4 || box.height < 4) continue;
+        const style = getComputedStyle(node);
+        if (style.backgroundImage && style.backgroundImage !== "none") return true;
+        if (style.clipPath && style.clipPath !== "none") return true;
+        if (style.boxShadow && style.boxShadow !== "none") return true;
+        if (
+          style.borderTopWidth !== "0px" ||
+          style.borderLeftWidth !== "0px" ||
+          style.borderRightWidth !== "0px" ||
+          style.borderBottomWidth !== "0px"
+        ) {
+          const hasBorderColor = ["Top", "Right", "Bottom", "Left"].some((side) => {
+            const width = Number.parseFloat(style["border" + side + "Width"] || "0");
+            const color = style["border" + side + "Color"] || "";
+            const match = /rgba?\\(([^)]+)\\)/.exec(color);
+            const alpha = match && match[1].split(",").length > 3 ? Number(match[1].split(",")[3]) : 1;
+            return width >= 1 && alpha >= 0.06;
+          });
+          if (hasBorderColor) return true;
+        }
+        const fill = colorOf(node);
+        if (fill !== null && fill !== baseColor) return true;
+        // 文字以外的自绘内容：伪元素也算（纯 CSS 图标常用 ::before / ::after）
+        for (const pseudo of ["::before", "::after"]) {
+          const pseudoStyle = getComputedStyle(node, pseudo);
+          if (!pseudoStyle || pseudoStyle.content === "none" || pseudoStyle.content === "normal") continue;
+          if (pseudoStyle.backgroundImage && pseudoStyle.backgroundImage !== "none") return true;
+          const pseudoFill = /rgba?\\(([^)]+)\\)/.exec(pseudoStyle.backgroundColor || "");
+          if (pseudoFill) {
+            const parts = pseudoFill[1].split(",").map((part) => Number(part.trim()));
+            const alpha = parts.length > 3 ? parts[3] : 1;
+            if (alpha >= 0.06 && parts.slice(0, 3).join(",") !== baseColor) return true;
+          }
         }
       }
-    }
-    if (scope && visibleChars < 2 && media === 0) {
+      return false;
+    })();
+    if (scope && !painted) {
       add("possible_blank_frame", scope, scope.getBoundingClientRect(), "");
     }
   }
@@ -766,6 +879,7 @@ interface NormalizedGroup {
   sampling: SheetSampling;
   frames: number;
   timesMs?: number[];
+  transitionChunk?: { index: number; total: number };
 }
 
 const normalizeGroup = (
@@ -812,27 +926,35 @@ const normalizeGroup = (
     ...(input.timesMs === undefined
       ? {}
       : { timesMs: [...new Set(input.timesMs)].sort((a, b) => a - b) }),
+    ...(input.transitionChunk === undefined ? {} : { transitionChunk: input.transitionChunk }),
   };
 };
 
+/** 预设的默认采样开关：显式传入的键覆盖这里的值，其余按预设补齐（不做整对象替换）。 */
+export const presetIncludeOf = (preset: SheetPreset, include: SheetIncludeOptions = {}): SheetIncludeOptions => ({
+  overview: include.overview ?? true,
+  firstLast: include.firstLast ?? true,
+  transitions: include.transitions ?? preset !== "quick",
+  blankFrames: include.blankFrames ?? true,
+  detailCrops: include.detailCrops ?? preset === "refine",
+});
+
 /** 预设展开成采样组：把「整体 + 首尾 + 转场」固定下来，Agent 不用每次自己拼。 */
 export const presetGroups = (preset: SheetPreset, include: SheetIncludeOptions = {}): SheetGroupOptions[] => {
-  const wantOverview = include.overview !== false;
-  const wantTransitions = include.transitions ?? preset !== "quick";
-  const wantFirstLast = include.firstLast !== false;
+  const merged = presetIncludeOf(preset, include);
   const groups: SheetGroupOptions[] = [];
-  if (wantOverview) {
+  if (merged.overview !== false) {
     groups.push({
       name: "整体",
       sampling: "uniform",
       frames: preset === "quick" ? SHEET_DEFAULT_FRAMES : preset === "refine" ? 12 : 9,
     });
   }
-  if (wantFirstLast) {
+  if (merged.firstLast !== false) {
     // 首帧偏暗、末帧被转场吃掉是最高频的两类问题，单独成组放大看
     groups.push({ name: "首尾", sampling: "uniform", frames: 2 });
   }
-  if (wantTransitions) {
+  if (merged.transitions !== false) {
     groups.push({ name: "转场", sampling: "transitions" });
   }
   if (groups.length === 0) {
@@ -841,7 +963,89 @@ export const presetGroups = (preset: SheetPreset, include: SheetIncludeOptions =
   return groups.slice(0, SHEET_MAX_GROUPS);
 };
 
-const normalizeGroups = (options: SheetOptions): { groups: NormalizedGroup[]; preset?: SheetPreset } => {
+/**
+ * 预设按页面实际情况自动降级，避免「推荐流程反而报错」：
+ * - 页面没声明 scenes / 只有一幕 / 没有可用边界：转场组去掉（整体 + 首尾照常）
+ * - 转场帧数超过上限：拆成若干「转场 1/3」组，每组不超过上限
+ * 返回的 groups 已可直接采样；notes 说明降级原因，回显给 Agent。
+ */
+export const resolvePresetGroups = (
+  preset: SheetPreset,
+  include: SheetIncludeOptions = {},
+  info: { scenes?: readonly { startMs: number; endMs: number }[]; durationMs: number },
+): { groups: SheetGroupOptions[]; include: SheetIncludeOptions; notes: string[] } => {
+  const merged = presetIncludeOf(preset, include);
+  const notes: string[] = [];
+  const groups: SheetGroupOptions[] = [];
+  if (merged.overview !== false) {
+    groups.push({
+      name: "整体",
+      sampling: "uniform",
+      frames: preset === "quick" ? SHEET_DEFAULT_FRAMES : preset === "refine" ? 12 : 9,
+    });
+  }
+  if (merged.firstLast !== false) {
+    groups.push({ name: "首尾", sampling: "uniform", frames: 2 });
+  }
+  if (merged.transitions !== false) {
+    const scenes = info.scenes ?? [];
+    const boundaries = [
+      ...new Set(
+        scenes
+          .slice(1)
+          .map((scene) => scene.startMs)
+          .filter((boundary) => boundary > 0 && boundary <= info.durationMs),
+      ),
+    ].sort((a, b) => a - b);
+    if (scenes.length <= 1 || boundaries.length === 0) {
+      // 没有场景声明或只有一幕：转场采样无从谈起，直接降级而不是抛错
+      notes.push(
+        scenes.length === 0
+          ? "页面没有声明 window.__ff.scenes，转场组已跳过（只做整体 + 首尾）"
+          : "页面只有一幕，没有转场边界，转场组已跳过（只做整体 + 首尾）",
+      );
+    } else {
+      // 每个边界前后各一帧；超过上限时按边界数量平均拆成若干组
+      const framesPerBoundary = 2;
+      const maxBoundariesPerGroup = Math.max(1, Math.floor(SHEET_MAX_FRAMES / framesPerBoundary));
+      const chunkCount = Math.ceil(boundaries.length / maxBoundariesPerGroup);
+      const perChunk = Math.ceil(boundaries.length / chunkCount);
+      for (let index = 0; index < chunkCount; index += 1) {
+        groups.push({
+          name: chunkCount === 1 ? "转场" : `转场 ${index + 1}/${chunkCount}`,
+          sampling: "transitions",
+          ...(chunkCount === 1 ? {} : { transitionChunk: { index: index + 1, total: chunkCount } }),
+        });
+      }
+      if (chunkCount > 1) {
+        notes.push(
+          `转场边界 ${boundaries.length} 个，超过单组 ${SHEET_MAX_FRAMES} 帧上限，已拆成 ${chunkCount} 组（每组约 ${perChunk} 个边界）`,
+        );
+      }
+    }
+  }
+  if (groups.length === 0) {
+    throw new Error("include 把整体、首尾与转场都关掉了，至少留一组采样");
+  }
+  if (groups.length > SHEET_MAX_GROUPS) {
+    // 组数本身也有上限：留整体 + 首尾，转场组截断，并把原因说清楚
+    const trimmed = groups.slice(0, SHEET_MAX_GROUPS);
+    notes.push(`采样组超过 ${SHEET_MAX_GROUPS} 组上限，已保留前 ${SHEET_MAX_GROUPS} 组`);
+    return { groups: trimmed, include: merged, notes };
+  }
+  return { groups, include: merged, notes };
+};
+
+/**
+ * 采样计划：preset 要先拿到页面信息（有没有声明场景、有多少转场边界）才能降级，
+ * 所以这里只记「用哪个 preset」，真正的展开在页面打开之后。
+ */
+type SheetPlan =
+  | { kind: "groups"; groups: NormalizedGroup[]; preset?: SheetPreset }
+  | { kind: "preset"; preset: SheetPreset; include: SheetIncludeOptions }
+  | { kind: "single"; groups: NormalizedGroup[] };
+
+const normalizeGroups = (options: SheetOptions): SheetPlan => {
   if (options.groups !== undefined) {
     if (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined) {
       throw new Error("groups 与顶层 sampling / frames / timesMs 不能同时传入");
@@ -853,6 +1057,7 @@ const normalizeGroups = (options: SheetOptions): { groups: NormalizedGroup[]; pr
       throw new Error(`groups 要包含 1–${SHEET_MAX_GROUPS} 组（收到 ${options.groups.length} 组）`);
     }
     return {
+      kind: "groups",
       groups: options.groups.map((group, index) => normalizeGroup(group, index, options.groups?.length ?? 0)),
       // CLI 会把 preset 展开成 groups 再传进来，这里保留预设名以便结果里回显
       ...(options.preset === undefined ? {} : { preset: options.preset }),
@@ -862,13 +1067,10 @@ const normalizeGroups = (options: SheetOptions): { groups: NormalizedGroup[]; pr
     if (options.sampling !== undefined || options.frames !== undefined || options.timesMs !== undefined) {
       throw new Error("preset 与顶层 sampling / frames / timesMs 不能同时传入；要精细控制请改用 groups");
     }
-    const expanded = presetGroups(options.preset, options.include);
-    return {
-      groups: expanded.map((group, index) => normalizeGroup(group, index, expanded.length)),
-      preset: options.preset,
-    };
+    return { kind: "preset", preset: options.preset, include: options.include ?? {} };
   }
   return {
+    kind: "single",
     groups: [
       normalizeGroup(
         {
@@ -960,8 +1162,8 @@ export const cropClipOf = (
 };
 
 export const previewSheet = async (options: SheetOptions): Promise<SheetResult> => {
-  const normalized = normalizeGroups(options);
-  const requestedGroups = normalized.groups;
+  const startedAt = Date.now();
+  const plan = normalizeGroups(options);
   const entry = options.entry ?? PAGE_FILE;
   const entryPath = await resolveInside(options.projectDir, entry);
   if (!existsSync(entryPath)) throw new Error(`项目里还没有 ${entry}，先写出页面再自检。`);
@@ -971,11 +1173,18 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
   const url = pathToFileURL(entryPath).href;
   const dir = await mkdtemp(join(tmpdir(), "ff-sheet-"));
 
+  const timings: SheetTimings = { openMs: 0, auditMs: 0, shotsMs: 0, cropsMs: 0, sheetsMs: 0, totalMs: 0 };
   try {
     let viewport = resolveCanvas(options.canvas);
+    const openStartedAt = Date.now();
     let page = await open(url, viewport, options.signal);
+    timings.openMs += Date.now() - openStartedAt;
     let info!: PageInfo;
-    let plan: ReturnType<typeof planDuration>;
+    let duration!: ReturnType<typeof planDuration>;
+    let requestedGroups: NormalizedGroup[];
+    let presetName: SheetPreset | undefined;
+    let effectiveInclude: SheetIncludeOptions | undefined;
+    const presetNotes: string[] = [];
     let resolvedGroups: Array<NormalizedGroup & { times: number[] }>;
     let times: number[];
     let blockedRequests: string[];
@@ -984,8 +1193,8 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
     const allLayoutIssues: SheetLayoutIssue[] = [];
     let layoutAuditError: string | undefined;
     const detailCrops: SheetDetailCrop[] = [];
-    const wantCrops =
-      options.include?.detailCrops === true || (options.include?.detailCrops === undefined && options.preset === "refine");
+    let wantCrops = false;
+    let wantBlankFrames = true;
     try {
       info = await page.info();
       // 页面自己声明了画布（window.__ff.meta）且调用方没指定画幅：按页面的来（与导出一致）
@@ -995,20 +1204,44 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
         if (next.width !== viewport.width || next.height !== viewport.height) {
           await page.close();
           viewport = next;
+          const reopenStartedAt = Date.now();
           page = await open(url, viewport, options.signal);
+          timings.openMs += Date.now() - reopenStartedAt;
           info = await page.info();
         }
       }
-      plan = planDuration(info);
+      duration = planDuration(info);
+      // preset 的展开依赖页面信息（有没有声明场景、转场边界多少），所以放在这里做自动降级
+      if (plan.kind === "preset") {
+        const resolved = resolvePresetGroups(plan.preset, plan.include, {
+          scenes: declaredScenes(info),
+          durationMs: duration.durationMs,
+        });
+        requestedGroups = resolved.groups.map((group, index) =>
+          normalizeGroup(group, index, resolved.groups.length),
+        );
+        presetName = plan.preset;
+        effectiveInclude = resolved.include;
+        presetNotes.push(...resolved.notes);
+        wantCrops = resolved.include.detailCrops === true;
+        wantBlankFrames = resolved.include.blankFrames !== false;
+      } else {
+        requestedGroups = plan.groups;
+        presetName = plan.kind === "groups" ? plan.preset : undefined;
+        const include = options.include;
+        wantCrops = include?.detailCrops === true;
+        wantBlankFrames = include?.blankFrames !== false;
+        if (include !== undefined) effectiveInclude = presetIncludeOf(options.preset ?? "standard", include);
+      }
       resolvedGroups = requestedGroups.map((group) => {
         const groupTimes =
           group.timesMs === undefined
-            ? samplingTimes(group.sampling, info, plan.durationMs, group.frames)
+            ? samplingTimes(group.sampling, info, duration.durationMs, group.frames, group.transitionChunk)
             : group.timesMs;
         if (group.timesMs !== undefined) {
-          const outOfRange = groupTimes.find((time) => time > plan.durationMs);
+          const outOfRange = groupTimes.find((time) => time > duration.durationMs);
           if (outOfRange !== undefined) {
-            throw new Error(`${group.name}：timesMs 中的 ${outOfRange}ms 超出成片时长 ${plan.durationMs}ms`);
+            throw new Error(`${group.name}：timesMs 中的 ${outOfRange}ms 超出成片时长 ${duration.durationMs}ms`);
           }
         }
         return { ...group, times: groupTimes };
@@ -1022,9 +1255,12 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
         // 和导出一致：先定位到这一帧的时间点，再截图
         await page.seek(times[index] ?? 0);
         if (canAuditLayout) {
+          const auditStartedAt = Date.now();
           try {
             const raw = await page.evaluate?.(LAYOUT_AUDIT_SCRIPT);
-            const found = layoutIssuesOf(raw, times[index] ?? 0);
+            const found = layoutIssuesOf(raw, times[index] ?? 0).filter(
+              (issue) => wantBlankFrames || issue.code !== "possible_blank_frame",
+            );
             for (const issue of found) {
               if (allLayoutIssues.length >= 120) break;
               allLayoutIssues.push(issue);
@@ -1033,22 +1269,36 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
             layoutAuditError = error instanceof Error ? error.message : String(error);
             canAuditLayout = false;
           }
+          timings.auditMs += Date.now() - auditStartedAt;
         }
+        const shotStartedAt = Date.now();
         await writeFile(join(dir, `shot-${index}.jpg`), await page.screenshot({ quality: FRAME_QUALITY }));
+        timings.shotsMs += Date.now() - shotStartedAt;
       }
       if (options.includeCover !== false && resolvedGroups.some((group) => group.timesMs === undefined)) {
         // 作品封面：另截一帧代表性画面（确定性 seek，不放拼图里）
-        await page.seek(Math.round(plan.durationMs * COVER_AT_RATIO));
+        const coverStartedAt = Date.now();
+        await page.seek(Math.round(duration.durationMs * COVER_AT_RATIO));
         cover = await page.screenshot({ quality: COVER_QUALITY });
+        timings.shotsMs += Date.now() - coverStartedAt;
       }
       /* 问题处的原分辨率局部截图：让 Agent 一次调用就能看清细节，不用再自己写截图脚本 */
       if (wantCrops && allLayoutIssues.length > 0) {
+        const cropsStartedAt = Date.now();
         const seenCrop = new Set<string>();
+        /* 静态排版问题（孤字、越界、裁切）会在每一帧重复报同一处：同一 selector + code 只截一张，
+           否则 refine 会返回好几张一模一样的高清图，白白吃上下文。 */
+        const seenStaticCrop = new Set<string>();
         for (const issue of allLayoutIssues) {
           if (detailCrops.length >= SHEET_MAX_CROPS) break;
           const key = `${issue.timeMs}\u0000${issue.selector}`;
           if (seenCrop.has(key)) continue;
           seenCrop.add(key);
+          if (issue.code !== "possible_blank_frame") {
+            const staticKey = `${issue.code}\u0000${issue.selector}\u0000${issue.text ?? ""}`;
+            if (seenStaticCrop.has(staticKey)) continue;
+            seenStaticCrop.add(staticKey);
+          }
           const clip = cropClipOf(issue.rect, viewport);
           if (clip === undefined) continue;
           await page.seek(issue.timeMs);
@@ -1064,6 +1314,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
             // 局部截图失败不影响整体自检结果，拼图与问题清单仍然可用
           }
         }
+        timings.cropsMs += Date.now() - cropsStartedAt;
       }
       blockedRequests = [...page.blockedRequests];
       pageErrors = [...page.pageErrors];
@@ -1076,6 +1327,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
     const audio = await audioTracksOf(options.projectDir, info);
     const timeIndexes = new Map(times.map((time, index) => [time, index]));
     const groups: SheetGroupResult[] = [];
+    const sheetsStartedAt = Date.now();
     for (let groupIndex = 0; groupIndex < resolvedGroups.length; groupIndex += 1) {
       const group = resolvedGroups[groupIndex] as NormalizedGroup & { times: number[] };
       const layout = sheetLayout(group.times.length, viewport);
@@ -1104,12 +1356,13 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
         sampling: group.sampling,
         frames: group.times.length,
         timesMs: group.times,
-        coverage: samplingCoverage(group.times, plan.durationMs, scenes, group.sampling),
+        coverage: samplingCoverage(group.times, duration.durationMs, scenes, group.sampling),
         layoutIssues,
         ...(layoutAuditError === undefined ? {} : { layoutAuditError }),
         image,
       });
     }
+    timings.sheetsMs = Date.now() - sheetsStartedAt;
 
     const first = groups[0] as SheetGroupResult;
     const issues = issuesOf({
@@ -1117,16 +1370,25 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       pageErrors,
       blockedRequests,
       missingAudio: audio.missing,
-      durationSource: plan.source,
+      durationSource: duration.source,
     });
+    // 问题与局部截图对号：Agent 拿到 issue.cropIndex 就知道看第几张图
+    for (const issue of issues) {
+      if (issue.timeMs === undefined || issue.selector === undefined) continue;
+      const index = detailCrops.findIndex(
+        (crop) => crop.timeMs === issue.timeMs && crop.selector === issue.selector,
+      );
+      if (index >= 0) issue.cropIndex = index;
+    }
+    timings.totalMs = Date.now() - startedAt;
     return {
       entry,
       width: viewport.width,
       height: viewport.height,
       frames: first.frames,
       timesMs: first.timesMs,
-      durationMs: plan.durationMs,
-      durationSource: plan.source,
+      durationMs: duration.durationMs,
+      durationSource: duration.source,
       blockedRequests,
       pageErrors,
       scenes,
@@ -1138,10 +1400,13 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       coverage: first.coverage,
       image: first.image,
       ...(cover === undefined ? {} : { cover }),
-      ...(options.groups === undefined && normalized.preset === undefined ? {} : { groups }),
+      ...(plan.kind === "single" ? {} : { groups }),
       issues,
       ...(detailCrops.length === 0 ? {} : { detailCrops }),
-      ...(normalized.preset === undefined ? {} : { preset: normalized.preset }),
+      ...(presetName === undefined ? {} : { preset: presetName }),
+      ...(effectiveInclude === undefined ? {} : { include: effectiveInclude }),
+      ...(presetNotes.length === 0 ? {} : { presetNotes }),
+      timings,
     };
   } finally {
     await rm(dir, { recursive: true, force: true });

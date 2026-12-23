@@ -502,6 +502,107 @@ test("previewSheet：preset 与 groups / sampling 互斥，在打开页面前就
   assert.equal(calls.length, 0, "参数校验失败时不应启动 Chrome");
 });
 
+test("preset 自动降级：没有声明场景 / 只有一幕时跳过转场组，不报错", async () => {
+  // 没有 window.__ff.scenes 的普通 HTML
+  const plain = await project();
+  const plainOpen = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }) }]);
+  const plainResult = await previewSheet({ projectDir: plain, preset: "standard", open: plainOpen.open });
+  assert.deepEqual(plainResult.groups?.map((group) => group.name), ["整体", "首尾"]);
+  assert.match(plainResult.presetNotes?.join("\n") ?? "", /没有声明 window\.__ff\.scenes/);
+  assert.deepEqual(plainResult.issues, [], "降级不应产生新的参数错误");
+
+  // 只有一幕
+  const single = await project();
+  const singleOpen = makeOpen([
+    { info: pageInfo({ explicitDurationMs: 3000, scenes: [{ id: "only", startMs: 0, endMs: 3000 }] }) },
+  ]);
+  const singleResult = await previewSheet({ projectDir: single, preset: "standard", open: singleOpen.open });
+  assert.deepEqual(singleResult.groups?.map((group) => group.name), ["整体", "首尾"]);
+  assert.match(singleResult.presetNotes?.join("\n") ?? "", /只有一幕/);
+});
+
+test("preset 自动拆组：转场边界过多时分成多组，每组不超过 24 帧", async () => {
+  const dir = await project();
+  // 20 幕 → 19 个边界 → 38 帧，超过单组 24 帧上限
+  const scenes = Array.from({ length: 20 }, (_, index) => ({
+    id: `s${index + 1}`,
+    startMs: index * 1000,
+    endMs: (index + 1) * 1000,
+  }));
+  const { open } = makeOpen([{ info: pageInfo({ explicitDurationMs: 20_000, scenes }) }]);
+
+  const result = await previewSheet({ projectDir: dir, preset: "standard", open });
+
+  const names = result.groups?.map((group) => group.name) ?? [];
+  assert.deepEqual(names.slice(0, 2), ["整体", "首尾"]);
+  const transitionGroups = result.groups?.filter((group) => group.sampling === "transitions") ?? [];
+  assert.equal(transitionGroups.length, 2, "38 帧要拆成 2 组");
+  for (const group of transitionGroups) {
+    assert.ok(group.frames <= SHEET_MAX_FRAMES, `每组帧数不能超过上限（实际 ${group.frames}）`);
+  }
+  assert.match(result.presetNotes?.join("\n") ?? "", /已拆成 2 组/);
+});
+
+test("include 按预设合并默认值：只关一项不会把 refine 的局部截图一起丢掉", async () => {
+  const dir = await project();
+  const { open } = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }) }]);
+
+  const result = await previewSheet({
+    projectDir: dir,
+    preset: "refine",
+    include: { transitions: false },
+    open,
+  });
+
+  assert.equal(result.include?.transitions, false, "显式关掉的转场生效");
+  assert.equal(result.include?.detailCrops, true, "refine 默认的局部截图仍在");
+  assert.equal(result.include?.blankFrames, true);
+  assert.deepEqual(result.groups?.map((group) => group.name), ["整体", "首尾"]);
+});
+
+test("include.blankFrames=false 时不再报疑似空白帧", async () => {
+  const dir = await project();
+  const blank = { code: "possible_blank_frame", selector: "body", rect: { left: 0, top: 0, right: 10, bottom: 10, width: 10, height: 10 } };
+
+  const on = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }), layout: [blank] }]);
+  const withBlank = await previewSheet({ projectDir: dir, frames: 2, open: on.open });
+  assert.ok(withBlank.issues?.some((issue) => issue.type === "possible_blank_frame"), "默认会报");
+
+  const off = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }), layout: [blank] }]);
+  const withoutBlank = await previewSheet({ projectDir: dir, frames: 2, include: { blankFrames: false }, open: off.open });
+  assert.ok(!withoutBlank.issues?.some((issue) => issue.type === "possible_blank_frame"), "关掉后不再报");
+});
+
+test("previewSheet：返回分阶段耗时，总耗时不为负", async () => {
+  const dir = await project();
+  const { open } = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }) }]);
+  const result = await previewSheet({ projectDir: dir, frames: 2, open });
+  assert.ok(result.timings !== undefined, "要带分阶段耗时");
+  assert.ok((result.timings?.totalMs ?? -1) >= 0);
+  assert.ok((result.timings?.shotsMs ?? -1) >= 0);
+  assert.ok((result.timings?.sheetsMs ?? -1) >= 0);
+});
+
+test("previewSheet：同一处静态排版问题逐帧重复时只截一张局部图，问题清单仍逐帧保留", async () => {
+  const dir = await project();
+  const layout = {
+    code: "caption_orphan",
+    selector: "div#ff-captions",
+    text: "孤字",
+    rect: { left: 10, top: 10, right: 210, bottom: 60, width: 200, height: 50 },
+  };
+  const { open } = makeOpen([{ info: pageInfo({ explicitDurationMs: 4000 }), layout: [layout] }]);
+
+  const result = await previewSheet({ projectDir: dir, frames: 5, preset: undefined, include: { detailCrops: true }, open });
+
+  assert.equal(result.layoutIssues.length, 5, "每一帧都记录受影响情况");
+  assert.equal(result.detailCrops?.length, 1, "同一处问题只出一张局部图");
+  const orphan = (result.issues ?? []).filter((issue) => issue.type === "caption_orphan");
+  assert.equal(orphan.length, 5, "问题清单仍逐帧保留");
+  assert.equal(orphan[0]?.cropIndex, 0, "第一个问题指向那张图");
+  assert.equal(orphan[4]?.cropIndex, undefined, "后续重复帧不再重复指向同一张图");
+});
+
 test("issuesOf：布局问题分级，空白帧只提示，页面报错与外网请求算 P0", () => {
   const issues = issuesOf({
     layoutIssues: [

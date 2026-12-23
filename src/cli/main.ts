@@ -79,14 +79,17 @@ const COMMAND_HELP: Record<string, string> = {
   init: `用法：npx -y flying-free init <目录> [--canvas 16:9|9:16|1:1|4:5] [--title <标题>] [--json]
 初始化项目目录并写入 .project.json（项目元信息）。目录名即项目 id：需以字母数字开头，只含字母数字 . _ -。
 目录已存在时只更新传入的字段，不覆盖已有页面和素材。`,
-  inspect: `用法：npx -y flying-free inspect [目录] [--sampling uniform|scenes|transitions] [--frames 1-24 | --times-ms 0,4200,4400] [--canvas 16:9|9:16|1:1|4:5] [--entry page.html] [--output preview.jpg] [--json]
-用 headless Chrome 按成片同一条渲染路径截图并拼成一张图。--frames 等间隔截 N 帧，默认写到 preview.jpg；
+  inspect: `用法：npx -y flying-free inspect [目录] [--preset quick|standard|refine] [--sampling uniform|scenes|transitions] [--frames 1-24 | --times-ms 0,4200,4400] [--canvas 16:9|9:16|1:1|4:5] [--entry page.html] [--output preview.jpg] [--json]
+用 headless Chrome 按成片同一条渲染路径截图并拼成一张图。
+--preset 一次完成验收：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（再加问题处原分辨率局部截图）。
+  预设会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界过多时自动拆成多组，原因写在 presetNotes。
+--frames 等间隔截 N 帧，默认写到 preview.jpg；
 --sampling uniform 按等间隔；scenes 每幕取一个代表画面；transitions 取每个转场边界前后各一帧。后两种模式不能与 --frames / --times-ms 混用。
 --times-ms 按指定毫秒时刻截 1–24 帧（逗号分隔，自动排序去重，与 --frames 互斥），默认写到 preview-detail.jpg。
 定点检查适合复看转场等局部画面，不刷新整体自检状态，也不覆盖作品封面。
 --entry 是项目内相对路径的入口页面（默认 page.html）；草稿自检可传 drafts/A.html。
 自动审计分 engineering / layout / timeline / render 四层；它不能代替实际查看拼图，报告始终标记 visualReviewRequired。
---json 额外返回场景覆盖、布局问题、音频与字幕检查、完整 quality 报告和 audit 摘要。`,
+--json 额外返回场景覆盖、布局问题、音频与字幕检查、结构化 issues、局部截图路径、分阶段耗时与完整 quality 报告；图片二进制不进 JSON。`,
   render: `用法：npx -y flying-free render [目录] [--output 成片.mp4] [--canvas 16:9|9:16|1:1|4:5] [--resolution 720p|1080p|2k|4k] [--fps 30] [--json]
 把 page.html 逐帧渲染并编码成 MP4（需要 Chrome + ffmpeg + ffprobe）。
 --output 是项目内相对路径；缺省按 brief.json / .project.json 标题命名。

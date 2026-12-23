@@ -648,7 +648,7 @@ test("doctor：旁白就绪单独判断，缺 ffprobe / ffmpeg 时给出可执�
   assert.match(full.voice.recommendation, /Edge TTS 免密钥/);
 });
 
-test("inspect：preset 展开成多组后不再传 preset（避免互斥校验误伤），refine 自动带上局部截图", async () => {
+test("inspect：preset 直接交给 previewSheet 展开（才能按页面情况降级），分组输出按实际返回分配", async () => {
   const dir = await tempDir("ff-cli-preset-");
   let received: SheetOptions | undefined;
   const result = await inspectCommand({
@@ -658,6 +658,7 @@ test("inspect：preset 展开成多组后不再传 preset（避免互斥校验�
       received = options;
       return sheetResult({
         preset: "refine",
+        include: { overview: true, firstLast: true, transitions: true, blankFrames: true, detailCrops: true },
         groups: [
           { name: "整体", targeted: false, sampling: "uniform", frames: 12, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g1") },
           { name: "首尾", targeted: false, sampling: "uniform", frames: 2, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g2") },
@@ -667,13 +668,59 @@ test("inspect：preset 展开成多组后不再传 preset（避免互斥校验�
     },
   });
 
-  assert.ok(received?.groups !== undefined, "preset 要展开成 groups 传下去");
-  assert.equal(received?.groups?.length, 3);
-  assert.equal(received?.preset, undefined, "展开成 groups 后不能再同时传 preset");
-  assert.deepEqual(received?.include, { detailCrops: true }, "refine 默认要带上问题处局部截图");
+  assert.equal(received?.preset, "refine", "preset 要原样传给 previewSheet，由它按页面情况展开");
+  assert.equal(received?.groups, undefined, "CLI 不再自己展开 preset");
   assert.equal(result.preset, "refine");
+  assert.equal(result.include?.detailCrops, true);
   assert.deepEqual(result.groups?.map((group) => group.name), ["整体", "首尾", "转场"]);
   assert.deepEqual(result.groups?.map((group) => group.output), ["preview.jpg", "preview-group-2.jpg", "preview-group-3.jpg"]);
+});
+
+test("inspect：preset 降级后分组变少时，输出路径按实际返回分配且不重复", async () => {
+  const dir = await tempDir("ff-cli-preset-degrade-");
+  const result = await inspectCommand({
+    projectDir: dir,
+    preset: "standard",
+    runSheet: async () =>
+      sheetResult({
+        preset: "standard",
+        presetNotes: ["页面没有声明 window.__ff.scenes，转场组已跳过（只做整体 + 首尾）"],
+        groups: [
+          { name: "整体", targeted: false, sampling: "uniform", frames: 9, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g1") },
+          { name: "首尾", targeted: false, sampling: "uniform", frames: 2, timesMs: [0], coverage: sheetResult().coverage, layoutIssues: [], image: Buffer.from("g2") },
+        ],
+      }),
+  });
+
+  assert.deepEqual(result.groups?.map((group) => group.name), ["整体", "首尾"]);
+  assert.deepEqual(result.groups?.map((group) => group.output), ["preview.jpg", "preview-group-2.jpg"]);
+  assert.deepEqual(result.presetNotes, ["页面没有声明 window.__ff.scenes，转场组已跳过（只做整体 + 首尾）"]);
+});
+
+test("inspect：局部截图写成项目内文件，JSON 里只留路径与字节数（不含图片二进制）", async () => {
+  const dir = await tempDir("ff-cli-crops-");
+  const cropBytes = Buffer.from("crop-bytes");
+  const result = await inspectCommand({
+    projectDir: dir,
+    preset: "refine",
+    runSheet: async () =>
+      sheetResult({
+        preset: "refine",
+        issues: [{ type: "caption_orphan", severity: "P1", message: "孤字", timeMs: 1200, selector: "#ff-captions", cropIndex: 0 }],
+        detailCrops: [
+          { timeMs: 1200, selector: "#ff-captions", clip: { x: 0, y: 0, width: 40, height: 20 }, image: cropBytes },
+        ],
+      }),
+  });
+
+  const crop = result.detailCrops?.[0];
+  assert.equal(crop?.output, "preview-crop-1.jpg");
+  assert.equal(crop?.bytes, cropBytes.length);
+  assert.equal(await readFile(join(dir, "preview-crop-1.jpg"), "utf8"), "crop-bytes");
+  const serialized = JSON.stringify(result);
+  assert.ok(!serialized.includes("type\":\"Buffer"), "JSON 里不能出现 Buffer 序列化对象");
+  assert.ok(serialized.length < 20_000, `JSON 体积要小（实际 ${serialized.length} 字节）`);
+  assert.equal(result.issues?.[0]?.cropIndex, 0, "问题要带局部截图序号");
 });
 
 test("inspect：preset 与 sampling / timesMs / groups 互斥，在截图前就报错", async () => {

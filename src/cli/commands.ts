@@ -28,7 +28,6 @@ import {
 import { isResolution, RESOLUTIONS, specKeyOf, specOfSize, specSizeOf, type Resolution } from "../render/specs.ts";
 import {
   isSheetSampling,
-  presetGroups,
   previewSheet,
   SHEET_DEFAULT_FRAMES,
   SHEET_MAX_FRAMES,
@@ -46,6 +45,7 @@ import {
   type SheetResult,
   type SheetPreset,
   type SheetSampling,
+  type SheetTimings,
 } from "../render/sheet.ts";
 import {
   buildQualityReport,
@@ -354,8 +354,6 @@ export interface InspectGroupResult {
   targeted: boolean;
   output: string;
   outputPath: string;
-  /** 该组拼图的 JPEG 字节；MCP 直接返回给模型看 */
-  image: Buffer;
   width: number;
   height: number;
   frames: number;
@@ -365,8 +363,24 @@ export interface InspectGroupResult {
   sampling: SheetSampling;
   coverage: SheetCoverage;
   layoutIssues: SheetLayoutIssue[];
+  /** 该组拼图的 JPEG 字节数（不含图片本身：二进制不进 JSON） */
   bytes: number;
   warnings: string[];
+}
+
+/**
+ * 问题处的原分辨率局部截图：写成项目里的文件并回传路径。
+ * 图片二进制不进 JSON（Buffer 序列化后会膨胀几十倍，把上下文吃满）。
+ */
+export interface InspectDetailCrop {
+  timeMs: number;
+  selector: string;
+  sceneId?: string;
+  clip: { x: number; y: number; width: number; height: number };
+  /** 项目内相对路径，例如 preview-crop-1.jpg */
+  output: string;
+  outputPath: string;
+  bytes: number;
 }
 
 export interface InspectResult {
@@ -401,10 +415,16 @@ export interface InspectResult {
   elapsedMs: number;
   /** 结构化问题清单：一次调用就把要修的地方说清楚 */
   issues?: SheetIssue[];
-  /** 问题处的原分辨率局部截图 */
-  detailCrops?: SheetDetailCrop[];
+  /** 问题处的原分辨率局部截图（已写成项目里的文件，带相对 / 绝对路径） */
+  detailCrops?: InspectDetailCrop[];
   /** 实际生效的验收预设 */
   preset?: SheetPreset;
+  /** 预设合并后的采样开关 */
+  include?: SheetIncludeOptions;
+  /** 预设自动降级 / 拆组的原因 */
+  presetNotes?: string[];
+  /** 分阶段耗时（毫秒） */
+  timings?: SheetTimings;
   /** 多组采样时按请求顺序返回每组拼图与独立输出路径。 */
   groups?: InspectGroupResult[];
 }
@@ -481,20 +501,19 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   }
   const singleSampling = grouped ? "uniform" : options.sampling ?? "uniform";
   const singleTargeted = options.timesMs !== undefined;
-  // preset 与 groups 都按「多组」走：preset 先展开成整体 / 首尾 / 转场，再统一校验与出图
-  const multiGroup = grouped || presetMode;
+  // groups 按「多组」走；preset 交给 previewSheet 展开——它要先看页面声明了多少场景，
+  // 才能决定转场组要不要降级 / 拆组，CLI 在这里提前展开会把这层能力挡掉
+  const multiGroup = grouped;
   const requestedGroups: readonly InspectSheetGroupOptions[] = grouped
     ? (options.groups ?? [])
-    : presetMode
-      ? presetGroups(options.preset as SheetPreset, options.include)
-      : [
-          {
-            name: "整体",
-            ...(options.sampling === undefined ? {} : { sampling: options.sampling }),
-            ...(options.frames === undefined ? {} : { frames: options.frames }),
-            ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }),
-          },
-        ];
+    : [
+        {
+          name: "整体",
+          ...(options.sampling === undefined ? {} : { sampling: options.sampling }),
+          ...(options.frames === undefined ? {} : { frames: options.frames }),
+          ...(options.timesMs === undefined ? {} : { timesMs: options.timesMs }),
+        },
+      ];
   const validatedGroups = requestedGroups.map((group, index) =>
     validateGroup(group, multiGroup ? `第 ${index + 1} 组（${group.name ?? ""}）：` : ""),
   );
@@ -512,19 +531,22 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
       .slice(0, 32);
     return slug || `group-${index + 1}`;
   };
-  const outputs: Array<{ output: string; outputPath: string; targeted: boolean }> = [];
+  /** 为一组采样挑一个不与已有输出冲突的项目内路径。 */
   const usedOutputs = new Set<string>();
-  for (let index = 0; index < validatedGroups.length; index += 1) {
-    const group = validatedGroups[index] as ReturnType<typeof validateGroup>;
-    const source = requestedGroups[index];
-    const explicit = source?.output ?? (index === 0 ? options.output : undefined);
+  const reserveOutput = async (
+    name: string | undefined,
+    index: number,
+    targeted: boolean,
+    explicit: string | undefined,
+    count: number,
+  ): Promise<{ output: string; outputPath: string; targeted: boolean }> => {
     let output =
       explicit ??
       (index === 0
-        ? group.targeted
+        ? targeted
           ? "preview-detail.jpg"
           : "preview.jpg"
-        : `${group.targeted ? "preview-detail" : "preview"}-${slugOf(source?.name, index)}.jpg`);
+        : `${targeted ? "preview-detail" : "preview"}-${slugOf(name, index)}.jpg`);
     if (usedOutputs.has(output)) {
       if (explicit !== undefined) {
         throw new CliError(`多组拼图输出路径不能重复：${output}`, { code: "invalid_output" });
@@ -544,30 +566,46 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
         hint: "--output / groups[].output 必须是项目目录内的相对路径，例如 preview.jpg",
       });
     }
-    outputs.push({ output, outputPath, targeted: group.targeted });
+    void count;
+    return { output, outputPath, targeted };
+  };
+  const outputs: Array<{ output: string; outputPath: string; targeted: boolean }> = [];
+  if (!presetMode) {
+    for (let index = 0; index < validatedGroups.length; index += 1) {
+      const group = validatedGroups[index] as ReturnType<typeof validateGroup>;
+      const source = requestedGroups[index];
+      outputs.push(
+        await reserveOutput(
+          source?.name,
+          index,
+          group.targeted,
+          source?.output ?? (index === 0 ? options.output : undefined),
+          validatedGroups.length,
+        ),
+      );
+    }
   }
 
-  const effectiveInclude: SheetIncludeOptions | undefined =
-    options.include ?? (options.preset === "refine" ? { detailCrops: true } : undefined);
   const runSheet = options.runSheet ?? previewSheet;
   let result: SheetResult;
   try {
     result = await runSheet({
       projectDir,
-      ...(multiGroup
+      ...(presetMode
         ? {
-            groups: requestedGroups.map(({ output: _output, ...group }) => group),
-            // preset 已展开成 groups，include 的默认值要在这里解析好再传下去
-            ...(effectiveInclude === undefined ? {} : { include: effectiveInclude }),
+            preset: options.preset as SheetPreset,
+            ...(options.include === undefined ? {} : { include: options.include }),
           }
-        : {
-            sampling: singleSampling,
-            ...(singleTargeted
-              ? { timesMs: options.timesMs, includeCover: false }
-              : singleSampling === "uniform"
-                ? { frames: options.frames ?? SHEET_DEFAULT_FRAMES }
-                : {}),
-          }),
+        : multiGroup
+          ? { groups: requestedGroups.map(({ output: _output, ...group }) => group) }
+          : {
+              sampling: singleSampling,
+              ...(singleTargeted
+                ? { timesMs: options.timesMs, includeCover: false }
+                : singleSampling === "uniform"
+                  ? { frames: options.frames ?? SHEET_DEFAULT_FRAMES }
+                  : {}),
+            }),
       ...(options.canvas === undefined ? {} : { canvas: options.canvas }),
       ...(options.entry === undefined ? {} : { entry: options.entry }),
     });
@@ -589,14 +627,9 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     image: result.image,
   });
   const renderedGroups =
-    multiGroup && result.groups
+    result.groups !== undefined && result.groups.length > 0
       ? result.groups
-      : multiGroup
-        ? [singleGroupResult(requestedGroups[0]?.name?.trim() || "第 1 组", validatedGroups[0]?.targeted ?? false)]
-        : [singleGroupResult("整体", singleTargeted)];
-  if (renderedGroups.length !== outputs.length) {
-    throw new CliError("预览实现返回的分组数量与请求不一致", { code: "inspect_failed" });
-  }
+      : [singleGroupResult(requestedGroups[0]?.name?.trim() || "整体", validatedGroups[0]?.targeted ?? singleTargeted)];
 
   const warningsFor = (sheet: { blockedRequests: readonly string[]; pageErrors: readonly string[]; durationSource: SheetResult["durationSource"] }): string[] => {
     const warnings: string[] = [];
@@ -614,6 +647,25 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     return warnings;
   };
   const warnings = warningsFor(result);
+  // preset 模式的分组由 previewSheet 按页面情况决定（可能降级 / 拆组），输出路径按实际分组分配
+  if (presetMode) {
+    outputs.length = 0;
+    for (let index = 0; index < renderedGroups.length; index += 1) {
+      const group = renderedGroups[index] as (typeof renderedGroups)[number];
+      outputs.push(
+        await reserveOutput(
+          group.name,
+          index,
+          group.targeted,
+          index === 0 ? options.output : undefined,
+          renderedGroups.length,
+        ),
+      );
+    }
+  }
+  if (renderedGroups.length !== outputs.length) {
+    throw new CliError("预览实现返回的分组数量与请求不一致", { code: "inspect_failed" });
+  }
   const groupResults: InspectGroupResult[] = [];
   for (let index = 0; index < renderedGroups.length; index += 1) {
     const group = renderedGroups[index] as (typeof renderedGroups)[number];
@@ -634,10 +686,33 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
       sampling: group.coverage.sampling,
       coverage: group.coverage,
       layoutIssues: group.layoutIssues,
-      image: group.image,
       bytes: group.image.length,
       warnings: warningsFor(result),
     });
+  }
+
+  // 问题处的局部截图：写成文件，JSON 里只留路径与字节数（二进制不进 JSON）
+  const detailCrops: InspectDetailCrop[] = [];
+  if (result.detailCrops !== undefined) {
+    for (let index = 0; index < result.detailCrops.length; index += 1) {
+      const crop = result.detailCrops[index] as SheetDetailCrop;
+      const output = `preview-crop-${index + 1}.jpg`;
+      try {
+        const outputPath = await resolveInside(projectDir, output);
+        await writeFile(outputPath, crop.image);
+        detailCrops.push({
+          timeMs: crop.timeMs,
+          selector: crop.selector,
+          ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
+          clip: crop.clip,
+          output,
+          outputPath,
+          bytes: crop.image.length,
+        });
+      } catch {
+        // 单张局部截图写失败不影响整次自检；问题清单里仍保留 cropIndex 之外的定位信息
+      }
+    }
   }
 
   // 作品封面：只对正式页面（page.html）写 cover.jpg，草稿自检不覆盖正式作品封面
@@ -660,7 +735,7 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
   ).values()];
   const quality = await buildQualityReport({
     projectDir,
-    sheet: multiGroup ? { ...result, layoutIssues: uniqueLayoutIssues } : result,
+    sheet: renderedGroups.length > 1 ? { ...result, layoutIssues: uniqueLayoutIssues } : result,
   });
   const audit = summarizeQualityReport(quality);
   const first = groupResults[0] as InspectGroupResult;
@@ -692,9 +767,12 @@ export const inspectCommand = async (options: InspectOptions): Promise<InspectRe
     warnings,
     elapsedMs: Date.now() - startedAt,
     ...(result.issues === undefined ? {} : { issues: result.issues }),
-    ...(result.detailCrops === undefined ? {} : { detailCrops: result.detailCrops }),
-    ...(presetMode ? { preset: options.preset as SheetPreset } : {}),
-    ...(multiGroup ? { groups: groupResults } : {}),
+    ...(detailCrops.length === 0 ? {} : { detailCrops }),
+    ...(result.preset === undefined ? {} : { preset: result.preset }),
+    ...(result.include === undefined ? {} : { include: result.include }),
+    ...(result.presetNotes === undefined ? {} : { presetNotes: result.presetNotes }),
+    ...(result.timings === undefined ? {} : { timings: result.timings }),
+    ...(renderedGroups.length > 1 ? { groups: groupResults } : {}),
   };
 };
 

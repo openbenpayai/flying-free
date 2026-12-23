@@ -1055,6 +1055,62 @@ test("preview_sheet groups：一次运行覆盖整体与局部，分别返回图
   assert.ok((await stat(join(cwd, "group-check", "shots", "transition.jpg"))).isFile());
 });
 
+test("preview_sheet：问题处局部截图作为独立 image 内容返回，并写明对应的问题序号", async () => {
+  const cwd = await tempDir("ff-mcp-crops-inspect-");
+  const CROP = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x11, 0x22, 0xff, 0xd9]);
+  const spyInspect: typeof inspectCommand = async (options) =>
+    inspectCommand({
+      ...options,
+      runSheet: async () =>
+        fakeSheet({
+          preset: "refine",
+          presetNotes: ["页面没有声明 window.__ff.scenes，转场组已跳过（只做整体 + 首尾）"],
+          issues: [
+            {
+              type: "caption_orphan",
+              severity: "P1",
+              message: "字幕末行只剩一两个字（孤字换行）",
+              timeMs: 1200,
+              selector: "#ff-captions",
+              cropIndex: 0,
+            },
+          ],
+          detailCrops: [
+            { timeMs: 1200, selector: "#ff-captions", clip: { x: 0, y: 0, width: 1008, height: 218 }, image: CROP },
+          ],
+        }),
+    });
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "crop-check" });
+  await callTool(server, "write_page", { project: "crop-check", content: "<!doctype html><h1>局部截图</h1>" });
+
+  const result = await callTool(server, "preview_sheet", { project: "crop-check", preset: "refine" });
+  assert.equal(result.isError, undefined);
+  const images = result.content.filter((item) => item.type === "image");
+  assert.equal(images.length, 2, "1 张拼图 + 1 张问题处局部截图，都要交给模型看");
+  assert.equal(images[1]?.type === "image" ? images[1].data : "", CROP.toString("base64"));
+  assert.ok((await stat(join(cwd, "crop-check", "preview-crop-1.jpg"))).isFile(), "局部截图落到项目里可复查");
+
+  const text = textOf(result);
+  const payload = JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) as {
+    preset: string;
+    presetNotes: string[];
+    issues: Array<{ type: string; cropIndex?: number }>;
+    detailCrops: Array<{ output: string; bytes: number; clip: { width: number } }>;
+  };
+  assert.equal(payload.preset, "refine");
+  assert.deepEqual(payload.presetNotes, ["页面没有声明 window.__ff.scenes，转场组已跳过（只做整体 + 首尾）"]);
+  assert.equal(payload.issues[0]?.cropIndex, 0);
+  assert.equal(payload.detailCrops[0]?.output, "preview-crop-1.jpg");
+  assert.equal(payload.detailCrops[0]?.bytes, CROP.length);
+  assert.equal(payload.detailCrops[0]?.clip.width, 1008);
+  assert.match(text, /局部截图/);
+});
+
 test("render_video：不再要求确认导出；没有 page.html 时拒绝，有页面即可渲染并返回实测规格", async () => {
   const cwd = await tempDir("ff-mcp-render-");
   const notifications: { method?: string; params?: Record<string, unknown> }[] = [];

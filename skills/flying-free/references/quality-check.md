@@ -26,17 +26,21 @@
 ## 自检怎么做
 
 - MCP 工具默认返回 compact，保留图片、验收必需字段、`quality` / `audit`、`coverage`、`layoutIssues` 与警告；需要完整诊断、原始列表或完整时间轴时才传 `detail: "full"`，不要为常规验收反复拉取完整载荷。
-- **MCP 整体检查**：`preview_sheet({ project, sampling: "uniform", frames: 9 })`（默认 6，最多 24；30 秒六幕优先 9–12 帧；草稿加 `path: "drafts/A.html"`）。也可以换采样策略：`sampling: "scenes"` 每幕取一个代表画面，`sampling: "transitions"` 取每个转场边界前后各一帧；后两者由 `window.__ff.scenes` 决定帧数与时刻（需要页面声明分镜，最多 24 帧），不能与 `frames` / `timesMs` 混用。工具返回图片、元数据和 `quality` / `audit` 四层报告（另含 `sampling`、`coverage`、`layoutIssues`、`audioTracks`、`missingAudio`、`warnings`、`outputPath` 等），拼图写到 `preview.jpg`。**直接查看工具结果里的图片**，只看元数据不算检查。每次整体自检记入 `.ff/quality.json`：`get_project_state().quality` 返回 `checked` / `errors` / `blockedRequests` / `warnings` / `checkedAt` 与 `audit` 摘要；改动页面或素材后旧记录 `stale: true`，最终交付仍需整体复检。
+- **首选：preset 一次完成整体验收**。`preview_sheet({ project, preset: "standard" })`（默认档）一次给出整体 9 帧 + 首尾 + 转场；`quick` 更快、`refine` 额外补问题处原分辨率局部截图。`include` 按项覆盖默认（例如只写 `{ transitions: false }`，不会连带关掉 refine 的局部截图）。预设会**按页面实际情况自动降级**：页面没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多（超过单组 24 帧）时自动拆成「转场 1/2」多组——降级原因写在 `presetNotes` 里，看到就按结果继续，不要回头排查参数。返回的问题处局部截图会作为独立图片接在拼图之后（`issues[].cropIndex` 对应第 `cropIndex+1` 张，同时写到 `preview-crop-<n>.jpg`），细节看不清就看这些图，不要自己再写截图脚本。
+- **MCP 整体检查（需要自己控帧数时）**：`preview_sheet({ project, sampling: "uniform", frames: 9 })`（默认 6，最多 24；30 秒六幕优先 9–12 帧；草稿加 `path: "drafts/A.html"`）。也可以换采样策略：`sampling: "scenes"` 每幕取一个代表画面，`sampling: "transitions"` 取每个转场边界前后各一帧；后两者由 `window.__ff.scenes` 决定帧数与时刻（需要页面声明分镜，最多 24 帧），不能与 `frames` / `timesMs` 混用。工具返回图片、元数据和 `quality` / `audit` 四层报告（另含 `sampling`、`coverage`、`layoutIssues`、`audioTracks`、`missingAudio`、`warnings`、`outputPath`、`timings` 等），拼图写到 `preview.jpg`。**直接查看工具结果里的图片**，只看元数据不算检查。每次整体自检记入 `.ff/quality.json`：`get_project_state().quality` 返回 `checked` / `errors` / `blockedRequests` / `warnings` / `checkedAt` 与 `audit` 摘要；改动页面或素材后旧记录 `stale: true`，最终交付仍需整体复检。
 - **MCP 定点检查**：`preview_sheet({ project, timesMs: [4100, 4200, 4400] })`，根据分镜时间检查切幕前后。`timesMs` 与 `frames` 及 `sampling: scenes | transitions` 互斥，1–24 个非负整数毫秒、不超过成片时长，自动排序去重；标签显示毫秒。默认写 `preview-detail.jpg`，不覆盖 `preview.jpg` / `cover.jpg`，不更新 `quality`。它只用于局部复检，不能代替整体验收。首轮一次选取所有需要的转场时间，不为每个元素单独截图。
 - **MCP 多组检查**：同轮既要整体又要转场等局部时，用 `preview_sheet({ project, groups: [{ sampling: "uniform", frames: 9 }, { timesMs: [4100, 4200, 4400] }] })` 一次打开作品页（1–8 组，顶层采样参数与 `groups` 互斥）。每组独立返回拼图，省略 `output` 时自动生成不冲突路径；集中查看返回的全部图片，再统一修改，不按每个问题重复开页面。
 - **CLI**：
 
 ```bash
+npx -y flying-free inspect <项目目录> --preset standard --json
 npx -y flying-free inspect <项目目录> --frames 9 --json
 npx -y flying-free inspect <项目目录> --sampling scenes --json
 npx -y flying-free inspect <项目目录> --sampling transitions --json
 npx -y flying-free inspect <项目目录> --times-ms 4100,4200,4400 --json
 ```
+
+`--json` 只返回路径、字节数与结构化数据：拼图是 `outputPath`，问题处局部截图是 `detailCrops[].outputPath`（`preview-crop-<n>.jpg`），图片二进制不会进 JSON，所以不必担心上下文被二进制撑爆。`presetNotes` 会说明预设自动降级 / 拆组的原因，`timings` 给出分阶段耗时。
 
 按实际返回的元数据逐项看：
 

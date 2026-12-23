@@ -98,11 +98,13 @@ open_viewer 交付 → 按需导出 MP4
 | `preset: "quick"` | 整体 6 帧 + 首尾（快速看一遍） |
 | `preset: "standard"` | 整体 9 帧 + 首尾 + 转场（**默认用这个**） |
 | `preset: "refine"` | 整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图 |
-| `include` | 关掉其中某项，如 `{ transitions: false }` |
+| `include` | 按项覆盖预设默认，如 `{ transitions: false }`（只改这一项，其它默认保留） |
 | `timesMs: [4100, 4200]` | 已知时刻的定点复检（与 preset 互斥） |
 | `path: "drafts/A.html"` | 草稿自检，不冒充正式页面 |
 
-返回结果里 **`issues` 是结构化问题清单**（`type` / `severity` / `timeMs` / `selector` / `text`），照着改就行，不用自己从拼图里找问题。`layout` 层已自动检测字幕末行孤字（`caption_orphan`，P1）与疑似空白帧（`possible_blank_frame`，仅提示——黑场可能是刻意设计）。同时运行 engineering / layout / timeline / render 四层审计，写入 `.ff/quality.json`。
+预设会**按页面实际情况自动降级**，不会因为作品形态不同而报错：页面没有声明 `window.__ff.scenes` 或只有一幕时自动跳过转场组；转场边界太多（超过单组 24 帧）时自动拆成「转场 1/2」多组。降级原因写在返回的 `presetNotes` 里，看到就直接按结果继续，不要回头排查采样参数。
+
+返回结果里 **`issues` 是结构化问题清单**（`type` / `severity` / `timeMs` / `selector` / `text`），照着改就行，不用自己从拼图里找问题。问题处的原分辨率局部截图会作为**独立图片**接在拼图之后返回，`issues` 里带 `cropIndex` 的问题对应第 `cropIndex+1` 张局部图，同时写到 `preview-crop-<n>.jpg`——需要看清细节时直接看这些图，不要自己再写截图脚本。`layout` 层已自动检测字幕末行孤字（`caption_orphan`，P1）与疑似空白帧（`possible_blank_frame`，仅提示——黑场可能是刻意设计；它按"是否真的画出内容"判断，纯 CSS 画面不会被误判）。同时运行 engineering / layout / timeline / render 四层审计，写入 `.ff/quality.json`；返回的 `timings` 给出本次自检各阶段耗时。
 
 **必须实际查看返回的图片再判断。** 自动审计通过不代表可以跳过视觉验收；它不判断构图、节奏、动效观感、声音表现与内容准确性。
 

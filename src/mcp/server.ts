@@ -17,7 +17,7 @@
  * stdout 只允许 JSON-RPC 消息；日志与调试信息一律写 stderr。
  */
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInside } from "../shared/path-guard.ts";
@@ -226,7 +226,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 - 旁白用 synth_voice（按最终文案用 segments 一次批量合成；生成或复用的音频自动登记到素材清单）；配乐与音效在 composition 的 music / sounds 中声明并随 build_composition 进入统一时间轴。字幕用 manage_captions（手工 upsert、按旁白 generate、import / export SRT/VTT），再经 build_composition 进入画面 overlay 与导出时间轴；手工改字不重跑 TTS。
 - 整项目版本用 manage_versions：create 手动快照、list / read 查看、restore 恢复整版（恢复前自动留存当前状态）、pin / unpin、prune。版本覆盖源码 / composition / scenes / 页面 / 素材 / 旁白 / 字幕 / 方案，不含 MP4 与 .ff 缓存；恢复以整项目为单位，不支持只恢复单场景。
 - 生成后按预算完成质量闭环：一次写出完整页面，按已确认方案直接制作，不重复规划；同类旁白批量合成测时，仅重做超时或读错片段。问题一次看全、集中修改并复检，不逐元素截图或整页重写。默认标准档（1 次初始整体检查、2 次修复复检、通常 1 次导出）；用户说「快一点 / 先给我看」用快速档（1 次初始检查、1 次修复），明确要求「精修 / 商业级」用精修档（4 次修复），不额外询问档位。P0（报错、无法播放、知识错误、缺失约定内容、导出失败）和 P1（截断、明显重叠、意外空白转场、明显音画不同步）解决即交付，不因新发现的配色、阴影、高光等 P2 优化重开循环；同一问题两轮未解决就换稳妥做法，超预算仍有阻塞时如实说明。
-- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：整体检查用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。不要把内部检查次数、报错堆栈全部展示给用户。
+- preview_sheet 提供与导出相同渲染路径的画面，必须实际查看图片：优先传 preset（quick / standard / refine，standard 是默认档），它会按页面实际情况自动降级（没有声明 window.__ff.scenes 或只有一幕就跳过转场组，转场边界过多自动拆成多组），降级原因写在 presetNotes 里，看到 notes 直接用结果继续，不要回头排查参数。整体检查也可以用 sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧；30 秒视频优先 9–12 帧），转场等局部问题用互斥的 timesMs（1–24 个）一次指定相邻毫秒时刻；同轮需要整体与局部时用 groups 一次打开作品页（最多 8 组，每组分别返回拼图与独立输出路径）。问题处局部截图会作为独立图片内容接在拼图之后返回（issues 里的 cropIndex 对应第 cropIndex+1 张），不用自己再写截图脚本。整体检查同时运行 engineering / layout / timeline / render 四层自动审计并写入 quality；自动审计和图片通过都不能替代视觉验收（visualReviewRequired 始终为 true）。scenes / transitions 采样要求页面声明 window.__ff.scenes，且不能与 frames / timesMs 混用。定点检查默认写 preview-detail.jpg，不刷新 quality，不能替代最终整体复检；定点通过但整体过期时仍须整体复检。不要把内部检查次数、报错堆栈全部展示给用户。
 - 初版通过基础检查后先用 open_viewer 交付可用预览；用户已确认需要 MP4 时继续导出，不等再次确认。只对明确交付/修改需要做检查，不主动排查无关源码或额外画幅。导出前完成画面与动态检查；render_video 返回 technicalCheck（分辨率 / 帧率 / 时长 / 音轨 / 采样率实测），status=fail 时以 technical_check_failed 拒绝交付并清理临时文件，不产生新成片。无 fail 且警告不影响交付时直接交付，无明确异常不追加音频分析或抽帧。只有发现影响交付的实际问题并修复后才重导，不因 P2 微调反复完整渲染。只有用户明确说「直接生成 MP4 / 帮我导出 / 修改后重新导出 / 不用问我，你决定」时才直接 render_video。交付时如实说明已完成项、规格与已知限制。
 - MCP 工具默认返回 compact，只保留执行与验收所需字段（路径、规格、计数、覆盖、冲突、警告、quality/audit、technicalCheck 等）；需要完整诊断、原始列表或完整时间轴时传 detail: "full"。read_skill 默认返回摘要、关键点与 Resource URI，需要完整原文或边界规则时传 detail: "full"（或读取对应 Resource），不要额外翻框架源码。
 - 作品页面保持自助交付：用户可以在作品页面里自己选择比例 / 分辨率、导出 MP4，或下载离线 HTML / 作品 ZIP / 源码 ZIP，不要求再回对话确认。Viewer 只承载只读预览与交付，不接收创作指令；修改回到本对话用 Agent 工具完成。不要把内部检查的技术细节全部展示给用户。
@@ -236,7 +236,7 @@ export const SERVER_INSTRUCTIONS = `flying-free 是宿主 Agent 的可视化创�
 1. check_environment 确认 inspect / render 是否可用；按任务需要调用 list_skills / read_skill 读取创作能力文档（导演与叙事、视觉设计、动态设计、页面协议、动画技术、交互、内容准确性、质量检查等），不必全部读完，也不要为同一规范重复读取原文。
 2. create_project 建项目（ASCII 目录名）。
 3. save_brief 保存最终确认的创作方案（confirmed: true）。需要旁白时先按最终文案用 synth_voice 的 segments 一次批量合成：默认 Edge TTS，先以 rate 0.95、zh-CN-YunxiNeural 避免系统朗读的赶促感；拿到真实 durationMs / startMs 后再写页面。之后简单作品用 write_page 写单文件自包含的 page.html（改稿用 read_page + edit_page）；多幕作品用 manage_scenes 维护 scenes/ 与 composition.json，宿主生成或获取的图片 / 视频 / 音频用 manage_assets.import / import_batch 入库，字幕用 manage_captions，再用 build_composition 组装 page.html，按多画幅响应式规范编写。
-4. preview_sheet 整体截图自检：sampling=uniform 的 frames 或 sampling=scenes / transitions（最多 24 帧）检查整体，直接查看返回的拼图，并核对 quality / audit（engineering / layout / timeline / render 四层）、coverage、layoutIssues、audioTracks / missingAudio 与字幕时间；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1 后复检。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图。按档位与问题优先级收敛，通过即交付。
+4. preview_sheet 整体截图自检：推荐直接传 preset（standard 为默认档；quick 快速看一遍，refine 补问题处局部截图），它会按页面情况自动降级 / 拆组，降级原因见 presetNotes。直接查看返回的拼图与局部截图，并核对 quality / audit（engineering / layout / timeline / render 四层）、coverage、layoutIssues、audioTracks / missingAudio 与字幕时间；同轮需要整体与转场等局部时用 groups 一次覆盖（最多 8 组），集中修复 P0 / P1 后复检。仅整体检查写 preview.jpg 并更新 quality，页面报错或外网拦截未清不能交付。转场等局部用 timesMs 定点复看，不把局部合格当作整体验收。自动审计通过仍必须实际看图。按档位与问题优先级收敛，通过即交付。
 5. open_viewer 取得作品页面只读预览与交付链接交给用户；用户在页面里预览、切换比例 / 分辨率、导出 MP4、下载离线 HTML / 作品 ZIP / 源码 ZIP，页面会自动刷新作品、方向、资料与交付文件；修改回到本对话用 Agent 工具完成。
 6. 仅当用户明确要求直接导出时调用 render_video 导出 MP4（需要项目已有 page.html，会校验 Chrome / ffmpeg 等环境；可按 canvas / resolution 指定规格）；按返回的 technicalCheck 与实测规格（宽高、fps、时长、字节数）汇报，pass 或无阻塞警告直接交付，不追加分析或抽帧。
 7. 随时用 get_project_state 恢复项目上下文与已确认需求：返回客观事实（brief、artifacts：page / video / drafts、quality：checked / errors / audit、composition / timeline、assets、versions、fingerprint、previewUrl），不规定下一步做什么；list_projects 列出历史项目。
@@ -727,7 +727,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   {
     name: "preview_sheet",
     description:
-      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可关掉其中某项。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 compact 保留验收所需字段，完整诊断传 detail: \"full\"。可用 path 指定草稿入口。",
+      "截图自检：用与导出相同的 headless Chrome 渲染路径，一次调用完成验收。最常用的是传 preset：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图），include 可按项覆盖默认值（只关一项不会连带丢掉其它默认）。preset 会按页面实际情况自动降级：没有声明 window.__ff.scenes 或只有一幕时跳过转场组，转场边界太多时自动拆成「转场 1/2」多组，降级原因写在 presetNotes 里，不要因为降级再手工排查参数。也可用 sampling 检查 uniform 等间隔、scenes 每幕代表画面或 transitions 每个边界前后（最多 24 帧），或用 timesMs 指定局部时刻，或用 groups 自定义最多 8 组。结果里 issues 是结构化问题清单（type / severity / timeMs / selector / text），照着改即可，不用自己从拼图里找；问题处局部截图会作为独立图片内容接在拼图之后返回，issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图，同时写到 preview-crop-<n>.jpg。layout 层已自动检测字幕末行孤字（caption_orphan）与疑似空白帧（possible_blank_frame，仅提示，黑场可能是刻意设计；它按「是否真的画出内容」判断，纯 CSS 画面不会被误判为空白）。整体检查默认写 preview.jpg、运行 engineering / layout / timeline / render 四层审计并记入 quality；timesMs 定点检查写 preview-detail.jpg，不刷新整体 quality。返回里的 timings 是本次自检的分阶段耗时（openMs / auditMs / shotsMs / cropsMs / sheetsMs / totalMs）。必须实际查看返回的图片再判断；自动审计通过不代表可以跳过视觉验收。默认 compact 保留验收所需字段，完整诊断传 detail: \"full\"。可用 path 指定草稿入口。",
     inputSchema: {
       type: "object",
       properties: {
@@ -736,11 +736,11 @@ export const TOOLS: readonly ToolDefinition[] = [
           type: "string",
           enum: [...SHEET_PRESETS],
           description:
-            "验收预设，推荐默认使用：quick（整体 6 帧）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。与 sampling / frames / timesMs / groups 互斥",
+            "验收预设，推荐默认使用：quick（整体 6 帧 + 首尾）/ standard（整体 9 帧 + 首尾 + 转场）/ refine（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。会按页面实际情况自动降级（无场景声明 / 单幕跳过转场，边界过多自动拆组），降级原因见 presetNotes。与 sampling / frames / timesMs / groups 互斥",
         },
         include: {
           type: "object",
-          description: "preset 下各采样开关：overview 整体、firstLast 首尾、transitions 转场、blankFrames 空帧检测、detailCrops 问题处局部截图；省略按 preset 默认",
+          description: "preset 下各采样开关，按项覆盖预设默认（只传一项不会清掉其它默认）：overview 整体、firstLast 首尾、transitions 转场、blankFrames 空帧检测、detailCrops 问题处局部截图",
           properties: {
             overview: { type: "boolean" },
             firstLast: { type: "boolean" },
@@ -1975,6 +1975,28 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
           ...group,
           image: withImage(images[index]?.length ?? group.bytes),
         }));
+        // 问题处的原分辨率局部截图：CLI 已写成项目里的文件，这里读回来作为独立 image 内容返回。
+        // 此前 compact 模式只回传描述，模型看不到高清细节，等于没解决"还要自己截图"。
+        const crops = result.detailCrops ?? [];
+        const cropImages = await Promise.all(
+          crops.map(async (crop) => {
+            try {
+              return await readFile(crop.outputPath);
+            } catch {
+              return undefined;
+            }
+          }),
+        );
+        const describedCrops = crops.map((crop, index) => ({
+          timeMs: crop.timeMs,
+          selector: crop.selector,
+          ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
+          clip: crop.clip,
+          bytes: crop.bytes,
+          output: crop.output,
+          outputPath: crop.outputPath,
+          ...(cropImages[index] === undefined ? {} : {}),
+        }));
         const payload =
           detail === "full"
             ? {
@@ -2001,18 +2023,10 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 coverage: result.coverage,
                 layoutIssues: result.layoutIssues,
                 ...(result.preset === undefined ? {} : { preset: result.preset }),
+                ...(result.include === undefined ? {} : { include: result.include }),
+                ...(result.presetNotes === undefined ? {} : { presetNotes: result.presetNotes }),
                 ...(result.issues === undefined ? {} : { issues: result.issues }),
-                ...(result.detailCrops === undefined
-                  ? {}
-                  : {
-                      detailCrops: result.detailCrops.map((crop) => ({
-                        timeMs: crop.timeMs,
-                        selector: crop.selector,
-                        ...(crop.sceneId === undefined ? {} : { sceneId: crop.sceneId }),
-                        clip: crop.clip,
-                        bytes: crop.image.length,
-                      })),
-                    }),
+                ...(describedCrops.length === 0 ? {} : { detailCrops: describedCrops }),
                 audioTracks: result.audioTracks,
                 missingAudio: result.missingAudio,
                 blockedRequests: result.blockedRequests,
@@ -2022,14 +2036,20 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
                 bytes: result.bytes,
                 warnings: result.warnings,
                 elapsedMs: result.elapsedMs,
+                ...(result.timings === undefined ? {} : { timings: result.timings }),
                 ...(renderedGroups.length > 0 ? { groups: describedGroups } : {}),
                 image: withImage(images[0]?.length ?? result.bytes),
                 ...(previewUrl === undefined ? {} : { previewUrl }),
               };
+        const cropNote =
+          describedCrops.length > 0
+            ? `\n另有 ${describedCrops.length} 张问题处原分辨率局部截图，接在拼图之后；issues 里带 cropIndex 的问题对应第 cropIndex+1 张局部图。`
+            : "";
         const instruction =
-          images.length > 1
+          (images.length > 1
             ? `\n共 ${images.length} 张拼图，按输出顺序在本结果的 image 内容里；请逐张查看，按 quality-check 集中修复阻塞问题后再决定是否交付。`
-            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按指南 quality-check 逐项检查后再决定是否交付。";
+            : "\n拼图图片在本结果的 image 内容里；请直接查看图片，按指南 quality-check 逐项检查后再决定是否交付。") +
+          cropNote;
         return {
           content: [
             {
@@ -2039,6 +2059,15 @@ export const createMcpServer = (options: McpServerOptions = {}): McpServer => {
             ...images.map(
               (image): ToolContent => ({ type: "image", data: image.toString("base64"), mimeType: "image/jpeg" }),
             ),
+            ...cropImages
+              .filter((image) => image !== undefined)
+              .map(
+                (image): ToolContent => ({
+                  type: "image",
+                  data: (image as Buffer).toString("base64"),
+                  mimeType: "image/jpeg",
+                }),
+              ),
           ],
         };
       }
