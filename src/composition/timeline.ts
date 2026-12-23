@@ -186,13 +186,14 @@ export const readCaptionCues = async (projectDir: string): Promise<TimelineCapti
   const cues: TimelineCaption[] = [];
   for (const raw of parsed.cues) {
     if (!isRecord(raw)) continue;
+    // 保留时间范围非法的字幕：交给时间轴冲突与 lint 明确报错，读取阶段不能静默过滤成「没问题」
     if (
       typeof raw.id !== "string" ||
       typeof raw.text !== "string" ||
       typeof raw.startMs !== "number" ||
       typeof raw.endMs !== "number" ||
-      raw.startMs < 0 ||
-      raw.endMs <= raw.startMs
+      !Number.isFinite(raw.startMs) ||
+      !Number.isFinite(raw.endMs)
     ) {
       continue;
     }

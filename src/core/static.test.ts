@@ -122,6 +122,28 @@ test("lint：单页静态检查发现音频引用与字幕越界，不修改任�
   assert.ok(result.issues.every((issue) => !("details" in issue)));
 });
 
+test("lint：时间范围非法的字幕不会被读取阶段静默丢弃，必须报错", async () => {
+  const dir = await tmp("ff-lint-invalid-caption-");
+  await writeFiles(dir, {
+    ".project.json": JSON.stringify({ id: "caps", title: "字幕", createdAt: 1, updatedAt: 1 }),
+    "page.html": '<!doctype html><html data-duration-ms="5000"><body><h1>ok</h1></body></html>',
+    "captions/captions.json": JSON.stringify({
+      version: 1,
+      cues: [
+        { id: "bad-order", text: "结束早于开始", startMs: 3000, endMs: 1000 },
+        { id: "negative", text: "负起点", startMs: -200, endMs: 800 },
+      ],
+    }),
+  });
+  const result = await lintCommand({ projectDir: dir });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, "fail");
+  const invalidIds = result.issues
+    .filter((issue) => issue.code === "caption_out_of_bounds")
+    .map((issue) => ("captionId" in issue ? issue.captionId : undefined));
+  assert.deepEqual(invalidIds.sort(), ["bad-order", "negative"]);
+});
+
 test("lint：合法单页静态检查通过，无 Chrome / 无写入需求", async () => {
   const dir = await tmp("ff-lint-ok-");
   await writeFiles(dir, {

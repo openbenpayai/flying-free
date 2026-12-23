@@ -384,13 +384,28 @@ export const captionTimingIssues = (
 ): QualityIssue[] => {
   const issues: QualityIssue[] = [];
   const invalidCaptionIds = options.invalidCaptionIds ?? new Set<string>();
+  const rangeValid = (caption: CaptionTimingInput): boolean =>
+    Number.isFinite(caption.startMs) &&
+    Number.isFinite(caption.endMs) &&
+    caption.startMs >= 0 &&
+    caption.endMs > caption.startMs;
   let previousCaption: CaptionTimingInput | undefined;
+  let previousValid = false;
   for (const caption of captions) {
+    const valid = rangeValid(caption);
     if (!invalidCaptionIds.has(caption.id)) {
-      if (
-        durationMs !== undefined &&
-        (caption.startMs < 0 || caption.endMs <= caption.startMs || caption.endMs > durationMs + 1)
-      ) {
+      if (!valid) {
+        issues.push({
+          layer: "timeline",
+          check: "caption-timing",
+          code: "caption_out_of_bounds",
+          severity: "error",
+          message: `字幕 ${caption.id} 的时间范围 ${caption.startMs}–${caption.endMs}ms 不合法（需满足 0 ≤ startMs < endMs）`,
+          captionId: caption.id,
+          ...(caption.sceneId === undefined ? {} : { sceneId: caption.sceneId }),
+          text: caption.text,
+        });
+      } else if (durationMs !== undefined && caption.endMs > durationMs + 1) {
         issues.push({
           layer: "timeline",
           check: "caption-timing",
@@ -403,7 +418,7 @@ export const captionTimingIssues = (
         });
       }
     }
-    if (previousCaption && caption.startMs < previousCaption.endMs) {
+    if (valid && previousCaption && previousValid && caption.startMs < previousCaption.endMs) {
       issues.push({
         layer: "timeline",
         check: "caption-timing",
@@ -420,7 +435,7 @@ export const captionTimingIssues = (
       });
     }
     const duration = caption.endMs - caption.startMs;
-    if (Number.isFinite(duration) && duration > 0) {
+    if (valid && Number.isFinite(duration) && duration > 0) {
       if (duration < 300) {
         issues.push({
           layer: "timeline",
@@ -449,6 +464,7 @@ export const captionTimingIssues = (
       }
     }
     previousCaption = caption;
+    previousValid = valid;
   }
   return issues;
 };
