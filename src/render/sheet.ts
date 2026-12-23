@@ -490,7 +490,8 @@ const audioTracksOf = async (
   return { tracks, missing: [...missing] };
 };
 
-const LAYOUT_AUDIT_SCRIPT = `(() => {
+/** 布局审计脚本（导出给集成测试用真实 Chrome 跑）。 */
+export const LAYOUT_AUDIT_SCRIPT = `(() => {
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
   const issues = [];
@@ -662,22 +663,12 @@ const LAYOUT_AUDIT_SCRIPT = `(() => {
       const hasDrawableChild = (node) =>
         node.querySelector("path, rect, circle, ellipse, line, polygon, polyline, text, image, use, foreignObject") !== null;
       const canvasHasPixels = (canvas) => {
-        try {
-          const context = canvas.getContext && canvas.getContext("2d");
-          // WebGL / 其他上下文取不到 2d：无法判断，按"画了东西"处理，避免误报
-          if (!context) return true;
-          const width = Math.min(canvas.width, 64);
-          const height = Math.min(canvas.height, 64);
-          if (width < 1 || height < 1) return false;
-          const data = context.getImageData(0, 0, width, height).data;
-          for (let index = 3; index < data.length; index += 4) {
-            if (data[index] > 8) return true;
-          }
-          return false;
-        } catch {
-          // 被跨域素材污染 / 已失效：当作有内容，宁可漏报也不要误报
-          return true;
-        }
+        // 完全不碰 canvas 的绘制上下文：getContext("2d") 会创建并永久占用上下文，
+        // 页面之后若要用 WebGL 就再也拿不到（审计不能改变被审计的页面）；
+        // toDataURL 虽然不建上下文，但在无 GPU 环境下也可能触发后备存储初始化。
+        // 所以这里只用 DOM 侧信息判断：有尺寸的 canvas 视为"可能画了东西"，
+        // 宁可漏报空白帧（仅 warning 级提示），也不要干扰真实渲染。
+        return canvas.width >= 1 && canvas.height >= 1;
       };
       // 2) 媒体：img / video / picture 只要有尺寸就算画了；svg / canvas 要真的有内容
       for (const node of scope.querySelectorAll("img, video, picture")) {
@@ -722,10 +713,14 @@ const LAYOUT_AUDIT_SCRIPT = `(() => {
         }
         const fill = colorOf(node);
         if (fill !== null && fill !== baseColor) return true;
-        // 文字以外的自绘内容：伪元素也算（纯 CSS 图标常用 ::before / ::after）
+        // 文字以外的自绘内容：伪元素也算（纯 CSS 图标 / 标题常用 ::before / ::after）
         for (const pseudo of ["::before", "::after"]) {
           const pseudoStyle = getComputedStyle(node, pseudo);
           if (!pseudoStyle || pseudoStyle.content === "none" || pseudoStyle.content === "normal") continue;
+          // content 带实际字符（content: "标题"）就是可见文字，不能因为它在伪元素里就当作空白
+          const content = pseudoStyle.content || "";
+          if (/^["'].+["']$/.test(content.trim())) return true;
+          if (/^(counter|attr|url)\\(/.test(content.trim())) return true;
           if (pseudoStyle.backgroundImage && pseudoStyle.backgroundImage !== "none") return true;
           const pseudoFill = /rgba?\\(([^)]+)\\)/.exec(pseudoStyle.backgroundColor || "");
           if (pseudoFill) {
