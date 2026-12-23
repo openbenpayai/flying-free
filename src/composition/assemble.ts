@@ -242,13 +242,27 @@ const SEEK_SCRIPT = `(function () {
   seek(0);
 })();`;
 
+/**
+ * 字幕默认排版。
+ *
+ * 这里踩过一个坑：`left: 50%` + `transform: translateX(-50%)` 做居中的时候，绝对定位元素的
+ * 收缩宽度上限是「包含块宽度 − left」，也就是只剩 50%，于是 `max-width: 82%` 从来没生效过，
+ * 一句 20 多字的旁白会在还剩两个字的地方被挤成两行（末行孤字）。
+ *
+ * 改成 `left: 0; right: 0; margin-inline: auto; width: max-content`：宽度按内容收缩、
+ * 由 `max-width` 真正兜住上限，居中由左右外边距完成，不需要负向位移。
+ * `text-wrap: balance` 让必须换行时两行长度接近，不再出现末行一两个字。
+ */
 const CAPTION_STYLE = `
 #ff-captions {
   position: absolute;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 6%;
-  transform: translateX(-50%);
-  max-width: 82%;
+  margin-inline: auto;
+  width: max-content;
+  max-width: 86%;
+  box-sizing: border-box;
   padding: 0.45em 0.9em;
   border-radius: 0.35em;
   background: rgba(0, 0, 0, 0.62);
@@ -257,6 +271,7 @@ const CAPTION_STYLE = `
   font-size: clamp(18px, 2.6vw, 46px);
   line-height: 1.4;
   text-align: center;
+  text-wrap: balance;
   z-index: 2147483000;
   pointer-events: none;
   white-space: pre-wrap;

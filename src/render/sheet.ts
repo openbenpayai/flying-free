@@ -127,8 +127,17 @@ export interface SheetRect {
   height: number;
 }
 
+export const SHEET_LAYOUT_ISSUE_CODES = [
+  "root_overflow",
+  "content_outside_viewport",
+  "clipped_text",
+  "caption_orphan",
+  "possible_blank_frame",
+] as const;
+export type SheetLayoutIssueCode = (typeof SHEET_LAYOUT_ISSUE_CODES)[number];
+
 export interface SheetLayoutIssue {
-  code: "root_overflow" | "content_outside_viewport" | "clipped_text";
+  code: SheetLayoutIssueCode;
   timeMs: number;
   selector: string;
   text?: string;
@@ -507,6 +516,65 @@ const LAYOUT_AUDIT_SCRIPT = `(() => {
     }
     node = walker.nextNode();
   }
+  /* 字幕孤字：框架的字幕层已经默认正确排版，自定义样式仍可能把末行挤成一两个字。 */
+  const captionBox = document.getElementById("ff-captions");
+  const captionText = document.getElementById("ff-captions-text");
+  if (captionBox && captionText && !captionBox.hasAttribute("hidden") && isVisible(captionBox)) {
+    const raw = String(captionText.textContent || "").trim();
+    const chars = Array.from(raw);
+    const textNode = captionText.firstChild;
+    if (chars.length >= 6 && textNode && textNode.nodeType === 3) {
+      const range = document.createRange();
+      let lineTop = null;
+      let lines = 0;
+      let lastLineChars = 0;
+      for (let index = 0; index < chars.length; index += 1) {
+        range.setStart(textNode, index);
+        range.setEnd(textNode, index + 1);
+        const rect = range.getClientRects()[0];
+        if (!rect || rect.width < 1) continue;
+        const top = Math.round(rect.top);
+        if (lineTop === null || Math.abs(top - lineTop) > 2) {
+          lineTop = top;
+          lines += 1;
+          lastLineChars = 0;
+        }
+        if (chars[index].trim()) lastLineChars += 1;
+      }
+      if (lines >= 2 && lastLineChars <= 2) {
+        add("caption_orphan", captionBox, captionBox.getBoundingClientRect(), raw);
+      }
+    }
+  }
+  /* 疑似空白帧：只报"这一帧几乎没有任何可见内容"，黑场是否刻意由 Agent 判断。 */
+  {
+    const active = Array.from(document.querySelectorAll(".ff-scene")).filter((node) => !node.hasAttribute("hidden"));
+    const scope = active[0] || document.body;
+    let visibleChars = 0;
+    if (scope) {
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+      let textNode = walker.nextNode();
+      while (textNode && visibleChars < 2) {
+        const value = String(textNode.nodeValue || "").trim();
+        if (value && textNode.parentElement && isVisible(textNode.parentElement)) visibleChars += Array.from(value).length;
+        textNode = walker.nextNode();
+      }
+    }
+    let media = 0;
+    if (scope && visibleChars < 2) {
+      for (const node of scope.querySelectorAll("img, svg, canvas, video, picture")) {
+        if (!isVisible(node)) continue;
+        const box = node.getBoundingClientRect();
+        if (box.width >= 8 && box.height >= 8) {
+          media += 1;
+          break;
+        }
+      }
+    }
+    if (scope && visibleChars < 2 && media === 0) {
+      add("possible_blank_frame", scope, scope.getBoundingClientRect(), "");
+    }
+  }
   const controls = document.querySelectorAll("button, input, select, textarea, a[href], [role='button']");
   for (const control of controls) {
     if (!isVisible(control)) continue;
@@ -537,11 +605,8 @@ const layoutIssuesOf = (value: unknown, timeMs: number): SheetLayoutIssue[] => {
   for (const raw of value) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
     const item = raw as Record<string, unknown>;
-    if (
-      item.code !== "root_overflow" &&
-      item.code !== "content_outside_viewport" &&
-      item.code !== "clipped_text"
-    ) {
+    const code = item.code;
+    if (typeof code !== "string" || !(SHEET_LAYOUT_ISSUE_CODES as readonly string[]).includes(code)) {
       continue;
     }
     if (typeof item.selector !== "string" || item.selector.trim() === "") continue;
@@ -567,7 +632,7 @@ const layoutIssuesOf = (value: unknown, timeMs: number): SheetLayoutIssue[] => {
           }
         : undefined;
     output.push({
-      code: item.code,
+      code: code as SheetLayoutIssueCode,
       timeMs,
       selector: item.selector.slice(0, 180),
       ...(typeof item.text === "string" && item.text.trim() ? { text: item.text.trim().slice(0, 160) } : {}),

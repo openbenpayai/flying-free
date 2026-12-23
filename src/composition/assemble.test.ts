@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseSceneHtml } from "./assemble.ts";
+import { assemblePageHtml, parseSceneHtml } from "./assemble.ts";
+import type { Composition } from "./composition.ts";
+import type { Timeline } from "./timeline.ts";
 
 test("parseSceneHtml：完整 HTML 只返回 body 内容，并收集 head / body 的内联样式与脚本", () => {
   const raw = `<!doctype html>
@@ -60,4 +62,30 @@ test("parseSceneHtml：显式 body 外的脚本字符串和 HTML 注释不会破
   assert.deepEqual(parsed.styles, []);
   assert.equal(parsed.scripts.length, 1);
   assert.match(parsed.scripts[0] ?? "", /<!-- not a comment -->/);
+});
+
+test("字幕默认样式：宽度按内容收缩、居中不靠负向位移，长句不会被挤成两行", () => {
+  const composition: Composition = { version: 1, durationMode: "extend", scenes: [], sounds: [] };
+  const timeline: Timeline = {
+    durationMode: "extend",
+    durationMs: 2000,
+    scenes: [],
+    voice: [],
+    sounds: [],
+    captions: [{ id: "cue-01", text: "传统弹道导弹像被抛出的球，轨迹容易预测；", startMs: 0, endMs: 2000 }],
+    gapMs: 0,
+    conflicts: [],
+  };
+  const html = assemblePageHtml(composition, timeline, new Map());
+
+  const block = /#ff-captions \{([\s\S]*?)\}/.exec(html)?.[1] ?? "";
+  // 绝对定位元素若同时用 left:50% 与 translateX(-50%)，收缩宽度上限只剩包含块的 50%，
+  // max-width 会被静默压掉，长句就在只剩两个字的地方换行。
+  assert.match(block, /left: 0;/);
+  assert.match(block, /right: 0;/);
+  assert.match(block, /margin-inline: auto;/);
+  assert.match(block, /width: max-content;/);
+  assert.match(block, /box-sizing: border-box;/);
+  assert.match(block, /text-wrap: balance;/);
+  assert.doesNotMatch(block, /translateX\(-50%\)/);
 });

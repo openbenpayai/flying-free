@@ -77,6 +77,8 @@ const CHECK_DEFINITIONS: Record<
     { id: "root-overflow", passMessage: "根布局没有高置信溢出" },
     { id: "viewport-bounds", passMessage: "可见文本与控件都在视口内" },
     { id: "text-clipping", passMessage: "未发现被 overflow hidden 裁切的文本" },
+    { id: "caption-layout", passMessage: "字幕没有末行孤字换行" },
+    { id: "blank-frames", passMessage: "采样帧都有可见内容" },
   ],
   timeline: [
     { id: "timeline-conflicts", passMessage: "composition 时间轴没有冲突" },
@@ -459,6 +461,8 @@ export const buildQualityReport = async (input: {
     root_overflow: "根页面出现滚动溢出",
     content_outside_viewport: "可见内容越出视口",
     clipped_text: "文本被 overflow hidden / clip 裁切",
+    caption_orphan: "字幕末行只剩一两个字，属于孤字换行",
+    possible_blank_frame: "这一帧几乎没有任何可见内容，疑似空白帧",
   };
   const seenLayout = new Set<string>();
   for (const sample of sheet.layoutIssues ?? []) {
@@ -474,9 +478,14 @@ export const buildQualityReport = async (input: {
           ? "root-overflow"
           : sample.code === "clipped_text"
             ? "text-clipping"
-            : "viewport-bounds",
+            : sample.code === "caption_orphan"
+              ? "caption-layout"
+              : sample.code === "possible_blank_frame"
+                ? "blank-frames"
+                : "viewport-bounds",
       code: sample.code,
-      severity: "error",
+      // 空白帧可能是有意的黑场设计，只作为提示，不阻塞交付
+      severity: sample.code === "possible_blank_frame" ? "warning" : "error",
       message: `${message}：${sample.selector}${sample.text ? `「${sample.text.slice(0, 60)}」` : ""}（t=${sample.timeMs}ms）`,
       frameMs: sample.timeMs,
       selector: sample.selector,
