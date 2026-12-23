@@ -76,7 +76,7 @@ npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 
 新作品确认后，Agent 用 `create_project` 建项目，再用 `save_brief` 将规格、内容安排、用户要求和推荐默认值写入 `brief.json`。确认时传 `confirmed: true`；授权直接制作时同时传 `confirmedBy: "delegated"`。修改方案内容而没有再次传 `confirmed: true`，原确认状态会清除。
 
-续作时用 `list_projects` 找项目，`get_project_state` 读取方案、页面和成片状态、自检记录、场景、素材及版本。服务端记录项目事实，不强制按固定阶段调用工具。
+续作时用 `list_projects` 找项目，`get_project_state` 读取方案、页面和成片状态、自检记录、场景、素材及版本。上下文压缩或隔一段时间回来可传 `detail: "resume"`，只取 `briefConfirmed` / `durationMs` / `scenes` / `voiceReady` / `audioReady` / `compositionBuilt` / `quality` / `visualReview` / `remaining` 与 `perf` 摘要；`detail: "perf"` 返回各工具耗时、返回文本字符数、图片数与墙钟跨度。服务端记录项目事实，不强制按固定阶段调用工具。
 
 ### 选择工程方式
 
@@ -87,20 +87,20 @@ npx skills add openbenpayai/flying-free --skill flying-free -a codex -g
 | 首次制作 | `write_page` 写入 HTML、CSS 和 JavaScript | `manage_scenes` 维护场景和配置，`build_composition` 生成 `page.html` |
 | 局部改稿 | `read_page` 读取原文，`edit_page` 精确替换 | `manage_scenes` 读取和更新指定幕，或用 `manage_captions` 改字幕，再重新组装 |
 
-**多场景工程的 `page.html` 是生成文件，重新组装会覆盖手改内容。** `build_composition` 传 `write: false` 可先校验时间轴。`durationMode: "extend"` 会按旁白长度延长本幕并顺延后续场景；`"fixed"` 保持片长。缺少旁白、固定时长溢出或字幕越界等冲突会通过 `conflicts` 返回，不覆盖原页面。
+**多场景工程的 `page.html` 是生成文件，重新组装会覆盖手改内容。** `build_composition` 传 `write: false` 可先校验时间轴，传 `inspect: { preset: "standard" }` 可在组装成功后直接自检并返回 summary 与拼图。`durationMode: "extend"` 会按旁白长度延长本幕并顺延后续场景；`"fixed"` 保持片长。缺少旁白、固定时长溢出或字幕越界等冲突会通过 `conflicts` 返回，不覆盖原页面。多幕作品可在 `shared/` 放作品级公共资源（`theme.css`、`motion.js`、`symbols.svg`），组装时自动内联；组装页还会注入 `window.ff` 轻量动画原语（时间 / 插值 / 缓动 / transform / SVG 描线 / 数字格式化等）。
 
 单页作品使用项目内素材，不依赖外网。通过 `window.__ff` 声明播放模式（`timeline`、`pages` 或 `interactive`）、时长和分镜。交互页面要导出视频时，应提供可按毫秒定位的自动演示 `seek(ms)`，让渲染器无需用户操作就能重现画面。详见[页面协议](skills/flying-free/references/html-protocol.md)和[动画实现](skills/flying-free/references/animation.md)。
 
 ### 素材、声音与字幕
 
 - **素材**：图片、视频、音频和字体由宿主准备。`manage_assets` 的 `import` / `import_batch` 接受 `sourcePath` 或 `contentBase64`，复制文件并登记到 `assets/manifest.json`。批量导入任一项失败时，清单与现有文件保持不变。`replace` 保留素材 ID，`inspect` 检查缺失文件、哈希不一致和未登记引用。
-- **旁白**：用 `synth_voice` 的 `segments` 批量合成，按返回的 `durationMs`、`startMs`、`endMs` 编排画面。单页把文件路径和起点写入 `window.__ff.meta.audio.voice`；多场景工程在对应场景的 `narration` 中引用分句 ID。
-- **配乐与音效**：通过 `manage_scenes` 的 `configure` 设置 `music` 和 `sounds`，支持增益、淡入淡出、旁白期间降低配乐音量，以及相对场景起点播放音效。
-- **字幕**：`manage_captions` 的 `generate` 按旁白分句生成字幕，`upsert` 改字无需重做配音，还可导入或导出 SRT / VTT。重新组装后字幕进入预览和成片。
+- **旁白**：用 `synth_voice` 的 `segments` 批量合成，按返回的 `durationMs`、`startMs`、`endMs` 编排画面。单页把文件路径和起点写入 `window.__ff.meta.audio.voice`；多场景工程在对应场景的 `narration` 中引用分句 ID。每句可带 `caption`（上屏字幕，可与朗读文本不同）与 `sceneId`（自动加入该幕旁白引用），传 `generateCaptions: true` 会按实测时间自动生成 `captions/captions.json`。
+- **配乐与音效**：可用 `synth_audio` 程序化生成确定性 WAV（`kind: "ambience"` 配乐：low-drone / cinematic-pulse / soft-synth / minimal-beat / ambient-texture / ethereal；`kind: "sfx"` 音效：whoosh / impact / click / beep / rise / transition），生成后自动登记素材库；再通过 `manage_scenes` 的 `configure` 设置 `music` 和 `sounds`，支持增益、淡入淡出、旁白期间降低配乐音量，以及相对场景起点播放音效。
+- **字幕**：`synth_voice` 的 `generateCaptions` 可一次生成；`manage_captions` 的 `generate` 按旁白分句重新生成，`upsert` 改字无需重做配音，还可导入或导出 SRT / VTT。重新组装后字幕进入预览和成片。
 
 ### 自检与交付
 
-1. **一次调用完成验收**：`preview_sheet` 传 `preset` 即可——`quick`（整体 6 帧 + 首尾）、`standard`（整体 9 帧 + 首尾 + 转场，推荐默认）、`refine`（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。`include` 按项覆盖预设默认（只传一项不会清掉其它默认）。预设会按页面实际情况自动降级：没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多时自动拆成多组，原因写在 `presetNotes` 里。正式页面整体检查同时生成 `cover.jpg`，并将工程、布局、时间轴、渲染四层审计摘要记录到 `.ff/quality.json`。
+1. **一次调用完成验收**：`preview_sheet` 传 `preset` 即可——`quick`（整体 6 帧 + 首尾）、`standard`（整体 9 帧 + 首尾 + 转场，推荐默认）、`refine`（整体 12 帧 + 首尾 + 转场 + 问题处原分辨率局部截图）。`include` 按项覆盖预设默认（只传一项不会清掉其它默认）。预设会按页面实际情况自动降级：没有声明 `window.__ff.scenes` 或只有一幕时跳过转场组，转场边界过多时自动拆成多组，原因写在 `presetNotes` 里。默认 `detail: "summary"` 只返回 `status` / `durationMs` / `frames` / `coverage` / `issues`（汇总四层阻塞问题）/ `audio` / `visualReviewRequired`；`compact` / `full` 可看完整诊断，完整报告同时写到 `.ff/quality-report.json`。正式页面整体检查同时生成 `cover.jpg`，并将四层审计摘要记录到 `.ff/quality.json`；实际看过图后用 `confirm_visual_review` 记录视觉验收（项目改动后自动过期）。
 2. **看问题清单，不看天书**：返回的 `issues` 是结构化问题清单（`type` / `severity` / `timeMs` / `selector` / `text`），照着改即可。问题处的原分辨率局部截图作为**独立图片**接在拼图之后返回（`cropIndex` 对应第 `cropIndex+1` 张，同时写到 `preview-crop-<n>.jpg`），不用自己再写截图脚本。`layout` 层已自动检测字幕末行孤字（`caption_orphan`）与疑似空白帧（`possible_blank_frame`，仅提示，黑场可能是刻意设计；它按"是否真的画出内容"判断，纯 CSS 画面不会被误判）。`timesMs` 可定点复看，默认写 `preview-detail.jpg`，不更新整体自检状态。`groups` 可自定义最多 8 组检查。CLI 的 `--json` 只返回路径、字节数与结构化数据，图片二进制不进 JSON。自动审计不能替代看图，局部复看不能替代整体复检。
 3. **交付作品页**：初版通过基础检查后，`open_viewer` 返回本地作品链接。可以搜索项目、播放或操作页面、切换规格和下载文件。Viewer 不接收创作指令，修改仍在 Agent 对话里完成。
 4. **按需导出**：默认由用户在 Viewer 自助导出。已经明确要求 MP4 时，Agent 继续调用 `render_video`，不再重复询问。`technicalCheck` 核对分辨率、帧率、时长、音轨和采样率，失败时不交付新成片。
@@ -208,10 +208,10 @@ npx -y flying-free preview ./demo
 | 环境与创作指南 | `check_environment`、`list_skills`、`read_skill` |
 | 项目与方案 | `create_project`、`list_projects`、`get_project_state`、`save_brief`、`save_drafts` |
 | 页面与恢复 | `read_page`、`write_page`、`edit_page`、`restore_page`、`manage_versions` |
-| 场景与素材 | `manage_scenes`、`manage_assets`、`synth_voice`、`manage_captions`、`build_composition` |
-| 检查与交付 | `preview_sheet`、`open_viewer`、`render_video` |
+| 场景与素材 | `manage_scenes`、`manage_assets`、`synth_voice`、`synth_audio`、`manage_captions`、`build_composition` |
+| 检查与交付 | `preview_sheet`、`confirm_visual_review`、`open_viewer`、`render_video` |
 
-工具默认返回精简结果，需要完整诊断或时间轴时传 `detail: "full"`。`read_skill` 默认返回摘要、关键点和 Resource URI；读取全文可传 `detail: "full"` 或访问 `flying-free://skills/<id>`。
+`preview_sheet` 默认返回 `summary`，其他工具默认返回精简结果，需要完整诊断或时间轴时传 `detail: "full"`。`read_skill` 默认返回摘要、关键点和 Resource URI；读取全文可传 `detail: "full"` 或访问 `flying-free://skills/<id>`。
 
 - **Resources**：[入口指南](skills/flying-free/SKILL.md) 对应 `overview`，[参考文档](skills/flying-free/references/) 的文件名对应其余 ID：`creation`、`direction`、`visual-design`、`motion-design`、`html-protocol`、`animation`、`interaction`、`content-accuracy`、`quality-check`。
 - **Prompts**：`create-teaching-animation`、`create-product-launch-film`、`create-data-story`、`create-interactive-quiz`。
