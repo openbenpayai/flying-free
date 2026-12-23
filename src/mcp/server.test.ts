@@ -1,0 +1,1707 @@
+/**
+ * MCP Server（`src/mcp/server.ts`）协议面与工具行为：
+ * initialize / tools / resources / prompts、页面读写编辑、截图自检直接回图、导出进度通知，
+ * 以及「意图驱动」后的客观项目状态、自检质量记录和旧决定兼容。
+ * 截图与导出注入假实现，不起 Chrome / ffmpeg；stdio 端起一次真实子进程确认 stdout 只有 JSON-RPC。
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { inspectCommand, packageRootOf, renderCommand, type voiceCommand } from "../cli/commands.ts";
+import type { ExportOptions, ExportResult, TechnicalCheck } from "../render/export.ts";
+import type { SheetGroupOptions, SheetOptions, SheetResult } from "../render/sheet.ts";
+import { calculateProjectFingerprint } from "../project/fingerprint.ts";
+import { createMcpServer, TOOLS, type JsonRpcResponse, type ToolResult } from "./server.ts";
+
+const tempDir = (prefix: string): Promise<string> => mkdtemp(join(tmpdir(), prefix));
+
+const FAKE_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+
+const passTechnicalCheck = (): TechnicalCheck => ({
+  status: "pass",
+  video: { width: 1920, height: 1080, fps: 30, durationMs: 5000, codec: "h264" },
+  audio: { present: false },
+  checks: [
+    { id: "video-resolution", status: "pass", message: "分辨率 1920×1080（h264）" },
+    { id: "video-fps", status: "pass", message: "帧率 30 fps" },
+    { id: "video-duration", status: "pass", message: "时长 5.00s" },
+    { id: "audio-track", status: "pass", message: "页面未声明音频，成片无音轨" },
+  ],
+});
+
+type FakeSheetOptions = Partial<Omit<SheetOptions, "groups">> &
+  Partial<Omit<SheetResult, "groups">> & {
+    groups?: readonly SheetGroupOptions[];
+  };
+
+const fakeSheet = async (options?: FakeSheetOptions): Promise<SheetResult> => {
+  const { groups: requestedGroups, ...overrides } = options ?? {};
+  const coverage = {
+    sampling: "uniform" as const,
+    totalScenes: 0,
+    coveredScenes: [],
+    omittedScenes: [],
+    transitionBoundariesMs: [],
+    coveredTransitionBoundariesMs: [],
+    omittedTransitionBoundariesMs: [],
+  };
+  const base: SheetResult = {
+  entry: options?.entry ?? "page.html",
+  width: 1920,
+  height: 1080,
+  frames: 2,
+  timesMs: [0, 5000],
+  durationMs: 5000,
+  durationSource: "data-duration",
+  blockedRequests: [],
+  pageErrors: [],
+  scenes: [],
+  captions: [],
+  audioTracks: [],
+  missingAudio: [],
+  layoutIssues: [],
+  coverage,
+  image: Buffer.from(FAKE_JPEG),
+  cover: Buffer.from(FAKE_JPEG),
+  ...overrides,
+  };
+  if (requestedGroups === undefined) return base;
+  const groups = requestedGroups.map((group, index) => {
+    const targeted = group.timesMs !== undefined;
+    const sampling = group.sampling ?? "uniform";
+    const timesMs = group.timesMs ?? [0, 5000];
+    const image = Buffer.from(FAKE_JPEG);
+    image[7] = index + 1;
+    return {
+      name: group.name ?? `第 ${index + 1} 组`,
+      targeted,
+      sampling,
+      frames: timesMs.length,
+      timesMs,
+      coverage: { ...coverage, sampling },
+      layoutIssues: [],
+      image,
+    };
+  });
+  const first = groups[0] as SheetResult["groups"] extends (infer T)[] | undefined ? T : never;
+  return {
+    ...base,
+    frames: first.frames,
+    timesMs: first.timesMs,
+    coverage: first.coverage,
+    image: first.image,
+    groups,
+  };
+};
+
+const fakeInspect: typeof inspectCommand = (options) => inspectCommand({ ...options, runSheet: fakeSheet });
+
+const fakeExport = async (options: ExportOptions): Promise<ExportResult> => {
+  options.onProgress?.({ phase: "render", done: 1, total: 2, text: "1/2" });
+  options.onProgress?.({ phase: "render", done: 2, total: 2, text: "2/2" });
+  return {
+    mp4: options.output ?? "result.mp4",
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    durationMs: 5000,
+    totalFrames: 150,
+    bytes: 1234,
+    durationSource: "data-duration",
+    warnings: [],
+    elapsedMs: 100,
+    fingerprint: (await calculateProjectFingerprint(options.projectDir)).fingerprint,
+    technicalCheck: passTechnicalCheck(),
+  };
+};
+
+const fakeRender: typeof renderCommand = (options) => renderCommand({ ...options, runExport: fakeExport });
+
+const rpc = async (
+  server: ReturnType<typeof createMcpServer>,
+  method: string,
+  params?: Record<string, unknown>,
+  id: number | string = 1,
+): Promise<JsonRpcResponse> => {
+  const response = await server.handleMessage({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
+  assert.ok(response !== null && !Array.isArray(response), "期望单条 JSON-RPC 响应");
+  return response as JsonRpcResponse;
+};
+
+const resultOf = <T = Record<string, unknown>>(response: JsonRpcResponse): T => {
+  assert.equal(response.error, undefined, `不应返回 JSON-RPC 错误：${JSON.stringify(response.error)}`);
+  return response.result as T;
+};
+
+const callTool = async (
+  server: ReturnType<typeof createMcpServer>,
+  name: string,
+  args: Record<string, unknown> = {},
+  meta?: Record<string, unknown>,
+): Promise<ToolResult> => {
+  const response = await rpc(server, "tools/call", {
+    name,
+    arguments: args,
+    ...(meta === undefined ? {} : { _meta: meta }),
+  });
+  return resultOf<ToolResult>(response);
+};
+
+const textOf = (result: ToolResult): string => {
+  const block = result.content.find((item) => item.type === "text");
+  assert.ok(block && block.type === "text", "结果里应有 text 内容");
+  return block.text;
+};
+
+const okJson = <T = Record<string, unknown>>(result: ToolResult): T => {
+  assert.notEqual(result.isError, true, `工具调用失败：${textOf(result)}`);
+  return JSON.parse(textOf(result)) as T;
+};
+
+const errorJson = <T = Record<string, unknown>>(result: ToolResult): T => {
+  assert.equal(result.isError, true, "期望工具返回错误");
+  return JSON.parse(textOf(result)) as T;
+};
+
+interface ObjectiveState {
+  project: string;
+  title: string;
+  brief: {
+    title?: string;
+    summary?: string;
+    audience?: string;
+    format?: string;
+    canvas?: string;
+    resolution?: string;
+    durationSec?: number;
+    style?: string;
+    audio?: string;
+    contentPlan?: { time?: string; title?: string; content: string; visual?: string }[];
+    requirements?: string[];
+    defaults?: string[];
+    openQuestions?: string[];
+    confirmed?: boolean;
+    confirmedAt?: string;
+    confirmedBy?: "user" | "delegated";
+  } | null;
+  artifacts: {
+    page: string | null;
+    video: string | null;
+    videoStale?: boolean;
+    drafts: { id: string; name: string; file: string; description?: string; recommended?: boolean; selected?: boolean }[];
+    selectedDraft: string | null;
+  };
+  quality: {
+    checked: boolean;
+    errors: number | null;
+    blockedRequests?: number;
+    warnings?: number;
+    checkedAt?: number;
+    audit?: {
+      overall: "pass" | "warning" | "fail";
+      issueCount: number;
+      visualReviewRequired: true;
+      layers: Record<string, { status: "pass" | "warning" | "fail"; errors: number; warnings: number }>;
+    };
+    stale?: boolean;
+  };
+  previewUrl?: string;
+  stage?: unknown;
+  status?: unknown;
+  decision?: unknown;
+  nextInstruction?: unknown;
+}
+
+/* ───────── 协议面 ───────── */
+
+test("initialize：协商协议版本、声明 tools/resources/prompts 能力并给出意图驱动的创作指引", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const response = await rpc(server, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "test-client", version: "1.0.0" },
+  });
+  const result = resultOf<{
+    protocolVersion: string;
+    capabilities: Record<string, unknown>;
+    serverInfo: { name: string; version: string };
+    instructions: string;
+  }>(response);
+  assert.equal(result.protocolVersion, "2025-06-18");
+  assert.equal(result.serverInfo.name, "flying-free");
+  assert.match(result.serverInfo.version, /^\d+\.\d+\.\d+/);
+  assert.ok("tools" in result.capabilities && "resources" in result.capabilities && "prompts" in result.capabilities);
+  assert.match(result.instructions, /preview_sheet/);
+  assert.match(result.instructions, /先理解，再创作|用户明确要求制作某个作品，不代表作品的核心方向/);
+  assert.match(result.instructions, /提出问题后停止，等待用户回复/, "轻量澄清的停止条件要写进 Server Instructions");
+  assert.match(result.instructions, /「主题明确」不等于「内容方向明确」/, "主题明确不等于内容方向明确要写进 Server Instructions");
+  assert.match(result.instructions, /科普暗鹰远程高超音速武器/, "规格齐全但重点未定的例子要写进 Server Instructions");
+  assert.match(result.instructions, /默认精心做好一个版本：这里只针对视觉设计草稿/, "默认一个版本只针对视觉草稿，不能跳过内容方向");
+  assert.match(result.instructions, /生成前统一确认一次完整方案/, "生成前的完整方案确认要写进 Server Instructions");
+  assert.match(result.instructions, /你自己决定，直接做/, "确认例外：用户明确授权跳过确认");
+  assert.match(result.instructions, /把第三幕字幕放大一点/, "确认例外：局部修改直接改并复检");
+  assert.match(result.instructions, /save_brief/, "save_brief 保存已确认方案作为制作与验收依据");
+  assert.match(result.instructions, /confirmed: true/);
+  assert.match(result.instructions, /不要把内部检查的技术细节.*展示给用户/);
+  assert.match(result.instructions, /用户可以在作品页面里自己选择比例 \/ 分辨率、导出 MP4/, "默认策略：作品页面自助导出，不再强制确认");
+  assert.doesNotMatch(result.instructions, /nextInstruction/);
+
+  // 客户端不支持的版本回落到服务端最新支持版本
+  const fallback = await rpc(server, "initialize", { protocolVersion: "1999-01-01" }, 2);
+  assert.match(resultOf<{ protocolVersion: string }>(fallback).protocolVersion, /^\d{4}-\d{2}-\d{2}$/);
+
+  // 通知不回应；ping 正常
+  assert.equal(await server.handleMessage({ jsonrpc: "2.0", method: "notifications/initialized" }), null);
+  assert.deepEqual(resultOf(await rpc(server, "ping", undefined, 3)), {});
+});
+
+test("tools/list：工具齐全，与实现表一致", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const listed = resultOf<{ tools: { name: string; description: string; inputSchema: Record<string, unknown> }[] }>(
+    await rpc(server, "tools/list"),
+  );
+  const names = listed.tools.map((tool) => tool.name);
+  assert.deepEqual(names, TOOLS.map((tool) => tool.name));
+  for (const expected of [
+    "list_skills",
+    "check_environment",
+    "read_skill",
+    "create_project",
+    "read_page",
+    "write_page",
+    "edit_page",
+    "restore_page",
+    "preview_sheet",
+    "synth_voice",
+    "render_video",
+    "get_project_state",
+    "list_projects",
+    "save_brief",
+    "save_drafts",
+    "open_viewer",
+    "manage_scenes",
+    "manage_assets",
+    "manage_versions",
+    "manage_captions",
+    "build_composition",
+  ]) {
+    assert.ok(names.includes(expected), `缺少工具 ${expected}`);
+  }
+  // 不提供任务委托型工具（不内嵌自己的模型）
+  assert.ok(!names.some((name) => /create_visualization|generate|delegate/.test(name)));
+  for (const tool of listed.tools) {
+    assert.equal((tool.inputSchema as { type?: string }).type, "object");
+    assert.ok(tool.description.length > 10);
+  }
+  assert.ok(!names.includes("submit_decision"), "旧工作流兼容工具已移除");
+});
+
+test("JSON-RPC 错误：解析失败、未知方法、未知工具、未知资源", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const parse = await server.handleLine("{not json");
+  assert.ok(parse !== null);
+  const parseError = JSON.parse(parse) as JsonRpcResponse;
+  assert.equal(parseError.error?.code, -32700);
+
+  const unknownMethod = await rpc(server, "no/such/method");
+  assert.equal(unknownMethod.error?.code, -32601);
+
+  const unknownTool = await rpc(server, "tools/call", { name: "no_such_tool", arguments: {} });
+  assert.equal(unknownTool.error?.code, -32602);
+
+  const unknownResource = await rpc(server, "resources/read", { uri: "flying-free://skills/nope" });
+  assert.equal(unknownResource.error?.code, -32002);
+});
+
+/* ───────── 能力文档 / 环境 ───────── */
+
+test("list_skills / read_skill：列出并读取能力文档，未知 id 报错", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const listed = okJson<{
+    count: number;
+    skills: { id: string; title: string; description: string }[];
+  }>(await callTool(server, "list_skills"));
+  assert.equal(listed.count, 10);
+  assert.ok(listed.skills.some((item) => item.id === "overview"));
+  assert.ok(listed.skills.some((item) => item.id === "direction"));
+  assert.ok(listed.skills.some((item) => item.id === "quality-check"));
+  for (const skill of listed.skills) assert.ok(skill.title.length > 0);
+
+  const direction = await callTool(server, "read_skill", { name: "direction" });
+  assert.equal(direction.isError, undefined);
+  assert.match(textOf(direction), /创意导演与叙事/);
+  const digest = okJson<{
+    id: string;
+    summary: string;
+    keyPoints: string[];
+    uri: string;
+  }>(direction);
+  assert.equal(digest.id, "direction");
+  assert.ok(digest.summary.length > 0);
+  assert.ok(digest.keyPoints.length > 0);
+  assert.equal(digest.uri, "flying-free://skills/direction");
+
+  const fullDirection = await callTool(server, "read_skill", { name: "direction", detail: "full" });
+  assert.equal(fullDirection.isError, undefined);
+  assert.ok(textOf(fullDirection).length > textOf(direction).length, "默认摘要应显著短于完整文档");
+  assert.match(textOf(fullDirection), /^# 创意导演与叙事/);
+
+  const protocol = await callTool(server, "read_skill", { name: "html-protocol" });
+  assert.equal(protocol.isError, undefined);
+  assert.match(textOf(protocol), /页面协议/);
+
+  const missing = await callTool(server, "read_skill", { name: "nope" });
+  assert.equal(missing.isError, true);
+  assert.match(textOf(missing), /unknown_skill/);
+
+  const emptyName = await callTool(server, "read_skill", {});
+  assert.equal(emptyName.isError, true);
+  assert.match(textOf(emptyName), /name/);
+});
+
+test("check_environment：返回 doctor 报告", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const report = okJson<{
+    node: { ok: boolean };
+    inspect: { ok: boolean };
+    render: { ok: boolean };
+    skills: { ok: boolean; count: number };
+    hints: string[];
+  }>(await callTool(server, "check_environment"));
+  assert.equal(report.skills.ok, true);
+  assert.equal(report.skills.count, 10);
+  assert.equal(typeof report.inspect.ok, "boolean");
+  assert.equal(typeof report.render.ok, "boolean");
+  assert.ok(Array.isArray(report.hints));
+});
+
+test("synth_voice：批量参数透传配音命令，返回真实时间轴结果", async () => {
+  const cwd = await tempDir("ff-mcp-voice-");
+  await mkdir(join(cwd, "demo"), { recursive: true });
+  let seen: Parameters<typeof voiceCommand>[0] | undefined;
+  const fakeVoice: typeof voiceCommand = async (options) => {
+    seen = options;
+    return {
+      success: true,
+      project: "demo",
+      dir: options.projectDir,
+      manifest: "assets/narration.json",
+      manifestPath: join(options.projectDir, "assets", "narration.json"),
+      gapMs: options.gapMs ?? 120,
+      generated: ["intro"],
+      cached: [],
+      warnings: [],
+      audio: [
+        {
+          id: "intro",
+          text: "同样是 F-35，为什么要造三个版本？",
+          file: "assets/voice-intro.mp3",
+          engine: "edge",
+          voice: "zh-CN-YunxiNeural",
+          rate: 0.95,
+          pitch: 0,
+          volume: 1,
+          durationMs: 2800,
+          startMs: 0,
+          endMs: 2800,
+          bytes: 1234,
+          sha256: "hash",
+        },
+      ],
+      segments: [
+        {
+          id: "intro",
+          text: "同样是 F-35，为什么要造三个版本？",
+          file: "assets/voice-intro.mp3",
+          engine: "edge",
+          voice: "zh-CN-YunxiNeural",
+          rate: 0.95,
+          pitch: 0,
+          volume: 1,
+          durationMs: 2800,
+          startMs: 0,
+          endMs: 2800,
+          bytes: 1234,
+          sha256: "hash",
+        },
+      ],
+    };
+  };
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { voice: fakeVoice } });
+  const result = okJson<{ manifest: string; segments: Array<{ startMs: number }> }>(
+    await callTool(server, "synth_voice", {
+      project: "demo",
+      segments: [{ id: "intro", text: "同样是 F-35，为什么要造三个版本？" }],
+      engine: "edge",
+      rate: 0.95,
+      gapMs: 120,
+    }),
+  );
+
+  assert.equal(result.manifest, "assets/narration.json");
+  assert.equal(result.segments[0]?.startMs, 0);
+  assert.equal(seen?.engine, "edge");
+  assert.equal(seen?.segments?.[0]?.id, "intro");
+  assert.equal(seen?.rate, 0.95);
+
+  const compact = okJson<{ audio?: unknown; segments: unknown[] }>(
+    await callTool(server, "synth_voice", {
+      project: "demo",
+      text: "同样是 F-35",
+      id: "intro",
+    }),
+  );
+  assert.equal(compact.audio, undefined);
+  assert.equal(compact.segments.length, 1);
+
+  const fullPayload = okJson<{ audio?: unknown[] }>(
+    await callTool(server, "synth_voice", {
+      project: "demo",
+      text: "同样是 F-35",
+      id: "intro",
+      detail: "full",
+    }),
+  );
+  assert.equal(fullPayload.audio?.length, 1);
+});
+
+test("manage_assets import_batch：一次导入多项，compact / full 按需返回，失败保持 manifest 与文件不变", async () => {
+  const cwd = await tempDir("ff-mcp-assets-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+  await callTool(server, "create_project", { dir: "asset-film" });
+  const projectDir = join(cwd, "asset-film");
+  const first = okJson<{
+    imported: number;
+    assets: Array<{ id: string; path: string; kind: string; sha256?: string }>;
+    counts: Record<string, number>;
+  }>(
+    await callTool(server, "manage_assets", {
+      project: "asset-film",
+      action: "import_batch",
+      assets: [
+        {
+          id: "cover-art",
+          filename: "cover.svg",
+          contentBase64: Buffer.from("<svg></svg>").toString("base64"),
+          tags: ["hero"],
+        },
+        {
+          id: "notes",
+          filename: "notes.txt",
+          contentBase64: Buffer.from("notes").toString("base64"),
+        },
+      ],
+    }),
+  );
+  assert.equal(first.imported, 2);
+  assert.deepEqual(first.assets.map((asset) => asset.id), ["cover-art", "notes"]);
+  assert.deepEqual(first.assets.map((asset) => asset.kind), ["image", "other"]);
+  assert.equal(first.assets[0]?.sha256, undefined, "compact 不返回完整哈希与时间戳");
+  assert.equal(first.counts.image, 1);
+  assert.equal(first.counts.other, 1);
+  assert.equal(await readFile(join(projectDir, first.assets[0]?.path ?? ""), "utf8"), "<svg></svg>");
+  assert.equal(await readFile(join(projectDir, first.assets[1]?.path ?? ""), "utf8"), "notes");
+
+  const manifestBefore = await readFile(join(projectDir, "assets", "manifest.json"), "utf8");
+  const failed = await callTool(server, "manage_assets", {
+    project: "asset-film",
+    action: "import_batch",
+    assets: [
+      {
+        id: "new-file",
+        filename: "new.txt",
+        contentBase64: Buffer.from("new").toString("base64"),
+      },
+      {
+        id: "notes",
+        filename: "duplicate.txt",
+        contentBase64: Buffer.from("duplicate").toString("base64"),
+      },
+    ],
+  });
+  assert.equal(failed.isError, true);
+  assert.equal(await readFile(join(projectDir, "assets", "manifest.json"), "utf8"), manifestBefore);
+  await assert.rejects(stat(join(projectDir, "assets", "files", "new-file.txt")));
+
+  const full = okJson<{ assets: Array<{ id: string; sha256?: string; createdAt?: number }> }>(
+    await callTool(server, "manage_assets", {
+      project: "asset-film",
+      action: "list",
+      detail: "full",
+    }),
+  );
+  assert.equal(full.assets.length, 2);
+  assert.equal(full.assets[0]?.sha256?.length, 64);
+  assert.equal(typeof full.assets[0]?.createdAt, "number");
+});
+
+test("manage_captions：compact 保留全部 cue 文本与时间，导出始终返回完整字幕内容", async () => {
+  const cwd = await tempDir("ff-mcp-captions-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+  await callTool(server, "create_project", { dir: "caption-film" });
+  const cues = [
+    { id: "open", text: "第一句旁白", startMs: 0, endMs: 1800 },
+    { id: "facts", text: "第二句旁白", startMs: 2000, endMs: 4200 },
+  ];
+  for (const cue of cues) {
+    const saved = await callTool(server, "manage_captions", {
+      project: "caption-film",
+      action: "upsert",
+      ...cue,
+    });
+    assert.equal(saved.isError, undefined);
+  }
+
+  const compact = okJson<{
+    version?: number;
+    cues: Array<{ id: string; text: string; startMs: number; endMs: number }>;
+  }>(await callTool(server, "manage_captions", { project: "caption-film", action: "list" }));
+  assert.equal(compact.version, undefined);
+  assert.deepEqual(compact.cues, cues);
+
+  const full = okJson<{ version: number; cues: typeof cues }>(
+    await callTool(server, "manage_captions", {
+      project: "caption-film",
+      action: "list",
+      detail: "full",
+    }),
+  );
+  assert.equal(full.version, 1);
+  assert.deepEqual(full.cues, cues);
+
+  const exported = okJson<{ format: string; content: string }>(
+    await callTool(server, "manage_captions", {
+      project: "caption-film",
+      action: "export",
+      format: "srt",
+      detail: "compact",
+    }),
+  );
+  assert.equal(exported.format, "srt");
+  assert.match(exported.content, /第一句旁白/);
+  assert.match(exported.content, /第二句旁白/);
+  assert.match(exported.content, /00:00:02,000 --> 00:00:04,200/);
+});
+
+/* ───────── 项目与页面读写（不再有阶段硬拦） ───────── */
+
+test("create_project / write_page / read_page / edit_page：建完项目直接写页面、记版本与路径守卫", async () => {
+  const cwd = await tempDir("ff-mcp-project-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+
+  const created = await callTool(server, "create_project", {
+    dir: "pythagorean",
+    title: "勾股定理演示",
+  });
+  assert.equal(created.isError, undefined);
+  const meta = okJson<{ created: boolean; id: string; canvas: string; stage?: unknown }>(created);
+  assert.equal(meta.created, true);
+  assert.equal(meta.id, "pythagorean");
+  assert.equal(meta.canvas, "16:9");
+  assert.equal(meta.stage, undefined, "create_project 不再返回工作流阶段");
+  const projectDir = join(cwd, "pythagorean");
+  assert.ok((await stat(join(projectDir, ".project.json"))).isFile());
+
+  // 没有 save_brief、没有方向选择，也能直接写正式页面 page.html
+  const written = await callTool(server, "write_page", {
+    project: "pythagorean",
+    content: "<!doctype html>\n<h1>旧标题</h1>\n<p>旧段落</p>\n<p>重复</p>\n<p>重复</p>\n",
+  });
+  assert.equal(written.isError, undefined);
+  const writeInfo = okJson<{ created: boolean; bytes: number }>(written);
+  assert.equal(writeInfo.created, true);
+  assert.ok(writeInfo.bytes > 0);
+  assert.equal((writeInfo as { version?: unknown }).version, undefined, "write_page 不再返回历史版本号");
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /旧标题/);
+
+  const read = await callTool(server, "read_page", { project: "pythagorean" });
+  assert.match(textOf(read), /旧标题/);
+
+  const edited = await callTool(server, "edit_page", {
+    project: "pythagorean",
+    old_text: "旧标题",
+    new_text: "勾股定理",
+  });
+  assert.equal(edited.isError, undefined);
+  const editInfo = okJson<{ replacements: number }>(edited);
+  assert.equal(editInfo.replacements, 1);
+  assert.equal((editInfo as { version?: unknown }).version, undefined, "edit_page 不再返回历史版本号");
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /<h1>勾股定理<\/h1>/);
+
+  // 客观状态：有 page、没有 brief / drafts，也没有任何「下一步」指令
+  const state = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "pythagorean" }));
+  assert.equal(state.project, "pythagorean");
+  assert.equal(state.title, "勾股定理演示");
+  assert.equal(state.brief, null);
+  assert.equal(state.artifacts.page, "page.html");
+  assert.equal(state.artifacts.video, null);
+  assert.deepEqual(state.artifacts.drafts, []);
+  assert.equal(state.artifacts.selectedDraft, null);
+  assert.equal((state.artifacts as { versions?: unknown }).versions, undefined, "状态不再返回版本数量");
+  assert.equal(state.quality.checked, false);
+  assert.equal(state.quality.errors, null);
+  for (const legacyKey of ["stage", "status", "decision", "nextInstruction"] as const) {
+    assert.equal(state[legacyKey], undefined, `客观状态不应包含 ${legacyKey}`);
+  }
+
+  // 唯一性：多处匹配且未 replace_all 时拒绝
+  const ambiguous = await callTool(server, "edit_page", {
+    project: "pythagorean",
+    old_text: "<p>重复</p>",
+    new_text: "<p>新</p>",
+  });
+  assert.equal(ambiguous.isError, true);
+  assert.match(textOf(ambiguous), /2 次/);
+
+  const replaceAll = await callTool(server, "edit_page", {
+    project: "pythagorean",
+    old_text: "<p>重复</p>",
+    new_text: "<p>新</p>",
+    replace_all: true,
+  });
+  assert.equal(replaceAll.isError, undefined);
+  assert.equal(okJson<{ replacements: number }>(replaceAll).replacements, 2);
+  assert.equal((await readFile(join(projectDir, "page.html"), "utf8")).split("<p>新</p>").length - 1, 2);
+
+  // 没找到 old_text
+  const notFound = await callTool(server, "edit_page", {
+    project: "pythagorean",
+    old_text: "不存在的片段",
+    new_text: "x",
+  });
+  assert.equal(notFound.isError, true);
+  assert.match(textOf(notFound), /read_page/);
+
+  // 路径守卫：越界、state 文件、不存在的项目
+  const escape = await callTool(server, "write_page", {
+    project: "pythagorean",
+    content: "x",
+    path: "../outside.html",
+  });
+  assert.equal(escape.isError, true);
+  assert.match(textOf(escape), /越出项目目录/);
+
+  const stateFile = await callTool(server, "write_page", { project: "pythagorean", content: "{}", path: ".project.json" });
+  assert.equal(stateFile.isError, true);
+  assert.match(textOf(stateFile), /状态文件/);
+
+  const missingProject = await callTool(server, "read_page", { project: "no-such-project" });
+  assert.equal(missingProject.isError, true);
+  assert.match(textOf(missingProject), /create_project/);
+
+  // 素材文件可写可读（path 相对项目内）
+  const asset = await callTool(server, "write_page", {
+    project: "pythagorean",
+    path: "assets/note.txt",
+    content: "素材说明",
+  });
+  assert.equal(asset.isError, undefined);
+  const assetRead = await callTool(server, "read_page", { project: "pythagorean", path: "assets/note.txt" });
+  assert.equal(textOf(assetRead), "素材说明");
+});
+
+test("create_project：非法项目名与非法画幅返回可读错误", async () => {
+  const cwd = await tempDir("ff-mcp-invalid-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+
+  const badName = await callTool(server, "create_project", { dir: "中文 目录" });
+  assert.equal(badName.isError, true);
+  assert.match(textOf(badName), /invalid_project_id/);
+
+  const badCanvas = await callTool(server, "create_project", { dir: "ok-project", canvas: "21:9" });
+  assert.equal(badCanvas.isError, true);
+  assert.match(textOf(badCanvas), /invalid_canvas|不支持的画幅/);
+});
+
+test("write_page / edit_page：受保护状态文件与符号链接逃逸都被拒绝", async () => {
+  const cwd = await tempDir("ff-mcp-path-guard-");
+  const outside = await tempDir("ff-mcp-outside-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+  await callTool(server, "create_project", { dir: "demo" });
+  await callTool(server, "write_page", { project: "demo", content: "<!doctype html><h1>demo</h1>" });
+
+  for (const path of [
+    "brief.json",
+    "drafts.json",
+    "research.json",
+    "assets/narration.json",
+    "assets/../.ff/quality.json",
+    ".ff/export-status.json",
+  ]) {
+    const result = await callTool(server, "write_page", { project: "demo", path, content: "{}" });
+    const error = errorJson<{ success: boolean; code: string; message: string; hint?: string }>(result);
+    assert.equal(error.success, false);
+    assert.equal(error.code, "invalid_path", path);
+    assert.match(error.message, /状态文件/, path);
+    assert.equal(typeof error.hint, "string");
+  }
+
+  await writeFile(join(cwd, "demo", "brief.json"), JSON.stringify({ title: "原始需求" }));
+  const edited = await callTool(server, "edit_page", {
+    project: "demo",
+    path: "brief.json",
+    old_text: "原始需求",
+    new_text: "被篡改",
+  });
+  const editError = errorJson<{ code: string }>(edited);
+  assert.equal(editError.code, "invalid_path");
+  assert.match(await readFile(join(cwd, "demo", "brief.json"), "utf8"), /原始需求/);
+
+  const outsideFile = join(outside, "leak.html");
+  await writeFile(outsideFile, "outside");
+  await mkdir(join(cwd, "demo", "assets"), { recursive: true });
+  await symlink(outsideFile, join(cwd, "demo", "assets", "link.html"));
+  const escaped = await callTool(server, "write_page", {
+    project: "demo",
+    path: "assets/link.html",
+    content: "hacked",
+  });
+  const escapeError = errorJson<{ code: string; message: string }>(escaped);
+  assert.equal(escapeError.code, "invalid_path");
+  assert.match(escapeError.message, /符号链接|越出项目目录/);
+  assert.equal(await readFile(outsideFile, "utf8"), "outside");
+
+  await symlink(join(outside, "new.html"), join(cwd, "demo", "assets", "dangling.html"));
+  const dangling = await callTool(server, "write_page", {
+    project: "demo",
+    path: "assets/dangling.html",
+    content: "hacked",
+  });
+  assert.equal(errorJson<{ code: string }>(dangling).code, "invalid_path");
+  await assert.rejects(() => readFile(join(outside, "new.html"), "utf8"));
+
+  await symlink("../.ff", join(cwd, "demo", "assets", "state"));
+  const stateDir = await callTool(server, "write_page", {
+    project: "demo",
+    path: "assets/state/quality.json",
+    content: "{}",
+  });
+  assert.equal(errorJson<{ code: string }>(stateDir).code, "invalid_path");
+});
+
+test("tools/call：参数运行时校验与错误统一为 JSON 结构", async () => {
+  const cwd = await tempDir("ff-mcp-errors-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd });
+
+  const nonObject = resultOf<ToolResult>(
+    await rpc(server, "tools/call", { name: "list_projects", arguments: ["bad"] }),
+  );
+  const nonObjectError = errorJson<{ success: boolean; code: string; message: string }>(nonObject);
+  assert.equal(nonObjectError.success, false);
+  assert.equal(nonObjectError.code, "INVALID_ARGS");
+  assert.match(nonObjectError.message, /JSON 对象/);
+
+  const extra = await callTool(server, "list_projects", { unexpected: true });
+  const extraError = errorJson<{ code: string; message: string }>(extra);
+  assert.equal(extraError.code, "INVALID_ARGS");
+  assert.match(extraError.message, /不支持的参数 unexpected/);
+
+  const missing = await callTool(server, "read_page", { project: "missing-project" });
+  const missingError = errorJson<{ success: boolean; code: string; message: string; hint?: string }>(missing);
+  assert.equal(missingError.success, false);
+  assert.equal(missingError.code, "no_project");
+  assert.match(missingError.message, /项目目录不存在/);
+  assert.match(missingError.hint ?? "", /create_project/);
+});
+
+/* ───────── 自检与导出 ───────── */
+
+test("preview_sheet：直接返回图片、写 preview.jpg，并把自检结果记入 quality（页面改动后过期）", async () => {
+  const cwd = await tempDir("ff-mcp-inspect-");
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: fakeInspect },
+  });
+  await callTool(server, "create_project", { dir: "demo" });
+  await callTool(server, "write_page", { project: "demo", content: "<html><body>demo</body></html>" });
+
+  const result = await callTool(server, "preview_sheet", { project: "demo", frames: 2 });
+  assert.equal(result.isError, undefined);
+  assert.equal(result.content.length, 2);
+  const image = result.content[1];
+  assert.ok(image !== undefined && image.type === "image");
+  assert.equal(image.mimeType, "image/jpeg");
+  assert.equal(image.data, FAKE_JPEG.toString("base64"));
+  assert.deepEqual(await readFile(join(cwd, "demo", "preview.jpg")), FAKE_JPEG);
+  assert.deepEqual(await readFile(join(cwd, "demo", "cover.jpg")), FAKE_JPEG, "自检正式页面时同步写出作品封面");
+
+  const meta = JSON.parse(textOf(result).slice(0, textOf(result).lastIndexOf("\n}") + 2)) as {
+    outputPath: string;
+    width: number;
+    frames: number;
+    cover?: string;
+    image: { bytes: number };
+    sampling: string;
+    audit: { overall: string; layers: Record<string, { status: string }> };
+  };
+  assert.equal(meta.width, 1920);
+  assert.equal(meta.frames, 2);
+  assert.equal(meta.cover, "cover.jpg");
+  assert.equal(meta.image.bytes, FAKE_JPEG.length);
+  assert.equal(meta.sampling, "uniform");
+  assert.equal(meta.audit.overall, "pass");
+  assert.equal(meta.audit.layers.render?.status, "pass");
+  assert.ok(meta.outputPath.endsWith("preview.jpg"));
+  assert.match(textOf(result), /image/);
+
+  // 自检后：quality.checked = true，无报错
+  const afterCheck = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "demo" }));
+  assert.equal(afterCheck.quality.checked, true);
+  assert.equal(afterCheck.quality.errors, 0);
+  assert.equal(afterCheck.quality.blockedRequests, 0);
+  assert.equal(afterCheck.quality.warnings, 0);
+  assert.equal(afterCheck.quality.audit?.overall, "pass");
+  assert.equal(afterCheck.quality.audit?.visualReviewRequired, true);
+  assert.equal(afterCheck.quality.audit?.layers.timeline?.status, "pass");
+
+  // 页面一改，旧的检查结果视为过期（stale），不再算已检查
+  await callTool(server, "edit_page", { project: "demo", old_text: "demo", new_text: "demo v2" });
+  const stale = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "demo" }));
+  assert.equal(stale.quality.checked, false);
+  assert.equal(stale.quality.errors, null);
+  assert.equal(stale.quality.stale, true);
+  assert.equal(stale.quality.audit, undefined, "过期记录不冒充当前质量审计");
+
+  // 重新自检恢复 checked
+  await callTool(server, "preview_sheet", { project: "demo", frames: 2 });
+  const rechecked = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "demo" }));
+  assert.equal(rechecked.quality.checked, true);
+
+  // 参数校验：帧数越界由命令层拒绝并作为工具错误返回
+  const tooMany = await callTool(server, "preview_sheet", { project: "demo", frames: 99 });
+  assert.equal(tooMany.isError, true);
+});
+
+test("preview_sheet：path 参数用于草稿页自检，传给 inspectCommand 作为入口", async () => {
+  const cwd = await tempDir("ff-mcp-draft-inspect-");
+  let seenEntry: string | undefined;
+  const spyInspect: typeof inspectCommand = async (options) => {
+    seenEntry = options.entry;
+    return fakeInspect({ ...options, entry: options.entry });
+  };
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "draft-check" });
+  await callTool(server, "save_drafts", {
+    project: "draft-check",
+    drafts: [{ id: "A", name: "方向 A", html: "<!doctype html><h1>A</h1>" }],
+  });
+  const result = await callTool(server, "preview_sheet", {
+    project: "draft-check",
+    path: "drafts/A.html",
+    output: "preview-draft.jpg",
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(seenEntry, "drafts/A.html");
+  assert.ok((await stat(join(cwd, "draft-check", "preview-draft.jpg"))).isFile());
+  await assert.rejects(stat(join(cwd, "draft-check", "cover.jpg")), "草稿自检不写作品封面");
+  // 草稿自检不冒充正式页面的质量检查
+  const state = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "draft-check" }));
+  assert.equal(state.quality.checked, false);
+  assert.equal(state.artifacts.page, null);
+});
+
+test("preview_sheet：定点截图写明细拼图，不覆盖整体自检状态", async () => {
+  const cwd = await tempDir("ff-mcp-detail-inspect-");
+  let receivedTimes: number[] | undefined;
+  const spyInspect: typeof inspectCommand = async (options) => {
+    receivedTimes = options.timesMs;
+    return inspectCommand({
+      ...options,
+      runSheet: async () => fakeSheet({
+        timesMs: [4200, 4400],
+        frames: 2,
+        ...(options.timesMs === undefined ? { cover: FAKE_JPEG } : {}),
+      }),
+    });
+  };
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "detail-check" });
+  await callTool(server, "write_page", { project: "detail-check", content: "<!doctype html><h1>demo</h1>" });
+  await callTool(server, "preview_sheet", { project: "detail-check", frames: 2 });
+  const before = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "detail-check" }));
+  assert.deepEqual(await readFile(join(cwd, "detail-check", "preview.jpg")), FAKE_JPEG);
+
+  const result = await callTool(server, "preview_sheet", { project: "detail-check", timesMs: [4200, 4400] });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(receivedTimes, [4200, 4400]);
+  assert.deepEqual(await readFile(join(cwd, "detail-check", "preview-detail.jpg")), FAKE_JPEG);
+  const after = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "detail-check" }));
+  assert.deepEqual(after.quality, before.quality, "定点检查不写入或刷新 quality");
+  assert.equal((await callTool(server, "preview_sheet", { project: "detail-check", frames: 2, timesMs: [0] })).isError, true);
+});
+
+test("preview_sheet：scenes 整体采样透传到命令层，刷新四层质量审计", async () => {
+  const cwd = await tempDir("ff-mcp-scenes-inspect-");
+  let receivedSampling: string | undefined;
+  let receivedFrames: number | undefined;
+  const spyInspect: typeof inspectCommand = async (options) => {
+    receivedSampling = options.sampling;
+    receivedFrames = options.frames;
+    return inspectCommand({
+      ...options,
+      runSheet: async () => fakeSheet({
+        coverage: {
+          sampling: "scenes",
+          totalScenes: 2,
+          coveredScenes: ["a", "b"],
+          omittedScenes: [],
+          transitionBoundariesMs: [1000],
+          coveredTransitionBoundariesMs: [],
+          omittedTransitionBoundariesMs: [1000],
+        },
+      }),
+    });
+  };
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "scenes-check" });
+  await callTool(server, "write_page", { project: "scenes-check", content: "<!doctype html><h1>demo</h1>" });
+
+  const result = await callTool(server, "preview_sheet", { project: "scenes-check", sampling: "scenes" });
+  assert.equal(result.isError, undefined);
+  assert.equal(receivedSampling, "scenes");
+  assert.equal(receivedFrames, undefined);
+  assert.match(textOf(result), /"sampling": "scenes"/);
+  assert.match(textOf(result), /"visualReviewRequired": true/);
+
+  const state = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "scenes-check" }));
+  assert.equal(state.quality.checked, true);
+  assert.equal(state.quality.audit?.overall, "pass");
+  assert.equal(state.quality.audit?.layers.engineering?.status, "pass");
+
+  const mixed = await callTool(server, "preview_sheet", {
+    project: "scenes-check",
+    sampling: "scenes",
+    frames: 3,
+  });
+  assert.equal(mixed.isError, true);
+});
+
+test("preview_sheet groups：一次运行覆盖整体与局部，分别返回图片与独立输出文件", async () => {
+  const cwd = await tempDir("ff-mcp-groups-inspect-");
+  let sheetCalls = 0;
+  let receivedGroups: unknown;
+  const spyInspect: typeof inspectCommand = async (options) => {
+    receivedGroups = options.groups;
+    return inspectCommand({
+      ...options,
+      runSheet: async (sheetOptions) => {
+        sheetCalls += 1;
+        return fakeSheet(sheetOptions as FakeSheetOptions);
+      },
+    });
+  };
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: spyInspect },
+  });
+  await callTool(server, "create_project", { dir: "group-check" });
+  await callTool(server, "write_page", {
+    project: "group-check",
+    content: "<!doctype html><h1>分组自检</h1>",
+  });
+
+  const result = await callTool(server, "preview_sheet", {
+    project: "group-check",
+    groups: [
+      { name: "overview", frames: 2, output: "shots/overview.jpg" },
+      { name: "transition", timesMs: [400, 500], output: "shots/transition.jpg" },
+    ],
+  });
+  assert.equal(result.isError, undefined);
+  assert.equal(sheetCalls, 1, "作品页只打开一次，所有分组共享时间点");
+  assert.equal((receivedGroups as unknown[] | undefined)?.length, 2);
+
+  const images = result.content.filter((item) => item.type === "image");
+  assert.equal(images.length, 2);
+  assert.equal(result.content[0]?.type, "text");
+  for (const image of images) {
+    assert.ok(image.type === "image" && image.data.length > 0);
+    assert.equal(image.mimeType, "image/jpeg");
+  }
+  assert.notEqual(
+    images[0]?.type === "image" ? images[0].data : "",
+    images[1]?.type === "image" ? images[1].data : "",
+    "两组分别返回各自生成的拼图",
+  );
+
+  const text = textOf(result);
+  const payload = JSON.parse(text.slice(0, text.lastIndexOf("\n}") + 2)) as {
+    groups: Array<{ name: string; output: string; outputPath: string; image: { bytes: number } }>;
+  };
+  assert.deepEqual(payload.groups.map((group) => group.output), [
+    "shots/overview.jpg",
+    "shots/transition.jpg",
+  ]);
+  assert.equal(payload.groups[0]?.image.bytes, FAKE_JPEG.length);
+  assert.equal(payload.groups[1]?.image.bytes, FAKE_JPEG.length);
+  assert.ok((await stat(join(cwd, "group-check", "shots", "overview.jpg"))).isFile());
+  assert.ok((await stat(join(cwd, "group-check", "shots", "transition.jpg"))).isFile());
+});
+
+test("render_video：不再要求确认导出；没有 page.html 时拒绝，有页面即可渲染并返回实测规格", async () => {
+  const cwd = await tempDir("ff-mcp-render-");
+  const notifications: { method?: string; params?: Record<string, unknown> }[] = [];
+  let renderCalls = 0;
+  const spyRender: typeof renderCommand = async (options) => {
+    renderCalls += 1;
+    return fakeRender(options);
+  };
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    notify: (message) => notifications.push(message as { method?: string; params?: Record<string, unknown> }),
+    commands: { render: spyRender },
+  });
+
+  // 只有项目、没有 page.html：被产物校验拦下，不启动渲染
+  await callTool(server, "create_project", { dir: "film" });
+  const noPage = errorJson<{ success: boolean; code: string }>(await callTool(server, "render_video", { project: "film" }));
+  assert.equal(noPage.success, false);
+  assert.equal(noPage.code, "NO_PAGE");
+  assert.equal(renderCalls, 0);
+
+  // 直接写页面（不经需求确认 / 选方向 / 导出确认）→ 按用户意图直接导出
+  await callTool(server, "write_page", { project: "film", content: "<html><body>film</body></html>" });
+  const result = await callTool(server, "render_video", { project: "film", output: "result.mp4", fps: 30 }, { progressToken: "tok-1" });
+  assert.equal(result.isError, undefined);
+  const spec = okJson<{
+    output: string;
+    outputPath: string;
+    width: number;
+    fps: number;
+    durationMs: number;
+    bytes: number;
+    technicalCheck?: { status: string };
+    stage?: unknown;
+    nextInstruction?: unknown;
+  }>(result);
+  assert.equal(spec.output, "result.mp4");
+  assert.equal(spec.width, 1920);
+  assert.equal(spec.fps, 30);
+  assert.equal(spec.durationMs, 5000);
+  assert.equal(spec.bytes, 1234);
+  assert.equal(spec.technicalCheck?.status, "pass", "compact 返回交付所需的技术检查");
+  assert.equal(spec.stage, undefined);
+  assert.equal(spec.nextInstruction, undefined);
+  assert.ok(spec.outputPath.endsWith("result.mp4"));
+  assert.equal(renderCalls, 1);
+
+  assert.ok(notifications.length >= 2);
+  for (const note of notifications) {
+    assert.equal(note.method, "notifications/progress");
+    assert.equal(note.params?.progressToken, "tok-1");
+    assert.equal(typeof note.params?.progress, "number");
+  }
+
+  // 不带 progressToken 再次导出依然允许（导出不再被阶段拦截），且不发通知
+  const before = notifications.length;
+  const again = await callTool(server, "render_video", { project: "film", output: "result.mp4" });
+  assert.equal(again.isError, undefined);
+  assert.equal(renderCalls, 2);
+  assert.equal(notifications.length, before);
+});
+
+test("render_video：可按比例 × 分辨率指定交付规格，默认文件名带规格后缀并记录多规格成片", async () => {
+  const cwd = await tempDir("ff-mcp-render-spec-");
+  const calls: { canvas?: string; resolution?: string }[] = [];
+  const spyRender: typeof renderCommand = (options) => {
+    calls.push({ ...(options.canvas === undefined ? {} : { canvas: options.canvas }), ...(options.resolution === undefined ? {} : { resolution: options.resolution }) });
+    return fakeRender(options);
+  };
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { render: spyRender } });
+  await callTool(server, "create_project", { dir: "earth", title: "地球有多重？" });
+  const projectDir = join(cwd, "earth");
+  await callTool(server, "write_page", { project: "earth", content: "<!doctype html><h1>V1</h1>" });
+
+  const first = okJson<{ output: string; spec?: string }>(
+    await callTool(server, "render_video", { project: "earth", canvas: "9:16", resolution: "4k" }),
+  );
+  assert.equal(calls[0]?.canvas, "9:16");
+  assert.equal(calls[0]?.resolution, "4k");
+  assert.equal(first.spec, "9x16-4k");
+  assert.match(first.output, /-9x16-4k\.mp4$/);
+
+  const second = okJson<{ output: string; spec?: string }>(
+    await callTool(server, "render_video", { project: "earth", canvas: "16:9", resolution: "1080p" }),
+  );
+  assert.equal(second.spec, "16x9-1080p");
+  assert.match(second.output, /-16x9-1080p\.mp4$/);
+
+  // 两个规格分别记录，互不覆盖
+  const record = JSON.parse(await readFile(join(projectDir, ".ff", "export.json"), "utf8")) as {
+    exports: Record<string, { mp4: string }>;
+  };
+  assert.match(record.exports["9x16-4k"]?.mp4 ?? "", /-9x16-4k\.mp4$/);
+  assert.match(record.exports["16x9-1080p"]?.mp4 ?? "", /-16x9-1080p\.mp4$/);
+
+  // 非法清晰度直接拒绝，不启动渲染
+  const invalid = await callTool(server, "render_video", { project: "earth", resolution: "8k" });
+  assert.equal(invalid.isError, true);
+  assert.equal(calls.length, 2);
+});
+
+test("render_video：记录成片对应的页面版本，页面修改后 videoStale=true，重新导出后恢复", async () => {
+  const cwd = await tempDir("ff-mcp-export-fresh-");
+  const writingRender: typeof renderCommand = (options) =>
+    renderCommand({
+      ...options,
+      runExport: async (exportOptions) => {
+        const result = await fakeExport(exportOptions);
+        if (exportOptions.output !== undefined) {
+          await writeFile(join(exportOptions.projectDir, exportOptions.output), Buffer.from("fake-mp4"));
+        }
+        return result;
+      },
+    });
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { render: writingRender } });
+  await callTool(server, "create_project", { dir: "earth", title: "地球有多重？" });
+  const projectDir = join(cwd, "earth");
+  await callTool(server, "write_page", { project: "earth", content: "<!doctype html><h1>地球 V1</h1>" });
+  await writeFile(join(projectDir, "cover.jpg"), Buffer.from("cover"));
+
+  const rendered = await callTool(server, "render_video", { project: "earth", output: "earth.mp4" });
+  assert.equal(rendered.isError, undefined);
+  const fresh = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "earth" }));
+  assert.equal(fresh.artifacts.video, "earth.mp4");
+  assert.equal(fresh.artifacts.videoStale, false);
+  const record = JSON.parse(await readFile(join(projectDir, ".ff", "export.json"), "utf8")) as {
+    version: number;
+    last: { mp4: string; pageHash: string; pageVersion?: number };
+  };
+  assert.equal(record.version, 2);
+  assert.equal(record.last.mp4, "earth.mp4");
+  assert.ok(record.last.pageHash.length > 0, "导出记录应包含页面内容摘要");
+  assert.equal(record.last.pageVersion, undefined, "导出记录不再保存历史版本号，只用 pageHash 判断过期");
+
+  // 改稿后：成片对应的页面内容已变化 → videoStale = true
+  await callTool(server, "edit_page", { project: "earth", old_text: "地球 V1", new_text: "地球 V2" });
+  const stale = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "earth" }));
+  assert.equal(stale.artifacts.video, "earth.mp4");
+  assert.equal(stale.artifacts.videoStale, true);
+
+  // 重新导出 → 记录新页面摘要，videoStale 恢复 false
+  await callTool(server, "render_video", { project: "earth", output: "earth.mp4" });
+  const again = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "earth" }));
+  assert.equal(again.artifacts.videoStale, false);
+  const nextRecord = JSON.parse(await readFile(join(projectDir, ".ff", "export.json"), "utf8")) as {
+    last: { pageHash: string };
+  };
+  assert.notEqual(nextRecord.last.pageHash, record.last.pageHash);
+});
+
+test("restore_page：只备份通过自检的有效作品，连续中间修改不覆盖备份，恢复后可继续改", async () => {
+  const cwd = await tempDir("ff-mcp-backup-");
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: fakeInspect, render: fakeRender },
+  });
+  await callTool(server, "create_project", { dir: "potato", title: "土豆种植" });
+  const projectDir = join(cwd, "potato");
+  const backupPath = join(projectDir, ".ff", "backup", "page.html");
+
+  const noBackup = errorJson<{ code: string }>(await callTool(server, "restore_page", { project: "potato" }));
+  assert.equal(noBackup.code, "no_backup");
+
+  // 第一版写好后自检通过 → 成为「有效作品」
+  await callTool(server, "write_page", { project: "potato", content: "<!doctype html><h1>V1 土豆</h1>" });
+  await callTool(server, "preview_sheet", { project: "potato", frames: 2 });
+
+  // 覆盖有效作品前自动备份，且只保留一份
+  await callTool(server, "edit_page", { project: "potato", old_text: "V1 土豆", new_text: "V2 土豆" });
+  assert.match(await readFile(backupPath, "utf8"), /V1 土豆/);
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /V2 土豆/);
+
+  // 后续自检前 / 未通过的中间修改不覆盖备份
+  await callTool(server, "edit_page", { project: "potato", old_text: "V2 土豆", new_text: "V3 土豆" });
+  await callTool(server, "edit_page", { project: "potato", old_text: "V3 土豆", new_text: "V4 坏的" });
+  assert.match(await readFile(backupPath, "utf8"), /V1 土豆/, "中间修改态不应覆盖上次有效作品备份");
+
+  // 用户说想回到上一版：恢复 V1
+  const restored = okJson<{ restored: boolean; previousPreserved: boolean; bytes: number }>(
+    await callTool(server, "restore_page", { project: "potato" }),
+  );
+  assert.equal(restored.restored, true);
+  assert.equal(restored.previousPreserved, false, "当前页面未通过自检，不占备份位");
+  assert.ok(restored.bytes > 0);
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /V1 土豆/);
+  assert.match(await readFile(backupPath, "utf8"), /V1 土豆/);
+
+  // 改成 V2 并重新自检通过：下次修改前备份更新为 V2
+  await callTool(server, "edit_page", { project: "potato", old_text: "V1 土豆", new_text: "V2 土豆" });
+  await callTool(server, "preview_sheet", { project: "potato", frames: 2 });
+  await callTool(server, "write_page", { project: "potato", content: "<!doctype html><h1>V3 土豆</h1>" });
+  assert.match(await readFile(backupPath, "utf8"), /V2 土豆/, "新的有效作品通过覆盖更新备份");
+
+  // 当前 V3 也自检通过后恢复：当前页换进备份位，恢复本身也可反悔
+  await callTool(server, "preview_sheet", { project: "potato", frames: 2 });
+  const swapped = okJson<{ previousPreserved: boolean }>(await callTool(server, "restore_page", { project: "potato" }));
+  assert.equal(swapped.previousPreserved, true);
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /V2 土豆/);
+  assert.match(await readFile(backupPath, "utf8"), /V3 土豆/);
+  await callTool(server, "restore_page", { project: "potato" });
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /V3 土豆/);
+});
+
+test("restore_page：已导出的作品也算有效；非页面文件不产生备份", async () => {
+  const cwd = await tempDir("ff-mcp-backup-export-");
+  const server = createMcpServer({
+    packageRoot: packageRootOf(),
+    cwd,
+    commands: { inspect: fakeInspect, render: fakeRender },
+  });
+  await callTool(server, "create_project", { dir: "corn", title: "玉米种植" });
+  const projectDir = join(cwd, "corn");
+  const backupPath = join(projectDir, ".ff", "backup", "page.html");
+
+  await callTool(server, "write_page", { project: "corn", content: "<!doctype html><h1>玉米 V1</h1>" });
+  // 写素材文件不是 page.html，不产生备份
+  await callTool(server, "write_page", { project: "corn", path: "assets/note.txt", content: "note" });
+  await assert.rejects(stat(backupPath));
+
+  // 导出过的作品（未自检）同样算有效交付，被修改前会备份
+  await callTool(server, "render_video", { project: "corn", output: "corn.mp4" });
+  await callTool(server, "edit_page", { project: "corn", old_text: "玉米 V1", new_text: "玉米 V2" });
+  assert.match(await readFile(backupPath, "utf8"), /玉米 V1/);
+  await callTool(server, "restore_page", { project: "corn" });
+  assert.match(await readFile(join(projectDir, "page.html"), "utf8"), /玉米 V1/);
+});
+
+/* ───────── 客观项目状态 / 简报 / 方向草稿 ───────── */
+
+test("意图驱动的项目能力：brief 与 drafts 都可选、随时可调，返回客观状态而不是下一步指令", async () => {
+  const cwd = await tempDir("ff-mcp-state-");
+  const server = createMcpServer({ packageRoot: packageRootOf(), cwd, commands: { render: fakeRender } });
+  await callTool(server, "create_project", { dir: "solar", title: "太阳系" });
+  const projectDir = join(cwd, "solar");
+
+  // 刚建项目：没有任何产物，也没有待确认决定 / 阶段
+  const initial = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "solar" }));
+  assert.equal(initial.project, "solar");
+  assert.equal(initial.title, "太阳系");
+  assert.equal(initial.brief, null);
+  assert.deepEqual(initial.artifacts, { page: null, video: null, drafts: [], selectedDraft: null });
+  assert.deepEqual(initial.quality, { checked: false, errors: null });
+  assert.equal(initial.previewUrl, undefined);
+
+  // 没做任何确认也能直接保存方向草稿：单个方向即可
+  const single = okJson<{ files: string[]; artifacts: ObjectiveState["artifacts"]; decision?: unknown }>(
+    await callTool(server, "save_drafts", {
+      project: "solar",
+      drafts: [{ id: "A", name: "深空探索", description: "写实星空", html: "<!doctype html><h1>深空探索</h1>" }],
+    }),
+  );
+  assert.deepEqual(single.files, ["drafts/A.html"]);
+  assert.equal(single.artifacts.drafts.length, 1);
+  assert.equal(single.artifacts.drafts[0]?.id, "A");
+  assert.equal(single.decision, undefined, "save_drafts 不再生成待确认决定");
+  assert.match(await readFile(join(projectDir, "drafts", "A.html"), "utf8"), /深空探索/);
+
+  // 草稿 id 路径穿越被拒
+  const badDraft = errorJson<{ code: string }>(
+    await callTool(server, "save_drafts", {
+      project: "solar",
+      drafts: [{ id: "../evil", name: "坏", html: "<html>evil</html>" }],
+    }),
+  );
+  assert.equal(badDraft.code, "INVALID_ARGS");
+
+  // save_brief：保存需求与最终确认的创作方案，不产出 decision / nextInstruction
+  const brief = await callTool(server, "save_brief", {
+    project: "solar",
+    title: "太阳系科普互动页",
+    summary: "面向小学生的太阳系教学演示",
+    audience: "小学高年级",
+    canvas: "16:9",
+    durationSec: 60,
+    requirements: ["点击行星查看详情", "自动演示 60 秒"],
+  });
+  const briefState = okJson<ObjectiveState & { saved?: unknown }>(brief);
+  assert.equal(briefState.saved, undefined);
+  assert.equal(briefState.brief?.title, "太阳系科普互动页");
+  assert.equal(briefState.brief?.audience, "小学高年级");
+  assert.equal(briefState.brief?.durationSec, 60);
+  assert.equal(briefState.brief?.confirmed, undefined, "未确认的方案不标成已确认");
+  assert.equal(briefState.decision, undefined);
+  assert.equal(briefState.stage, undefined);
+  assert.equal(briefState.nextInstruction, undefined);
+  const briefFile = JSON.parse(await readFile(join(projectDir, "brief.json"), "utf8")) as { title: string; durationSec: number };
+  assert.equal(briefFile.title, "太阳系科普互动页");
+  assert.equal(briefFile.durationSec, 60);
+  const meta = JSON.parse(await readFile(join(projectDir, ".project.json"), "utf8")) as { title: string; updatedAt: number };
+  assert.equal(meta.title, "太阳系科普互动页");
+
+  // 用户最终确认完整方案：confirmed / confirmedAt / 推荐默认值 / 内容安排持久化
+  const confirmed = okJson<ObjectiveState>(
+    await callTool(server, "save_brief", {
+      project: "solar",
+      style: "深空写实插画",
+      audio: "中文旁白 + 轻配乐",
+      resolution: "1080P",
+      contentPlan: [
+        { time: "0–5s", content: "太阳系全家福登场", visual: "行星依次点亮" },
+        { time: "5–25s", content: "点击行星查看详情", visual: "行星放大 + 数据卡片" },
+      ],
+      defaults: ["目标观众：小学高年级", "画幅：16:9 横屏"],
+      openQuestions: [],
+      confirmed: true,
+    }),
+  );
+  assert.equal(confirmed.brief?.confirmed, true);
+  assert.equal(confirmed.brief?.confirmedBy, "user");
+  assert.equal(typeof confirmed.brief?.confirmedAt, "string");
+  assert.equal(confirmed.brief?.style, "深空写实插画");
+  assert.equal(confirmed.brief?.audio, "中文旁白 + 轻配乐");
+  assert.equal(confirmed.brief?.resolution, "1080P");
+  assert.equal(confirmed.brief?.contentPlan?.length, 2);
+  assert.deepEqual(confirmed.brief?.defaults, ["目标观众：小学高年级", "画幅：16:9 横屏"]);
+  assert.equal(confirmed.decision, undefined);
+  assert.equal(confirmed.nextInstruction, undefined);
+  const briefConfirmedFile = JSON.parse(await readFile(join(projectDir, "brief.json"), "utf8")) as {
+    confirmed?: boolean;
+    confirmedBy?: string;
+    confirmedAt?: string;
+    contentPlan?: unknown[];
+  };
+  assert.equal(briefConfirmedFile.confirmed, true);
+  assert.equal(briefConfirmedFile.confirmedBy, "user");
+  assert.match(briefConfirmedFile.confirmedAt ?? "", /^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(briefConfirmedFile.contentPlan?.length, 2);
+
+  // get_project_state 能恢复已确认的创作需求
+  const restored = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "solar" }));
+  assert.equal(restored.brief?.confirmed, true);
+  assert.equal(restored.brief?.confirmedBy, "user");
+  assert.equal(restored.brief?.style, "深空写实插画");
+
+  // 已确认方案被改动但没重新确认：确认状态自动清除（方案已变，需要重新确认）
+  const changed = okJson<ObjectiveState>(await callTool(server, "save_brief", { project: "solar", canvas: "9:16" }));
+  assert.equal(changed.brief?.canvas, "9:16");
+  assert.equal(changed.brief?.confirmed, undefined);
+  assert.equal(changed.brief?.confirmedAt, undefined);
+  assert.equal(changed.brief?.confirmedBy, undefined);
+
+  // 用户确认时调整并说「直接开始」：更新方案并记录 delegated（授权跳过确认）
+  const reConfirmed = okJson<ObjectiveState>(
+    await callTool(server, "save_brief", {
+      project: "solar",
+      canvas: "16:9",
+      audio: "中文旁白 + 轻配乐",
+      confirmed: true,
+      confirmedBy: "delegated",
+    }),
+  );
+  assert.equal(reConfirmed.brief?.canvas, "16:9");
+  assert.equal(reConfirmed.brief?.confirmed, true);
+  assert.equal(reConfirmed.brief?.confirmedBy, "delegated");
+
+  // 确认状态取值校验
+  const badConfirmed = errorJson<{ code: string }>(
+    await callTool(server, "save_brief", { project: "solar", confirmedBy: "somebody" }),
+  );
+  assert.equal(badConfirmed.code, "INVALID_ARGS");
+  const badConfirmedFlag = errorJson<{ code: string }>(
+    await callTool(server, "save_brief", { project: "solar", confirmed: "yes" }),
+  );
+  assert.equal(badConfirmedFlag.code, "INVALID_ARGS");
+
+  // 多个方向：保留描述 / 推荐 / 标签 / 对比维度等元信息
+  const multi = okJson<{ files: string[]; artifacts: ObjectiveState["artifacts"] }>(
+    await callTool(server, "save_drafts", {
+      project: "solar",
+      comparisonDimensions: ["风格", "交互"],
+      drafts: [
+        {
+          id: "A",
+          name: "深空探索",
+          description: "写实星空、行星轨道",
+          recommended: true,
+          recommendReason: "沉浸感强",
+          tags: ["写实", "沉浸"],
+          highlights: { 风格: "写实", 交互: "轨道拖拽" },
+          html: "<!doctype html><html><body><h1>深空探索</h1></body></html>",
+        },
+        {
+          id: "B",
+          name: "趣味科学",
+          description: "卡通插画、明亮配色",
+          tags: ["卡通"],
+          html: "<!doctype html><html><body><h1>趣味科学</h1></body></html>",
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(multi.files, ["drafts/A.html", "drafts/B.html"]);
+  assert.deepEqual(multi.artifacts.drafts.map((item) => item.id), ["A", "B"]);
+  assert.equal(multi.artifacts.drafts[0]?.description, "写实星空、行星轨道");
+  assert.equal(multi.artifacts.drafts[0]?.recommended, true);
+  const draftMeta = JSON.parse(await readFile(join(projectDir, "drafts.json"), "utf8")) as {
+    comparisonDimensions?: string[];
+    versions: { id: string; file: string; tags?: string[]; highlights?: Record<string, string> }[];
+  };
+  assert.deepEqual(draftMeta.comparisonDimensions, ["风格", "交互"]);
+  assert.equal(draftMeta.versions[1]?.file, "drafts/B.html");
+  assert.deepEqual(draftMeta.versions[0]?.tags, ["写实", "沉浸"]);
+  assert.deepEqual(draftMeta.versions[0]?.highlights, { 风格: "写实", 交互: "轨道拖拽" });
+
+  // 写页面：导出后状态里有 video
+  await callTool(server, "write_page", { project: "solar", content: "<!doctype html><h1>太阳系 V1</h1>" });
+  await callTool(server, "edit_page", { project: "solar", old_text: "太阳系 V1", new_text: "太阳系 V2" });
+  await writeFile(join(projectDir, "太阳系.mp4"), Buffer.from("fake-mp4"));
+
+  const after = okJson<ObjectiveState>(await callTool(server, "get_project_state", { project: "solar" }));
+  assert.equal(after.title, "太阳系科普互动页");
+  assert.equal(after.artifacts.page, "page.html");
+  assert.equal(after.artifacts.video, "太阳系.mp4");
+  assert.equal((after.artifacts as { versions?: unknown }).versions, undefined);
+  assert.deepEqual(after.artifacts.drafts.map((draft) => draft.id), ["A", "B"]);
+  assert.equal(after.artifacts.drafts[0]?.recommended, true);
+  assert.equal(after.artifacts.selectedDraft, null);
+  assert.equal(after.decision, undefined);
+  assert.equal(after.stage, undefined);
+
+  // 历史项目列表：客观字段，没有工作流阶段
+  const listed = okJson<{
+    count: number;
+    projects: { projectId: string; title: string; hasPage: boolean; hasVideo: boolean; draftCount: number; stage?: unknown }[];
+  }>(await callTool(server, "list_projects"));
+  assert.equal(listed.count, 1);
+  assert.equal(listed.projects[0]?.projectId, "solar");
+  assert.equal(listed.projects[0]?.title, "太阳系科普互动页");
+  assert.equal(listed.projects[0]?.hasPage, true);
+  assert.equal(listed.projects[0]?.hasVideo, true);
+  assert.equal(listed.projects[0]?.draftCount, 2);
+  assert.equal(listed.projects[0]?.stage, undefined);
+});
+
+/* ───────── Resources / Prompts ───────── */
+
+test("resources：列出并读取能力文档 Markdown", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const listed = resultOf<{ resources: { uri: string; name: string; description: string; mimeType: string }[] }>(
+    await rpc(server, "resources/list"),
+  );
+  const uris = listed.resources.map((item) => item.uri);
+  assert.equal(uris.length, 10);
+  assert.ok(uris.includes("flying-free://skills/overview"));
+  assert.ok(uris.includes("flying-free://skills/direction"));
+  assert.ok(uris.includes("flying-free://skills/animation"));
+  assert.ok(uris.includes("flying-free://skills/html-protocol"));
+  assert.ok(uris.includes("flying-free://skills/quality-check"));
+  assert.ok(!uris.some((uri) => uri.startsWith("flying-free://guides/")));
+  for (const item of listed.resources) assert.equal(item.mimeType, "text/markdown");
+
+  const overview = resultOf<{ contents: { uri: string; text: string }[] }>(
+    await rpc(server, "resources/read", { uri: "flying-free://skills/overview" }),
+  );
+  assert.match(overview.contents[0]?.text ?? "", /^---\nname: flying-free\n/);
+
+  const animation = resultOf<{ contents: { uri: string; text: string }[] }>(
+    await rpc(server, "resources/read", { uri: "flying-free://skills/animation" }),
+  );
+  assert.match(animation.contents[0]?.text ?? "", /动画与时间轴规范/);
+
+  // 与仓库现有 Markdown 同源（不复制维护）
+  const onDisk = await readFile(join(packageRootOf(), "skills", "flying-free", "references", "animation.md"), "utf8");
+  assert.equal(animation.contents[0]?.text, onDisk);
+});
+
+test("prompts：列出预设提示词，必填参数缺失时报错，参数会代入正文且引导意图驱动创作", async () => {
+  const server = createMcpServer({ packageRoot: packageRootOf() });
+  const listed = resultOf<{ prompts: { name: string; title: string; arguments: { name: string; required?: boolean }[] }[] }>(
+    await rpc(server, "prompts/list"),
+  );
+  const names = listed.prompts.map((item) => item.name);
+  assert.ok(names.includes("create-teaching-animation"));
+  assert.ok(names.includes("create-product-launch-film"));
+  assert.ok(names.includes("create-data-story"));
+  assert.ok(names.includes("create-interactive-quiz"));
+
+  const missing = await rpc(server, "prompts/get", { name: "create-teaching-animation", arguments: {} });
+  assert.equal(missing.error?.code, -32602);
+
+  const got = resultOf<{ description: string; messages: { role: string; content: { type: string; text: string } }[] }>(
+    await rpc(server, "prompts/get", {
+      name: "create-teaching-animation",
+      arguments: { topic: "勾股定理", audience: "初中二年级", duration: "36" },
+    }),
+  );
+  assert.equal(got.messages[0]?.role, "user");
+  const text = got.messages[0]?.content.text ?? "";
+  assert.match(text, /勾股定理/);
+  assert.match(text, /初中二年级/);
+  assert.match(text, /36 秒/);
+  assert.match(text, /preview_sheet/);
+  assert.match(text, /先理解需求/);
+  assert.match(text, /停下来等待用户回复/);
+  assert.match(text, /「主题明确」不等于「内容方向明确」/, "预设提示词也要带上内容方向必给规则");
+  assert.match(text, /只针对视觉设计草稿/, "默认一个版本只针对视觉草稿");
+  assert.match(text, /生成前统一确认一次完整方案/);
+  assert.match(text, /confirmed: true/);
+  assert.match(text, /叙事结构、镜头语言、视觉风格与动画实现由你自主设计/);
+  assert.match(text, /list_skills/);
+  assert.match(text, /默认返回 compact/);
+  assert.match(text, /read_skill 默认返回摘要/);
+  assert.match(text, /manage_assets\.import_batch/);
+  assert.match(text, /segments 批量合成/);
+  assert.match(text, /groups 一次打开作品页/);
+  assert.match(text, /technicalCheck/);
+  assert.match(text, /用户可在作品页面里自己切换比例 \/ 分辨率/);
+  assert.match(text, /明确说“直接导出 \/ 生成 MP4/);
+  assert.match(text, /不要把内部检查的技术细节全部展示给用户/);
+  assert.doesNotMatch(text, /submit_decision/);
+});
+
+/* ───────── stdio 端到端 ───────── */
+
+test("stdio：`src/mcp/index.ts` 的 stdout 只有 JSON-RPC 帧", async () => {
+  const packageRoot = packageRootOf();
+  const child = spawn(process.execPath, ["--experimental-strip-types", join(packageRoot, "src", "mcp", "index.ts")], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const lines: string[] = [];
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    for (const line of chunk.split(/\r?\n/)) {
+      if (line.trim() !== "") lines.push(line);
+    }
+  });
+
+  const waitFor = async (count: number): Promise<void> => {
+    const deadline = Date.now() + 15000;
+    while (lines.length < count) {
+      if (Date.now() > deadline) throw new Error(`等待 stdio 响应超时，已收 ${lines.length} 行，stderr：${stderr}`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+
+  child.stdin.write(
+    `${JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stdio-test", version: "1.0" } },
+    })}\n`,
+  );
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+
+  try {
+    await waitFor(2);
+    // JSON-RPC 允许并发请求乱序响应：按 id 对应
+    const responses = new Map<number, { id: number; result?: unknown }>(
+      lines.map((line) => {
+        const parsed = JSON.parse(line) as { id: number; result?: unknown };
+        return [parsed.id, parsed] as const;
+      }),
+    );
+    const first = responses.get(1) as { id: number; result?: { serverInfo?: { name?: string } } } | undefined;
+    const second = responses.get(2) as { id: number; result?: { tools?: { name: string }[] } } | undefined;
+    assert.equal(first?.id, 1);
+    assert.equal(first?.result?.serverInfo?.name, "flying-free");
+    assert.equal(second?.id, 2);
+    assert.ok((second?.result?.tools ?? []).some((tool) => tool.name === "preview_sheet"));
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  }
+});
+
+test("stdio：MCP 默认作品目录按 FLYING_FREE_HOME 解析，不跟客户端启动目录", async () => {
+  const packageRoot = packageRootOf();
+  const home = await tempDir("ff-mcp-home-");
+  const savedWorkspace = join(await tempDir("ff-mcp-saved-"), "saved");
+  const envWorkspace = join(await tempDir("ff-mcp-env-"), "workspace");
+  const clientCwd = await tempDir("ff-mcp-client-cwd-");
+  await mkdir(join(home, ".flying-free"), { recursive: true });
+  await writeFile(join(home, ".flying-free", "settings.json"), JSON.stringify({ workCwd: savedWorkspace }), "utf8");
+
+  const child = spawn(process.execPath, ["--experimental-strip-types", join(packageRoot, "src", "mcp", "index.ts")], {
+    cwd: clientCwd,
+    env: { ...process.env, HOME: home, USERPROFILE: home, FLYING_FREE_HOME: envWorkspace },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const lines: string[] = [];
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    for (const line of chunk.split(/\r?\n/)) if (line.trim() !== "") lines.push(line);
+  });
+
+  const waitForId = async (id: number): Promise<{ result?: { content?: { text?: string }[] }; error?: unknown }> => {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const found = lines
+        .map((line) => JSON.parse(line) as { id?: number; result?: { content?: { text?: string }[] }; error?: unknown })
+        .find((message) => message.id === id);
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`等待 MCP 响应 id=${id} 超时，stderr：${stderr}`);
+  };
+
+  try {
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stdio-cwd", version: "1.0" } } })}\n`,
+    );
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "create_project", arguments: { dir: "demo" } } })}\n`,
+    );
+    const created = await waitForId(2);
+    assert.equal(created.error, undefined, JSON.stringify(created.error));
+    const payload = JSON.parse(created.result?.content?.[0]?.text ?? "{}") as { id?: string; dir?: string };
+    assert.equal(payload.id, "demo");
+    assert.equal(payload.dir, join(envWorkspace, "demo"));
+    assert.ok((await stat(join(envWorkspace, "demo", ".project.json"))).isFile());
+    await assert.rejects(stat(join(clientCwd, "demo")), "不能建在 MCP 客户端启动目录");
+    await assert.rejects(stat(join(savedWorkspace, "demo")), "FLYING_FREE_HOME 应压过 settings.json 的 workCwd");
+  } finally {
+    child.kill("SIGTERM");
+    await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  }
+});
+
+test("mcp --help：能力清单覆盖全部已注册工具", async () => {
+  const root = packageRootOf();
+  const help = await new Promise<string>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", join(root, "src", "mcp", "index.ts"), "--help"], {
+      cwd: root,
+    });
+    let stdout = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    child.once("error", reject);
+    child.once("exit", () => resolve(stdout));
+  });
+  // --help 是给人看的清单，容易漏项：每个注册工具都必须出现，否则用户看不到这项能力
+  for (const tool of TOOLS) {
+    assert.ok(help.includes(tool.name), `mcp --help 漏了工具 ${tool.name}`);
+  }
+});

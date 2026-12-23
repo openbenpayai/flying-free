@@ -1,0 +1,438 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import type { PageInfo } from "./chrome.ts";
+import {
+  frameTimes,
+  previewSheet,
+  SHEET_MAX_FRAMES,
+  sheetHtml,
+  sheetLayout,
+  type SheetOpen,
+  type SheetOptions,
+} from "./sheet.ts";
+
+const pageInfo = (over: Partial<PageInfo> = {}): PageInfo => ({ animationEndMs: 0, ...over });
+
+/** 每次 open 给一个假页面：第 1 个是被检查的页面，第 2 个是拼图页（重开画幅时中间会多一个）。 */
+const makeOpen = (
+  configs: { info?: PageInfo; blocked?: string[]; errors?: string[]; layout?: unknown; auditError?: string }[] = [],
+) => {
+  const calls: { url: string; viewport: { width: number; height: number } }[] = [];
+  const advances: number[] = [];
+  const seeks: number[] = [];
+  const opened: string[] = [];
+  const open: SheetOpen = async (url, viewport) => {
+    const index = calls.length;
+    calls.push({ url, viewport });
+    opened.push(url);
+    const config = configs[Math.min(index, configs.length - 1)] ?? {};
+    return {
+      blockedRequests: config.blocked ?? [],
+      pageErrors: config.errors ?? [],
+      info: async () => config.info ?? pageInfo(),
+      ...(config.layout === undefined && config.auditError === undefined
+        ? {}
+        : {
+            evaluate: async <T>() => {
+              if (config.auditError !== undefined) throw new Error(config.auditError);
+              return config.layout as T;
+            },
+          }),
+      seek: async (ms: number) => void seeks.push(ms),
+      advance: async (ms: number) => void advances.push(ms),
+      screenshot: async () => Buffer.from(`shot-${index}`),
+      close: async () => undefined,
+    };
+  };
+  return { open, calls, advances, seeks, opened };
+};
+
+const project = async (files: Record<string, string> = { "page.html": "<!doctype html>" }): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), "ff-sheet-"));
+  for (const [name, content] of Object.entries(files)) {
+    const file = join(dir, name);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  }
+  return dir;
+};
+
+/* ───────── 纯函数 ───────── */
+
+test("frameTimes：含首帧与末帧；只截 1 帧就是 t=0", () => {
+  assert.deepEqual(frameTimes(1, 30_000), [0]);
+  assert.deepEqual(frameTimes(3, 30_000), [0, 15_000, 30_000]);
+  assert.deepEqual(frameTimes(6, 10_000), [0, 2000, 4000, 6000, 8000, 10_000]);
+});
+
+test("sheetLayout：列数取 √N 向上取整，每格保持页面画幅比例", () => {
+  const six = sheetLayout(6, { width: 1920, height: 1080 });
+  assert.equal(six.cols, 3);
+  assert.equal(six.rows, 2);
+  assert.equal(six.width, 1600);
+  assert.equal(six.imageHeight, Math.round((six.cellWidth * 1080) / 1920));
+  assert.equal(six.height, 12 * 2 + 2 * (six.imageHeight + 22) + 8);
+
+  const one = sheetLayout(1, { width: 1080, height: 1920 });
+  assert.equal(one.cols, 1);
+  assert.equal(one.rows, 1);
+  assert.ok(one.imageHeight > one.cellWidth, "竖屏页的格子应该是竖的");
+
+  const twelve = sheetLayout(12, { width: 1920, height: 1080 });
+  assert.equal(twelve.cols, 4);
+  assert.equal(twelve.rows, 3);
+});
+
+test("sheetHtml：每格一张截图 + 时刻标签；标题与文件名都转义", () => {
+  const html = sheetHtml(
+    [
+      { file: "shot-0.jpg", label: "t=0.0s" },
+      { file: "shot-1.jpg", label: "t=1.5s" },
+    ],
+    sheetLayout(2, { width: 1920, height: 1080 }),
+    'a"b<c>.html',
+  );
+  assert.match(html, /src="shot-0\.jpg"/);
+  assert.match(html, /src="shot-1\.jpg"/);
+  assert.match(html, /t=1\.5s/);
+  assert.ok(!html.includes('a"b<c>.html'), "标题没有转义");
+  assert.match(html, /&quot;/);
+});
+
+/* ───────── previewSheet ───────── */
+
+test("previewSheet：按成片时长等间隔截帧 → 拼图页截一张；只读，不往项目里写东西", async () => {
+  const dir = await project();
+  const { open, calls, advances } = makeOpen([{ info: pageInfo({ explicitDurationMs: 30_000 }) }]);
+
+  const result = await previewSheet({ projectDir: dir, frames: 3, open });
+
+  assert.deepEqual(result.timesMs, [0, 15_000, 30_000]);
+  assert.deepEqual(advances, [15_000, 15_000], "只在两帧之间推进虚拟时间");
+  assert.equal(result.durationMs, 30_000);
+  assert.equal(result.durationSource, "data-duration");
+  assert.equal(result.width, 1920);
+  assert.equal(result.height, 1080);
+  assert.equal(result.frames, 3);
+  assert.equal(result.entry, "page.html");
+  assert.deepEqual(result.image, Buffer.from("shot-1"), "返回的是拼图页的截图");
+  assert.deepEqual(result.cover, Buffer.from("shot-0"), "封面取代表性一帧（与拼图分开）");
+
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0]?.url.endsWith("/page.html"));
+  assert.ok(calls[1]?.url.endsWith("/sheet.html"));
+  const layout = sheetLayout(3, { width: 1920, height: 1080 });
+  assert.deepEqual(calls[1]?.viewport, { width: layout.width, height: layout.height });
+
+  assert.deepEqual((await readdir(dir)).sort(), ["page.html"], "项目目录里没有多出任何文件");
+});
+
+test("previewSheet：默认 6 帧；外网拦截与页面报错原样带出", async () => {
+  const dir = await project();
+  const { open } = makeOpen([
+    { info: pageInfo(), blocked: ["https://cdn.example.com/x.css"], errors: ["ReferenceError: foo is not defined"] },
+  ]);
+
+  const result = await previewSheet({ projectDir: dir, open });
+
+  assert.equal(result.frames, 6);
+  assert.equal(result.durationSource, "default");
+  assert.equal(result.durationMs, 5000);
+  assert.deepEqual(result.blockedRequests, ["https://cdn.example.com/x.css"]);
+  assert.deepEqual(result.pageErrors, ["ReferenceError: foo is not defined"]);
+});
+
+test("previewSheet：定点截图排序去重，只推进相邻间隔，不额外截封面", async () => {
+  const dir = await project();
+  const { open, advances, seeks } = makeOpen([{ info: pageInfo({ explicitDurationMs: 30_000 }) }]);
+
+  const result = await previewSheet({
+    projectDir: dir,
+    timesMs: [4400, 4200, 4400],
+    includeCover: false,
+    open,
+  });
+
+  assert.deepEqual(result.timesMs, [4200, 4400]);
+  assert.equal(result.frames, 2);
+  assert.deepEqual(advances, [4200, 200]);
+  assert.deepEqual(seeks.slice(0, 2), [4200, 4400]);
+  assert.equal(result.cover, undefined);
+});
+
+test("previewSheet：定点截图校验参数与成片时长", async () => {
+  const dir = await project();
+  const open = makeOpen([{ info: pageInfo({ explicitDurationMs: 5000 }) }]).open;
+  const invalid: Array<{ frames?: number; timesMs?: number[] }> = [
+    { frames: 2, timesMs: [100] },
+    { timesMs: [] },
+    { timesMs: Array.from({ length: SHEET_MAX_FRAMES + 1 }, (_, index) => index) },
+    { timesMs: [-1] },
+    { timesMs: [1.5] },
+    { timesMs: [5001] },
+  ];
+  for (const options of invalid) {
+    await assert.rejects(() => previewSheet({ projectDir: dir, ...options, open }));
+  }
+});
+
+test("previewSheet：页面用 window.__ff.meta 声明画幅且没指定画幅 → 按页面的来（与导出一致）", async () => {
+  const dir = await project({ "page.html": "<!doctype html>" });
+  const declared = pageInfo({ ffMeta: { width: 1080, height: 1920, durationMs: 8000 } });
+  const { open, calls } = makeOpen([{ info: declared }, { info: declared }]);
+
+  const result = await previewSheet({ projectDir: dir, entry: "page.html", open });
+
+  assert.equal(result.width, 1080);
+  assert.equal(result.height, 1920);
+  assert.equal(result.durationSource, "ff");
+  assert.equal(calls.length, 3, "页面重开一次 + 拼图页");
+  assert.deepEqual(calls[1]?.viewport, { width: 1080, height: 1920 });
+
+  // 显式给了画幅就不看页面声明
+  const fixed = makeOpen([{ info: declared }, { info: declared }]);
+  const again = await previewSheet({ projectDir: dir, entry: "page.html", canvas: "16:9", open: fixed.open });
+  assert.equal(again.width, 1920);
+  assert.equal(fixed.calls.length, 2);
+});
+
+test("previewSheet：帧数越界 / 页面不存在 / 已取消 → 报错且不起 Chrome", async () => {
+  const dir = await project();
+  const { open, calls } = makeOpen();
+
+  await assert.rejects(previewSheet({ projectDir: dir, frames: 25, open }), /帧数要在 1–24 之间/);
+  await assert.rejects(previewSheet({ projectDir: dir, frames: 0, open }), /帧数要在 1–24 之间/);
+  await assert.rejects(previewSheet({ projectDir: dir, entry: "missing.html", open }), /项目里还没有 missing\.html/);
+  await assert.rejects(previewSheet({ projectDir: dir, entry: "../outside.html", open }), /越出项目目录|相对路径/);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(previewSheet({ projectDir: dir, signal: controller.signal, open }), /已取消/);
+
+  assert.equal(calls.length, 0);
+});
+
+test("previewSheet：单次最多 24 帧；帧数与 timesMs 都在边界内可用", async () => {
+  const dir = await project();
+  const framed = makeOpen([{ info: pageInfo({ explicitDurationMs: 24_000 }) }]);
+  const frames = await previewSheet({ projectDir: dir, frames: 24, includeCover: false, open: framed.open });
+  assert.equal(frames.frames, 24);
+  assert.equal(frames.timesMs.length, 24);
+
+  const targeted = makeOpen([{ info: pageInfo({ explicitDurationMs: 30_000 }) }]);
+  const timesMs = Array.from({ length: 24 }, (_, index) => index * 1000);
+  const times = await previewSheet({ projectDir: dir, timesMs, includeCover: false, open: targeted.open });
+  assert.equal(times.frames, 24);
+  assert.deepEqual(times.timesMs, timesMs);
+});
+
+test("previewSheet：scenes 按每幕 previewAt 取样，并返回覆盖、布局与音频诊断", async () => {
+  const dir = await project({
+    "page.html": "<!doctype html>",
+    "assets/voice.mp3": "voice",
+    "assets/hit.mp3": "hit",
+  });
+  const info = pageInfo({
+    explicitDurationMs: 6000,
+    scenes: [
+      { id: "a", name: "开场", startMs: 0, endMs: 2000, previewAtMs: 600 },
+      { id: "b", name: "过程", startMs: 2000, endMs: 4000 },
+      { id: "c", name: "结论", startMs: 4000, endMs: 6000, previewAtMs: 5200 },
+    ],
+    ffMeta: {
+      audio: {
+        voice: [{ id: "v1", sceneId: "a", path: "assets/voice.mp3", startMs: 0, durationMs: 1200 }],
+        sounds: [
+          { id: "s1", sceneId: "c", path: "assets/hit.mp3", startMs: 5000, durationMs: 300 },
+          { id: "s2", path: "assets/missing.mp3", startMs: 5500 },
+        ],
+      },
+    },
+  });
+  const layout = {
+    code: "clipped_text",
+    selector: "main h1",
+    text: "标题",
+    rect: { left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 },
+  };
+  const { open } = makeOpen([{ info, layout: [layout] }]);
+
+  const result = await previewSheet({ projectDir: dir, sampling: "scenes", open });
+
+  assert.deepEqual(result.timesMs, [600, 2600, 5200]);
+  assert.equal(result.frames, 3);
+  assert.equal(result.coverage.sampling, "scenes");
+  assert.equal(result.coverage.totalScenes, 3);
+  assert.deepEqual(result.coverage.coveredScenes, ["a", "b", "c"]);
+  assert.deepEqual(result.coverage.omittedScenes, []);
+  assert.equal(result.audioTracks.length, 3);
+  assert.equal(result.audioTracks[0]?.exists, true);
+  assert.equal(result.audioTracks[2]?.exists, false);
+  assert.deepEqual(result.missingAudio, ["assets/missing.mp3"]);
+  assert.equal(result.layoutIssues.length, 3);
+  assert.equal(result.layoutIssues[0]?.sceneId, undefined);
+  assert.equal(result.layoutIssues[0]?.timeMs, 600);
+  assert.equal(result.layoutIssues[0]?.selector, "main h1");
+});
+
+test("previewSheet：transitions 在每个边界前后取样，并计算场景与边界覆盖", async () => {
+  const dir = await project();
+  const info = pageInfo({
+    explicitDurationMs: 3000,
+    scenes: [
+      { id: "a", startMs: 0, endMs: 1000 },
+      { id: "b", startMs: 1000, endMs: 2000 },
+      { id: "c", startMs: 2000, endMs: 3000 },
+    ],
+  });
+  const { open, seeks } = makeOpen([{ info }]);
+
+  const result = await previewSheet({
+    projectDir: dir,
+    sampling: "transitions",
+    includeCover: false,
+    open,
+  });
+
+  assert.deepEqual(result.timesMs, [999, 1000, 1999, 2000]);
+  assert.deepEqual(seeks.slice(0, 4), [999, 1000, 1999, 2000]);
+  assert.deepEqual(result.coverage.transitionBoundariesMs, [1000, 2000]);
+  assert.deepEqual(result.coverage.coveredTransitionBoundariesMs, [1000, 2000]);
+  assert.deepEqual(result.coverage.omittedTransitionBoundariesMs, []);
+  assert.deepEqual(result.coverage.coveredScenes, ["a", "b", "c"]);
+});
+
+test("previewSheet：采样模式互斥；缺少场景声明或超过 24 帧时明确报错", async () => {
+  const dir = await project();
+  const noScenes = makeOpen([{ info: pageInfo({ explicitDurationMs: 5000 }) }]);
+  await assert.rejects(
+    previewSheet({ projectDir: dir, sampling: "scenes", open: noScenes.open }),
+    /没有声明可用的 window\.__ff\.scenes/,
+  );
+  await assert.rejects(
+    previewSheet({ projectDir: dir, sampling: "scenes", frames: 3, open: noScenes.open }),
+    /不能同时传 frames/,
+  );
+  await assert.rejects(
+    previewSheet({ projectDir: dir, sampling: "scenes", timesMs: [0], open: noScenes.open }),
+    /不能同时使用/,
+  );
+
+  const scenes = Array.from({ length: 14 }, (_, index) => ({
+    id: `s${index}`,
+    startMs: index * 1000,
+    endMs: (index + 1) * 1000,
+  }));
+  const crowded = makeOpen([
+    {
+      info: pageInfo({
+        explicitDurationMs: scenes.length * 1000,
+        scenes,
+      }),
+    },
+  ]);
+  await assert.rejects(
+    previewSheet({ projectDir: dir, sampling: "transitions", open: crowded.open }),
+    /需要 26 帧，超过单次 24 帧上限/,
+  );
+});
+
+test("previewSheet：布局审计脚本失败时记录原因，不丢失拼图和运行时结果", async () => {
+  const dir = await project();
+  const { open } = makeOpen([
+    {
+      info: pageInfo({ explicitDurationMs: 5000 }),
+      layout: [],
+      auditError: "evaluate unavailable",
+      errors: ["TypeError: page failed"],
+    },
+  ]);
+
+  const result = await previewSheet({ projectDir: dir, frames: 1, includeCover: false, open });
+
+  assert.equal(result.layoutAuditError, "evaluate unavailable");
+  assert.deepEqual(result.layoutIssues, []);
+  assert.deepEqual(result.pageErrors, ["TypeError: page failed"]);
+  assert.deepEqual(result.image, Buffer.from("shot-1"));
+});
+
+test("previewSheet：多组只打开作品一次，合并时间去重截图，并分别返回拼图", async () => {
+  const dir = await project();
+  const { open, calls, advances, seeks } = makeOpen([
+    {
+      info: pageInfo({
+        explicitDurationMs: 3000,
+        scenes: [
+          { id: "a", startMs: 0, endMs: 1500 },
+          { id: "b", startMs: 1500, endMs: 3000 },
+        ],
+      }),
+    },
+  ]);
+
+  const result = await previewSheet({
+    projectDir: dir,
+    includeCover: false,
+    groups: [
+      { name: "整体", frames: 3 },
+      { name: "转场", timesMs: [2000, 1000, 1500] },
+    ],
+    open,
+  });
+
+  assert.equal(calls.filter((call) => call.url.endsWith("/page.html")).length, 1, "作品页只打开一次");
+  assert.equal(calls.filter((call) => call.url.endsWith(".html") && /sheet(?:-\d+)?\.html/.test(call.url)).length, 2);
+  assert.deepEqual(result.timesMs, [0, 1500, 3000], "顶层字段兼容第一组");
+  assert.deepEqual(result.groups?.map((group) => group.timesMs), [
+    [0, 1500, 3000],
+    [1000, 1500, 2000],
+  ]);
+  assert.deepEqual(seeks, [0, 1000, 1500, 2000, 3000], "所有组共享一次页面采样");
+  assert.deepEqual(advances, [1000, 500, 500, 1000], "按合并时间去重推进");
+  assert.equal(result.frames, 3);
+  assert.deepEqual(result.image, Buffer.from("shot-1"));
+  assert.deepEqual(result.groups?.[1]?.image, Buffer.from("shot-2"));
+  assert.equal(result.coverage.sampling, "uniform");
+  assert.equal(result.groups?.[0]?.coverage.sampling, "uniform");
+  assert.equal(result.groups?.[1]?.coverage.sampling, "uniform");
+  assert.equal(result.cover, undefined);
+});
+
+test("previewSheet：多组参数互斥与上限校验在打开页面前完成", async () => {
+  const dir = await project();
+  const probe = makeOpen();
+  const invalid: Array<Partial<SheetOptions>> = [
+    { groups: [] },
+    { groups: Array.from({ length: 9 }, () => ({ frames: 1 })) },
+    { frames: 2, groups: [{ frames: 2 }] },
+    { sampling: "scenes", groups: [{ frames: 2 }] },
+  ];
+  for (const options of invalid) {
+    await assert.rejects(() => previewSheet({ projectDir: dir, ...options, open: probe.open }));
+  }
+  assert.equal(probe.calls.length, 0);
+});
+
+test("previewSheet：只有定点组时不额外截封面，整体组仍可生成封面", async () => {
+  const dir = await project();
+  const detail = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }) }]);
+  const noCover = await previewSheet({
+    projectDir: dir,
+    groups: [{ name: "局部", timesMs: [1000] }],
+    open: detail.open,
+  });
+  assert.equal(noCover.cover, undefined);
+  assert.deepEqual(detail.seeks, [1000]);
+
+  const overall = makeOpen([{ info: pageInfo({ explicitDurationMs: 3000 }) }]);
+  const withCover = await previewSheet({
+    projectDir: dir,
+    groups: [{ name: "局部", timesMs: [1000] }, { name: "整体", frames: 3 }],
+    open: overall.open,
+  });
+  assert.deepEqual(withCover.cover, Buffer.from("shot-0"));
+  assert.ok(overall.seeks.includes(Math.round(3000 * 0.4)), "整体组存在时会截作品封面");
+});
