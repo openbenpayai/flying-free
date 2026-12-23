@@ -314,7 +314,7 @@ const lintCommandWithContext = async (
       path,
     });
   }
-  if (timeline && pageExists) {
+  if (timeline && pageExists && entry === PAGE_FILE) {
     const timelineAudioCount = timeline.voice.length + (timeline.music === undefined ? 0 : 1) + timeline.sounds.length;
     const pageAudioCount = audioPaths.length;
     if (timelineAudioCount !== pageAudioCount) {

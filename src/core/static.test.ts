@@ -418,6 +418,38 @@ test("check：--entry 草稿只静态检查草稿入口，不因 page.html 缺�
   assert.equal(lint.mode, "page");
 });
 
+test("check：多场景工程里检查草稿入口时，不拿草稿去对齐 composition 的音频轨道", async () => {
+  const dir = await tmp("ff-check-entry-composition-");
+  await writeFiles(dir, {
+    ".project.json": JSON.stringify({ id: "entry-combo", title: "组合", createdAt: 1, updatedAt: 1 }),
+    "composition.json": JSON.stringify({
+      version: 1,
+      durationMode: "extend",
+      scenes: [{ id: "a", name: "A", source: "scenes/a.html", durationMs: 2000, narration: [], assets: [], tailMs: 300 }],
+      music: { path: "assets/bgm.mp3", gainDb: -18, duckDb: -9, fadeInMs: 0, fadeOutMs: 0 },
+      sounds: [],
+    }),
+    "scenes/a.html": "<div>A</div>",
+    "assets/bgm.mp3": "fake-bgm",
+    "drafts/A.html": '<!doctype html><html data-duration-ms="2000"><body><h1>draft</h1></body></html>',
+  });
+  const result = await checkCommand({
+    projectDir: dir,
+    entry: "drafts/A.html",
+    runInspect: async (options) =>
+      await inspectCommand({
+        ...options,
+        runSheet: () => fakeSheet({ entry: options.entry ?? "page.html", durationMs: 2000 }),
+      }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.status, "pass");
+  assert.ok(
+    !result.issues.some((issue) => issue.type === "audio_timeline_mismatch"),
+    "草稿入口不应触发 page.html 与 composition 的音频对齐检查",
+  );
+});
+
 test("check / inspect：复用 lint 已完成的工程静态审计，不重复采集工程问题", async () => {
   const dir = await tmp("ff-check-reuse-engineering-");
   await writeFiles(dir, {

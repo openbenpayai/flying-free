@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { PAGE_FILE } from "../artifacts.ts";
 import { inspectAssetLibrary } from "../assets/manager.ts";
 import { readComposition } from "../composition/composition.ts";
 import { buildTimeline, type Timeline } from "../composition/timeline.ts";
@@ -692,7 +693,8 @@ export const buildQualityReport = async (input: {
       path,
     });
   }
-  if (timeline) {
+  const entry = (input.entry ?? sheet.entry ?? PAGE_FILE).replaceAll("\\", "/").replace(/^\.\//, "");
+  if (timeline && entry === PAGE_FILE) {
     const timelineAudioCount =
       timeline.voice.length + (timeline.music === undefined ? 0 : 1) + timeline.sounds.length;
     const pageAudioCount = (sheet.audioTracks ?? []).length;
@@ -702,7 +704,7 @@ export const buildQualityReport = async (input: {
         check: "audio-alignment",
         code: "audio_timeline_mismatch",
         severity: "error",
-        message: `${input.entry ?? "page.html"} 声明了 ${pageAudioCount} 条音频，但 composition 时间轴需要 ${timelineAudioCount} 条；重新执行 build_composition`,
+        message: `${entry} 声明了 ${pageAudioCount} 条音频，但 composition 时间轴需要 ${timelineAudioCount} 条；重新执行 build_composition`,
         details: { pageAudioCount, timelineAudioCount },
       });
     }
