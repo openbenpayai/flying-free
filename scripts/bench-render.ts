@@ -470,6 +470,14 @@ const medianOf = (values: readonly number[]): number => {
 
 const delay = (ms: number): Promise<void> => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 
+/** 老旧一次性 Chrome 偶尔会卡在首帧截图超时（共享复用路径稳定得多）；基准里做有限重试，不把基础设施抖动写成失败。 */
+const isTransientBrowserError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return /Chrome 无响应|Page\.captureScreenshot 超过|连不上 Chrome|连 Chrome 调试端点超时|Chrome 启动超时|Chrome 调试连接已断开/.test(
+    message,
+  );
+};
+
 const nodeStatsOf = (cpuBefore: NodeJS.CpuUsage): Record<string, number> => {
   const cpu = process.cpuUsage(cpuBefore);
   const memory = process.memoryUsage();
@@ -489,19 +497,30 @@ interface RunRecord {
 }
 
 const safeWithSampler = async (action: () => Promise<Record<string, unknown>>): Promise<RunRecord> => {
-  const sampler = startChromeSampler();
-  const cpuBefore = process.cpuUsage();
-  const startedAt = performance.now();
-  try {
-    const detail = await action();
-    const ms = round1(performance.now() - startedAt);
-    const node = nodeStatsOf(cpuBefore);
-    const chrome = await sampler.stop();
-    return { ms, node, chrome, detail };
-  } catch (error) {
-    await sampler.stop().catch(() => undefined);
-    throw error;
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const sampler = startChromeSampler();
+    const cpuBefore = process.cpuUsage();
+    const startedAt = performance.now();
+    try {
+      const detail = await action();
+      const ms = round1(performance.now() - startedAt);
+      const node = nodeStatsOf(cpuBefore);
+      const chrome = await sampler.stop();
+      if (attempt > 1) detail.benchRetries = attempt - 1;
+      return { ms, node, chrome, detail };
+    } catch (error) {
+      await sampler.stop().catch(() => undefined);
+      lastError = error;
+      if (attempt < 3 && isTransientBrowserError(error)) {
+        console.warn(`[bench] 浏览器瞬时超时，第 ${attempt} 次重试：${error instanceof Error ? error.message : String(error)}`);
+        await delay(400);
+        continue;
+      }
+      throw error;
+    }
   }
+  throw lastError;
 };
 
 const summarizeExportTimings = (result: ExportResult): Record<string, unknown> => {
@@ -578,7 +597,22 @@ const runInspectSet = async (projectDir: string, iterations: number): Promise<Re
   let totalFrames = 0;
   for (let index = 0; index < iterations; index += 1) {
     const startedAt = performance.now();
-    const result = await previewSheet({ projectDir, preset: "standard" });
+    let result: Awaited<ReturnType<typeof previewSheet>> | undefined;
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        result = await previewSheet({ projectDir, preset: "standard" });
+        break;
+      } catch (error) {
+        lastError = error;
+        if (attempt < 3 && isTransientBrowserError(error)) {
+          await delay(400);
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (result === undefined) throw lastError;
     perCheckMs.push(round1(performance.now() - startedAt));
     totalFrames += result.frames;
     const timings = result.timings;

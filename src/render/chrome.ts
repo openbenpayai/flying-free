@@ -417,6 +417,7 @@ export class Browser {
   readonly connection: Connection;
   /** 进程启动到可连接（复用命中时为 0，启动成本已经摊在第一次获取上） */
   readonly launchMs: number;
+  private launchMsReported = false;
   private readonly child: ChildProcess;
   private readonly profile: string;
   private readonly stderr: string[];
@@ -444,6 +445,16 @@ export class Browser {
 
   get isClosed(): boolean {
     return this.closed;
+  }
+
+  /**
+   * 浏览器启动成本只记到第一个页面的诊断里：后续页面复用同一进程，
+   * launchMs 必须是 0，否则诊断 / 基准会把一次启动重复累加。
+   */
+  consumeLaunchMs(): number {
+    if (this.launchMsReported) return 0;
+    this.launchMsReported = true;
+    return this.launchMs;
   }
 
   static async launch(options: BrowserLaunchOptions): Promise<Browser> {
@@ -648,7 +659,7 @@ export class ChromePage {
         attached.sessionId,
         contextId,
         owned,
-        browser.launchMs,
+        browser.consumeLaunchMs(),
         Date.now() - contextStartedAt,
       );
       page.wireLifecycle();
