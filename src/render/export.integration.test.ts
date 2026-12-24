@@ -7,9 +7,15 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import { closeAllBrowsers } from "./chrome.ts";
 import { preflight } from "./deps.ts";
 import { ExportError, exportVideo } from "./export.ts";
+
+// 测试进程结束时立即关掉复用中的 Chrome，不等空闲回收（否则测试进程会多挂 60 秒）
+after(async () => {
+  await closeAllBrowsers().catch(() => undefined);
+});
 
 const PAGE = `<!doctype html><meta charset="utf-8"><html data-duration-ms="1000"><style>
 html,body{margin:0;background:#101014;overflow:hidden}

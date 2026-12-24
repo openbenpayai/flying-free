@@ -6,10 +6,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { findChrome } from "./deps.ts";
 import { LAYOUT_AUDIT_SCRIPT, previewSheet } from "./sheet.ts";
-import { ChromePage } from "./chrome.ts";
+import { ChromePage, closeAllBrowsers } from "./chrome.ts";
+
+after(async () => {
+  await closeAllBrowsers().catch(() => undefined);
+});
 import { pathToFileURL } from "node:url";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><html data-duration-ms="2000"><style>
