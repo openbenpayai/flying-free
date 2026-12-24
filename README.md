@@ -249,3 +249,27 @@ npm pack --dry-run                # 检查 npm 发布内容
 ```
 
 `bin/flying-free.mjs` 优先运行 `dist/` 中的编译产物，缺失时才回退到 TypeScript 源码。开发时可用 `node --experimental-strip-types src/cli/index.ts doctor --json` 或 `npm run mcp` 直接运行源码。Viewer 依赖 `web/dist/`，修改前端后需重新执行 `npm run build`。`prepack` 会依次构建前端和服务端，`skills/` 随 npm 包发布。
+
+### 渲染性能基准与调试开关
+
+渲染默认复用同进程内的 Chrome 进程（每次任务仍是独立 BrowserContext）；长视频导出在满足条件时自动双页面并行、按帧号有序写入单个 FFmpeg，画面一致性抽检不通过会自动回退串行重渲染一次。成片仍保持原分辨率和帧率、JPEG 质量 95、`libx264 medium / CRF 18` 与音频混合参数，不引入低画质预览档。
+
+```bash
+npm run bench:render                        # 连续自检 + 六个固定离线导出场景
+npm run bench:render -- --suite inspect     # 仅连续自检 standard × 5
+npm run bench:render -- --suite export      # 仅导出场景
+npm run bench:render -- --compare .ff-bench/reports/baseline.json
+```
+
+基准产物只写入被忽略的 `.ff-bench/`（固定测试作品、JSON 报告），不会修改用户作品。每组记录冷启动、预热一次、测量三次的中位数，并附带 Node / Chrome 资源消耗与分阶段诊断（`timings.diagnostics`，可选字段，旧消费者不受影响）。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `FF_RENDER_WORKERS` | `auto` | `auto` / `1` / `2`，控制导出并行页面数；强制双页仍执行一致性校验与回退保护 |
+| `FF_BROWSER_REUSE` | `1` | 设为 `0` 退回一次性 Chrome 实例，用于对照或排障 |
+| `FF_BROWSER_IDLE_MS` | `60000` | 最后一个页面释放后回收 Chrome 的空闲等待毫秒数 |
+| `FF_CHROME_GPU` | `auto` | `auto` / `0` / `1`，用于 GPU 加速 A/B 对照 |
+| `FF_SHOT_OPTIMIZE` | 关 | 设为 `1` 启用截图编码 `optimizeForSpeed`（实验开关，默认不开） |
+| `FF_SHOT_TIMEOUT_MS` | `3000` | 单帧截图等待合成器的超时毫秒数 |
+
+MCP / CLI / Viewer 退出时会关闭复用的 Chrome 子进程与临时配置目录；MCP 输入结束会等待在途请求完成后再清理。
