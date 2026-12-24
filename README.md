@@ -14,6 +14,8 @@
 
 ![《从一句话到交互课件》封面：拖动勾股定理顶点，三个正方形面积实时变化](docs/assets/video-cover.jpg)
 
+https://github.com/user-attachments/assets/607ae092-d13c-4f95-93b0-245c8e8b88fa
+
 35 秒静音说明视频《从一句话到交互课件》：拖动顶点看面积变化 → 说出需求 → 在 Viewer 里亲手操作 → 直接说怎么改 → 自由交互与自动演示 → 下载 HTML 或导出 1080P MP4。不想等视频，先打开[可交互的勾股定理课件](examples/pythagorean-theorem/page.html)试一试。
 
 ## 亲自体验
