@@ -1,0 +1,913 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>勾股定理 · 交互课件</title>
+<style>
+  :root {
+    --ink: #0F2E2A;
+    --muted: #53706A;
+    --faint: #7C938E;
+    --blue: #2F6BF6;
+    --blue-deep: #1D4FC4;
+    --teal: #0FA697;
+    --teal-deep: #0B8478;
+    --line: rgba(15, 46, 42, 0.08);
+    --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: var(--font);
+    color: var(--ink);
+    background-color: #F2F8F6;
+    background-image: radial-gradient(rgba(15, 46, 42, 0.075) 1.2px, transparent 1.3px);
+    background-size: 2.15vw 2.15vw;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(42vw 34vw at 8% 0%, rgba(47, 107, 246, 0.11), transparent 68%),
+      radial-gradient(46vw 38vw at 96% 100%, rgba(15, 166, 151, 0.14), transparent 70%);
+  }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    width: 100vw;
+    height: 100vh;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 30.4vw;
+    gap: 2.3vw;
+    padding: 3vw 3.3vw 2.9vw;
+  }
+
+  /* ───────── 图形画布 ───────── */
+
+  .stage {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    border-radius: 1.8vw;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.64));
+    box-shadow: 0 1.6vw 3.6vw rgba(15, 46, 42, 0.07), inset 0 0 0 1px var(--line);
+    overflow: hidden;
+  }
+
+  .geom {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .area-label {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12em;
+    line-height: 1;
+    white-space: nowrap;
+    text-align: center;
+    pointer-events: none;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .area-label .k {
+    font-size: 0.54em;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1;
+  }
+
+  .area-label .v {
+    font-size: 1em;
+    font-weight: 800;
+    letter-spacing: -0.015em;
+    line-height: 1;
+  }
+
+  .lab-a .k { color: var(--blue-deep); }
+  .lab-b .k { color: var(--teal-deep); }
+  .lab-c .k {
+    background: linear-gradient(120deg, #1B49A8, #0B8478);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  /* 改稿后（v2）：面积标注放大并加一层浅色底 */
+  .is-v2 .area-label {
+    padding: 0.34em 0.62em 0.4em;
+    border-radius: 0.8em;
+    background: rgba(255, 255, 255, 0.82);
+    box-shadow: 0 0.22em 0.8em rgba(15, 46, 42, 0.1), inset 0 0 0 1px rgba(15, 46, 42, 0.05);
+  }
+
+  .is-v2 .lab-a .v { color: var(--blue-deep); }
+  .is-v2 .lab-b .v { color: var(--teal-deep); }
+  .is-v2 .lab-c .v {
+    background: linear-gradient(120deg, #1B49A8, #0B8478);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .handle {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform: translate(-50%, -50%);
+    width: 2.3vw;
+    height: 2.3vw;
+    padding: 0;
+    border-radius: 50%;
+    border: 0.2vw solid currentColor;
+    background: #fff;
+    color: var(--blue);
+    font: 800 0.92vw/1 var(--font);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    pointer-events: auto;
+    z-index: 6;
+    box-shadow: 0 0.42vw 1.2vw rgba(15, 46, 42, 0.22), 0 0 0 0.26vw rgba(255, 255, 255, 0.78);
+    transition: none;
+  }
+
+  .handle::after {
+    content: "";
+    position: absolute;
+    inset: -1.6vw;
+    border-radius: 50%;
+  }
+
+  .handle:hover { scale: 1.08; }
+  .handle:focus-visible { outline: 0.22vw solid rgba(47, 107, 246, 0.45); outline-offset: 0.24vw; }
+  .handle.is-dragging { cursor: grabbing; scale: 1.14; }
+  .handle.h-b { color: var(--teal); }
+
+  .auto-ring {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform: translate(-50%, -50%);
+    width: 5.4vw;
+    height: 5.4vw;
+    border-radius: 50%;
+    border: 0.18vw solid currentColor;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  .auto-ring.ring-a {
+    color: var(--blue);
+    box-shadow: 0 0 0 0.5vw rgba(47, 107, 246, 0.12);
+  }
+
+  .auto-ring.ring-b {
+    color: var(--teal);
+    box-shadow: 0 0 0 0.5vw rgba(15, 166, 151, 0.14);
+  }
+
+  /* ───────── 右侧说明与实时数据 ───────── */
+
+  .panel {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 0.5vw;
+    padding: 0.46vw 0.95vw 0.46vw 0.82vw;
+    border-radius: 999px;
+    background: rgba(15, 166, 151, 0.11);
+    color: var(--teal-deep);
+    font-size: 0.92vw;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+  }
+
+  .eyebrow i {
+    width: 0.5vw;
+    height: 0.5vw;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--blue), var(--teal));
+  }
+
+  h1 {
+    margin: 1.35vw 0 0.55vw;
+    font-size: 3.55vw;
+    line-height: 1.08;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+  }
+
+  .subtitle {
+    margin: 0;
+    font-size: 1.12vw;
+    line-height: 1.64;
+    color: var(--muted);
+    max-width: 27vw;
+  }
+
+  .eq-card {
+    margin-top: 2.1vw;
+    padding: 1.6vw 1.65vw 1.5vw;
+    border-radius: 1.5vw;
+    background: rgba(255, 255, 255, 0.82);
+    box-shadow: 0 1.4vw 3.2vw rgba(15, 46, 42, 0.07), inset 0 0 0 1px var(--line);
+  }
+
+  .eq-title {
+    font-size: 0.82vw;
+    font-weight: 600;
+    letter-spacing: 0.18em;
+    color: var(--faint);
+  }
+
+  .formula {
+    margin-top: 0.72vw;
+    display: flex;
+    align-items: baseline;
+    gap: 0.42vw;
+    font-size: 1.95vw;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: 0.01em;
+  }
+
+  .formula .fa { color: var(--blue-deep); }
+  .formula .fb { color: var(--teal-deep); }
+  .formula .fc {
+    background: linear-gradient(120deg, #1B49A8, #0B8478);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .op {
+    color: var(--faint);
+    font-weight: 500;
+  }
+
+  .formula .op { font-size: 0.86em; }
+
+  .live {
+    margin-top: 0.55vw;
+    display: flex;
+    align-items: baseline;
+    gap: 0.42vw;
+    font-size: 2.42vw;
+    font-weight: 800;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .live .va { color: var(--blue-deep); }
+  .live .vb { color: var(--teal-deep); }
+  .live .vc {
+    background: linear-gradient(120deg, #163F9A, #0B8478);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .live .op { font-size: 0.62em; }
+
+  .sides {
+    margin-top: 0.75vw;
+    padding-top: 0.8vw;
+    border-top: 1px dashed rgba(15, 46, 42, 0.12);
+    font-size: 1vw;
+    color: var(--muted);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tip {
+    margin: 1.5vw 0 0;
+    padding-left: 0.95vw;
+    border-left: 0.2vw solid rgba(15, 166, 151, 0.55);
+    font-size: 0.98vw;
+    line-height: 1.62;
+    color: var(--muted);
+  }
+
+  .controls {
+    margin-top: 2.2vw;
+    display: flex;
+    gap: 0.85vw;
+  }
+
+  .btn {
+    appearance: none;
+    border: 0;
+    height: 3.05vw;
+    padding: 0 1.75vw;
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: 1.08vw;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5vw;
+    cursor: pointer;
+  }
+
+  .btn:focus-visible { outline: 0.2vw solid rgba(47, 107, 246, 0.45); outline-offset: 0.2vw; }
+
+  .btn-ghost {
+    background: rgba(255, 255, 255, 0.82);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px rgba(15, 46, 42, 0.13);
+  }
+
+  .btn-primary {
+    background: linear-gradient(120deg, #2F6BF6, #0FA697);
+    color: #fff;
+    box-shadow: 0 0.9vw 2vw rgba(31, 111, 235, 0.24);
+  }
+
+  .btn svg { width: 1.05vw; height: 1.05vw; display: block; }
+
+  .is-embedded .controls { display: none; }
+  .is-v1 .btn-primary { display: none; }
+
+  /* ───────── 竖屏 / 方形 ───────── */
+
+  @media (max-aspect-ratio: 1 / 1) {
+    body { background-size: 6vmin 6vmin; }
+
+    .app {
+      grid-template-columns: 1fr;
+      grid-template-rows: minmax(0, 1fr) auto;
+      gap: 2.4vmin;
+      padding: 4vmin 4vmin 3.4vmin;
+    }
+
+    .stage { border-radius: 4vmin; }
+
+    .panel { display: block; }
+
+    .eyebrow { display: none; }
+
+    h1 {
+      margin: 0 0 1.8vmin;
+      font-size: 6.4vmin;
+    }
+
+    .subtitle {
+      max-width: none;
+      font-size: 2.7vmin;
+      margin-bottom: 2.2vmin;
+    }
+
+    .eq-card {
+      margin-top: 0;
+      padding: 2.6vmin 3vmin 2.4vmin;
+      border-radius: 3vmin;
+    }
+
+    .eq-title { font-size: 2.2vmin; }
+    .formula { font-size: 4.2vmin; margin-top: 1.2vmin; gap: 1vmin; }
+    .live { font-size: 7.2vmin; margin-top: 1vmin; gap: 1vmin; }
+    .sides { font-size: 2.5vmin; margin-top: 1.6vmin; padding-top: 1.6vmin; }
+    .tip { display: none; }
+
+    .controls { margin-top: 2.4vmin; padding-top: 0; gap: 2vmin; }
+
+    .btn {
+      height: 8vmin;
+      padding: 0 4.2vmin;
+      font-size: 2.8vmin;
+      gap: 1.2vmin;
+    }
+
+    .btn svg { width: 2.8vmin; height: 2.8vmin; }
+
+    .handle {
+      width: 7vmin;
+      height: 7vmin;
+      border-width: 0.65vmin;
+      font-size: 2.8vmin;
+      box-shadow: 0 1.2vmin 3.4vmin rgba(15, 46, 42, 0.22), 0 0 0 0.8vmin rgba(255, 255, 255, 0.78);
+    }
+
+    .handle::after { inset: -3.4vmin; }
+
+    .auto-ring {
+      width: 16vmin;
+      height: 16vmin;
+      border-width: 0.55vmin;
+    }
+
+    .auto-ring.ring-a { box-shadow: 0 0 0 1.5vmin rgba(47, 107, 246, 0.12); }
+    .auto-ring.ring-b { box-shadow: 0 0 0 1.5vmin rgba(15, 166, 151, 0.14); }
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <main class="stage" id="stage" aria-label="勾股定理图形：直角三角形及三个正方形">
+    <svg class="geom" id="geom" aria-hidden="true">
+      <defs>
+        <linearGradient id="gradCFill" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#2F6BF6" stop-opacity="0.17"/>
+          <stop offset="1" stop-color="#0FA697" stop-opacity="0.20"/>
+        </linearGradient>
+        <linearGradient id="gradCStroke" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#2F6BF6"/>
+          <stop offset="1" stop-color="#0B9384"/>
+        </linearGradient>
+      </defs>
+      <g id="world">
+        <polygon id="sqA" fill="rgba(47,107,246,0.13)" stroke="#2F6BF6" stroke-width="3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <polygon id="sqB" fill="rgba(15,166,151,0.14)" stroke="#0FA697" stroke-width="3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <polygon id="sqC" fill="url(#gradCFill)" stroke="url(#gradCStroke)" stroke-width="3" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <polygon id="tri" fill="rgba(255,255,255,0.88)" stroke="#0F2E2A" stroke-width="3.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <path id="rightAngle" fill="none" stroke="#0F2E2A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <circle id="dotC" cx="0" cy="0" r="0.115" fill="#0F2E2A"/>
+      </g>
+    </svg>
+    <div class="labels" id="labels">
+      <div class="area-label lab-a" id="labA"><span class="k">a²</span><span class="v">9</span></div>
+      <div class="area-label lab-b" id="labB"><span class="k">b²</span><span class="v">16</span></div>
+      <div class="area-label lab-c" id="labC"><span class="k">c²</span><span class="v">25</span></div>
+      <div class="auto-ring ring-a" id="ringA"></div>
+      <div class="auto-ring ring-b" id="ringB"></div>
+      <button type="button" class="handle h-a" id="handleA" aria-label="拖动顶点 A，改变直角边 a">A</button>
+      <button type="button" class="handle h-b" id="handleB" aria-label="拖动顶点 B，改变直角边 b">B</button>
+    </div>
+  </main>
+
+  <aside class="panel">
+    <div class="eyebrow"><i></i>勾股定理 · 交互课件</div>
+    <h1>勾股定理</h1>
+    <p class="subtitle">拖动顶点 A 或 B，三个正方形的面积实时变化。直角始终在 C 点。</p>
+
+    <section class="eq-card" aria-label="面积关系">
+      <div class="eq-title">面积关系</div>
+      <div class="formula">
+        <span class="fa">a²</span><span class="op">+</span><span class="fb">b²</span><span class="op">=</span><span class="fc">c²</span>
+      </div>
+      <div class="live">
+        <span class="va" id="valA">9</span><span class="op">+</span><span class="vb" id="valB">16</span><span class="op">=</span><span class="vc" id="valC">25</span>
+      </div>
+      <div class="sides" id="sides">a = 3 · b = 4 · c = 5</div>
+    </section>
+
+    <p class="tip">拖到任意位置，三个正方形的面积关系 a² + b² = c² 都成立。</p>
+
+    <div class="controls" id="controls">
+      <button type="button" class="btn btn-ghost" id="resetBtn">重置</button>
+      <button type="button" class="btn btn-primary" id="autoBtn" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="autoIconPath" d="M8 5v14l11-7z" fill="currentColor"/></svg>
+        <span id="autoLabel">自动演示</span>
+      </button>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* 改稿开关：v1 只支持手动交互、面积标注较小；v2 放大幅度标注并加入自动演示时间轴。 */
+  var AUTO_DEMO = true;
+  var LABEL_SCALE = 1.48;
+
+  var MIN_TENTHS = 15;
+  var MAX_TENTHS = 55;
+  var DURATION = 10000;
+  var REDUCED = false;
+  try {
+    REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (error) { REDUCED = false; }
+
+  var SCENES = [
+    { id: "start", name: "初始", startMs: 0, endMs: 800, previewAtMs: 300 },
+    { id: "grow-a", name: "改变 a", startMs: 800, endMs: 3200, previewAtMs: 1800 },
+    { id: "shrink-b", name: "改变 b", startMs: 3200, endMs: 5800, previewAtMs: 4300 },
+    { id: "return", name: "回到起点", startMs: 5800, endMs: 10000, previewAtMs: 7000 }
+  ];
+
+  var EMBEDDED =
+    (window.parent && window.parent !== window) || window.__FF_RENDER__ === true;
+  var root = document.documentElement;
+  root.classList.add(AUTO_DEMO ? "is-v2" : "is-v1");
+  if (EMBEDDED) root.classList.add("is-embedded");
+
+  var $ = function (id) { return document.getElementById(id); };
+  var els = {
+    stage: $("stage"), world: $("world"),
+    sqA: $("sqA"), sqB: $("sqB"), sqC: $("sqC"), tri: $("tri"), rightAngle: $("rightAngle"),
+    labA: $("labA"), labB: $("labB"), labC: $("labC"),
+    handleA: $("handleA"), handleB: $("handleB"),
+    ringA: $("ringA"), ringB: $("ringB"),
+    valA: $("valA"), valB: $("valB"), valC: $("valC"), sides: $("sides"),
+    resetBtn: $("resetBtn"), autoBtn: $("autoBtn"), autoLabel: $("autoLabel"), autoIconPath: $("autoIconPath")
+  };
+
+  /* ───────── 数值格式：a、b 以 0.1 为步长，面积精确到 0.01 ───────── */
+
+  function trimFix(value, digits) {
+    var text = value.toFixed(digits);
+    if (text.indexOf(".") >= 0) text = text.replace(/0+$/, "").replace(/\.$/, "");
+    return text;
+  }
+  function fmtTenths(t) { return trimFix(t / 10, 1); }
+  function fmtHundredths(h) { return trimFix(h / 100, 2); }
+  function fmtSqrt(h) { return trimFix(Math.sqrt(h) / 10, 2); }
+
+  /* ───────── 自动演示时间轴：纯时间函数，任意毫秒可定位 ───────── */
+
+  function easeInOut(k) {
+    if (k <= 0) return 0;
+    if (k >= 1) return 1;
+    return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+  }
+  function mix(from, to, k) { return from + (to - from) * k; }
+
+  function stateAt(ms) {
+    var t = Math.max(0, Math.min(DURATION, Number(ms) || 0));
+    var a = 30, b = 40, active = null;
+    if (t < 800) {
+      a = 30; b = 40;
+    } else if (t < 2800) {
+      a = mix(30, 48, easeInOut((t - 800) / 2000)); b = 40; active = "a";
+    } else if (t < 3200) {
+      a = 48; b = 40;
+    } else if (t < 5400) {
+      a = 48; b = mix(40, 24, easeInOut((t - 3200) / 2200)); active = "b";
+    } else if (t < 5800) {
+      a = 48; b = 24;
+    } else if (t < 8200) {
+      var k = easeInOut((t - 5800) / 2400);
+      a = mix(48, 30, k); b = mix(24, 40, k); active = "both";
+    } else {
+      a = 30; b = 40;
+    }
+    return {
+      a: Math.max(MIN_TENTHS, Math.min(MAX_TENTHS, Math.round(a))),
+      b: Math.max(MIN_TENTHS, Math.min(MAX_TENTHS, Math.round(b))),
+      active: active,
+      t: t
+    };
+  }
+
+  /* ───────── 同一套渲染：状态 → 图形、面积标注与等式 ───────── */
+
+  var current = { a: 30, b: 40, active: null, t: 0 };
+  var view = { s: 1, ox: 0, oy: 0 };
+  var lastSeekMs = -1;
+  var manualLocked = false;
+
+  function n(v) { return String(Math.round(v * 1000) / 1000); }
+
+  function render(state) {
+    current = state;
+    var a = state.a / 10;
+    var b = state.b / 10;
+    var c2h = state.a * state.a + state.b * state.b;
+    var c = Math.sqrt(c2h) / 10;
+
+    var W = els.stage.clientWidth;
+    var H = els.stage.clientHeight;
+    if (W < 40 || H < 40) return;
+
+    var pad = Math.min(W, H) * 0.075;
+    var boxW = a + 2 * b;
+    var boxH = 2 * a + b;
+    var s = Math.min((W - 2 * pad) / boxW, (H - 2 * pad) / boxH);
+    s = Math.min(s, W * 0.155);
+    var left = (W - boxW * s) / 2;
+    var top = (H - boxH * s) / 2;
+    var ox = left + b * s;
+    var oy = top + (a + b) * s;
+    view = { s: s, ox: ox, oy: oy };
+
+    function X(x) { return ox + x * s; }
+    function Y(y) { return oy - y * s; }
+
+    els.world.setAttribute(
+      "transform",
+      "translate(" + ox.toFixed(2) + " " + oy.toFixed(2) + ") scale(" + s.toFixed(4) + " " + (-s).toFixed(4) + ")"
+    );
+    els.sqA.setAttribute("points", "0,0 " + n(a) + ",0 " + n(a) + "," + n(-a) + " 0," + n(-a));
+    els.sqB.setAttribute("points", "0,0 0," + n(b) + " " + n(-b) + "," + n(b) + " " + n(-b) + ",0");
+    els.sqC.setAttribute("points", n(a) + ",0 0," + n(b) + " " + n(b) + "," + n(a + b) + " " + n(a + b) + "," + n(a));
+    els.tri.setAttribute("points", "0,0 " + n(a) + ",0 0," + n(b));
+    var ra = Math.min(0.34, 26 / s);
+    els.rightAngle.setAttribute("d", "M " + n(ra) + " 0 L " + n(ra) + " " + n(ra) + " L 0 " + n(ra));
+
+    var labels = [
+      { el: els.labA, x: X(a / 2), y: Y(-a / 2), side: a * s, value: fmtHundredths(state.a * state.a) },
+      { el: els.labB, x: X(-b / 2), y: Y(b / 2), side: b * s, value: fmtHundredths(state.b * state.b) },
+      { el: els.labC, x: X((a + b) / 2), y: Y((a + b) / 2), side: c * s, value: fmtHundredths(c2h) }
+    ];
+    var baseFont = W * (LABEL_SCALE === 1 ? 0.0185 : 0.0315);
+    for (var i = 0; i < labels.length; i += 1) {
+      var item = labels[i];
+      item.el.querySelector(".v").textContent = item.value;
+      item.el.style.left = item.x.toFixed(1) + "px";
+      item.el.style.top = item.y.toFixed(1) + "px";
+      item.el.style.fontSize = baseFont.toFixed(2) + "px";
+      var limit = item.side * 0.82;
+      var wPx = item.el.offsetWidth;
+      var hPx = item.el.offsetHeight;
+      var fit = Math.min(limit / Math.max(1, wPx), limit / Math.max(1, hPx), 1);
+      if (fit < 1) item.el.style.fontSize = (baseFont * fit).toFixed(2) + "px";
+    }
+
+    var ax = X(a), ay = Y(0), bx = X(0), by = Y(b);
+    els.handleA.style.left = ax.toFixed(1) + "px";
+    els.handleA.style.top = ay.toFixed(1) + "px";
+    els.handleB.style.left = bx.toFixed(1) + "px";
+    els.handleB.style.top = by.toFixed(1) + "px";
+    els.ringA.style.left = ax.toFixed(1) + "px";
+    els.ringA.style.top = ay.toFixed(1) + "px";
+    els.ringB.style.left = bx.toFixed(1) + "px";
+    els.ringB.style.top = by.toFixed(1) + "px";
+
+    var active = state.active;
+    var pulse = 0.58 + 0.3 * Math.sin((state.t || 0) / 260);
+    els.ringA.style.opacity = active === "a" || active === "both" ? pulse.toFixed(3) : "0";
+    els.ringB.style.opacity = active === "b" || active === "both" ? pulse.toFixed(3) : "0";
+
+    els.valA.textContent = fmtHundredths(state.a * state.a);
+    els.valB.textContent = fmtHundredths(state.b * state.b);
+    els.valC.textContent = fmtHundredths(c2h);
+    els.sides.textContent =
+      "a = " + fmtTenths(state.a) + " · b = " + fmtTenths(state.b) + " · c = " + fmtSqrt(c2h);
+  }
+
+  function renderManual() {
+    render({ a: current.a, b: current.b, active: null, t: 0 });
+  }
+
+  function applyAuto(t) {
+    var st = stateAt(t);
+    current = st;
+    render(st);
+  }
+
+  /* ───────── 手动交互：拖动 A / B，保持直角约束 ───────── */
+
+  var drag = null;
+
+  function clampTenths(value) {
+    return Math.max(MIN_TENTHS, Math.min(MAX_TENTHS, Math.round(value)));
+  }
+
+  function pointToMath(clientX, clientY) {
+    var rect = els.stage.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - view.ox) / view.s,
+      y: (view.oy - (clientY - rect.top)) / view.s
+    };
+  }
+
+  function onPointerDown(which) {
+    return function (event) {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.preventDefault();
+      stopLocalDemo();
+      manualLocked = true;
+      if (drag && drag.handle) {
+        try { drag.handle.releasePointerCapture(drag.id); } catch (error) {}
+        drag.handle.classList.remove("is-dragging");
+        drag = null;
+      }
+      var point = pointToMath(event.clientX, event.clientY);
+      drag = {
+        which: which,
+        id: event.pointerId,
+        handle: event.currentTarget,
+        offset: which === "a" ? current.a / 10 - point.x : current.b / 10 - point.y
+      };
+      root.classList.add("is-dragging");
+      event.currentTarget.classList.add("is-dragging");
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch (error) {}
+    };
+  }
+
+  function onPointerMove(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    event.preventDefault();
+    var point = pointToMath(event.clientX, event.clientY);
+    if (drag.which === "a") {
+      var nextA = clampTenths((point.x + drag.offset) * 10);
+      if (nextA !== current.a) {
+        current = { a: nextA, b: current.b, active: null, t: 0 };
+        renderManual();
+      }
+    } else {
+      var nextB = clampTenths((point.y + drag.offset) * 10);
+      if (nextB !== current.b) {
+        current = { a: current.a, b: nextB, active: null, t: 0 };
+        renderManual();
+      }
+    }
+  }
+
+  function onPointerUp(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    try { drag.handle.releasePointerCapture(event.pointerId); } catch (error) {}
+    drag.handle.classList.remove("is-dragging");
+    drag = null;
+    root.classList.remove("is-dragging");
+  }
+
+  els.handleA.addEventListener("pointerdown", onPointerDown("a"));
+  els.handleB.addEventListener("pointerdown", onPointerDown("b"));
+  els.handleA.addEventListener("pointermove", onPointerMove);
+  els.handleB.addEventListener("pointermove", onPointerMove);
+  els.handleA.addEventListener("pointerup", onPointerUp);
+  els.handleB.addEventListener("pointerup", onPointerUp);
+  els.handleA.addEventListener("pointercancel", onPointerUp);
+  els.handleB.addEventListener("pointercancel", onPointerUp);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+
+  els.handleA.addEventListener("keydown", function (event) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    stopLocalDemo();
+    manualLocked = true;
+    current = {
+      a: clampTenths(current.a + (event.key === "ArrowRight" ? 1 : -1)),
+      b: current.b, active: null, t: 0
+    };
+    renderManual();
+  });
+  els.handleB.addEventListener("keydown", function (event) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    stopLocalDemo();
+    manualLocked = true;
+    current = {
+      a: current.a,
+      b: clampTenths(current.b + (event.key === "ArrowUp" ? 1 : -1)),
+      active: null, t: 0
+    };
+    renderManual();
+  });
+
+  /* ───────── 重置与本地自动演示（独立打开时） ───────── */
+
+  var localRaf = 0;
+  var localRunning = false;
+  var localStart = 0;
+
+  function setAutoButton(running) {
+    if (!els.autoBtn) return;
+    els.autoBtn.setAttribute("aria-pressed", running ? "true" : "false");
+    els.autoLabel.textContent = running ? "停止演示" : "自动演示";
+    els.autoIconPath.setAttribute("d", running ? "M7 5h4v14H7zM13 5h4v14h-4z" : "M8 5v14l11-7z");
+  }
+
+  function stopLocalDemo() {
+    if (!localRunning) return;
+    localRunning = false;
+    if (localRaf) { cancelAnimationFrame(localRaf); localRaf = 0; }
+    setAutoButton(false);
+  }
+
+  function startLocalDemo() {
+    if (!AUTO_DEMO || localRunning) return;
+    manualLocked = false;
+    localRunning = true;
+    localStart = performance.now();
+    setAutoButton(true);
+    applyAuto(0);
+    var step = function (now) {
+      if (!localRunning) return;
+      var t = now - localStart;
+      if (t >= DURATION) {
+        localRunning = false;
+        localRaf = 0;
+        setAutoButton(false);
+        applyAuto(DURATION);
+        return;
+      }
+      applyAuto(t);
+      localRaf = requestAnimationFrame(step);
+    };
+    localRaf = requestAnimationFrame(step);
+  }
+
+  function reset() {
+    stopLocalDemo();
+    if (drag && drag.handle) {
+      try { drag.handle.releasePointerCapture(drag.id); } catch (error) {}
+      drag.handle.classList.remove("is-dragging");
+      drag = null;
+    }
+    root.classList.remove("is-dragging");
+    manualLocked = false;
+    lastSeekMs = -1;
+    current = { a: 30, b: 40, active: null, t: 0 };
+    renderManual();
+  }
+
+  if (els.resetBtn) {
+    els.resetBtn.addEventListener("click", function () {
+      reset();
+    });
+  }
+  if (els.autoBtn) {
+    els.autoBtn.addEventListener("click", function () {
+      if (localRunning) stopLocalDemo();
+      else startLocalDemo();
+    });
+    if (!AUTO_DEMO || EMBEDDED || REDUCED) {
+      // 嵌入作品页时由作品页播放器提供「自动演示」；减少动态偏好下不自动轮播。
+      els.autoBtn.disabled = false;
+    }
+  }
+
+  /* ───────── 页面播放协议：seek 与状态渲染共用同一套逻辑 ───────── */
+
+  var ff = {
+    meta: { width: 1920, height: 1080 },
+    mode: "interactive",
+    capabilities: { interactive: true, reset: true },
+    reset: reset
+  };
+
+  if (AUTO_DEMO) {
+    ff.meta.durationMs = DURATION;
+    ff.scenes = SCENES;
+    ff.seek = function (ms) {
+      var t = Math.max(0, Math.min(DURATION, Number(ms) || 0));
+      if (manualLocked) {
+        if (t < lastSeekMs - 200) manualLocked = false;
+        else return;
+      }
+      if (localRunning) stopLocalDemo();
+      lastSeekMs = t;
+      applyAuto(t);
+    };
+  }
+  window.__ff = ff;
+
+  /* ───────── 尺寸变化重绘与启动 ───────── */
+
+  function rerender() {
+    render(current);
+  }
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(rerender).observe(els.stage);
+  }
+  window.addEventListener("resize", rerender);
+  window.addEventListener("load", rerender);
+  render(current);
+})();
+</script>
+</body>
+</html>
