@@ -45,7 +45,7 @@ MCP / CLI / Viewer 退出时会关闭复用的 Chrome 子进程与临时配置�
 ## 构建与发布
 
 - **产物结构**：npm 包包含 `bin/`、`dist/`、`skills/`、`web/dist/`（见 `package.json` 的 `files`）。发布前务必运行 `npm run build`、`npm run build:server` 与 `npm pack --dry-run`，确认 CLI、MCP 服务端、Viewer 前端和 Skill 文档都在包内。`prepack` 会自动执行前端与服务端构建。
-- **版本号**：遵循语义化版本修改 `package.json` 的 `version`，同步检查 `web/package.json`（如有）与变更日志。
+- **版本号**：遵循语义化版本修改 `package.json` 的 `version`，并检查文档中需要同步更新的版本说明。
 - **发布**：在仓库根目录执行 `npm publish`（需要已登录 npm 账号并启用双因素认证；交互式发布若返回 403 缺少 OTP，可加 `--otp <code>` 重试）。
 - **验证发布包**：发布后可用 `npx -y flying-free doctor --json` 与 `npx -y flying-free mcp` 冒烟验证新版本。
 
