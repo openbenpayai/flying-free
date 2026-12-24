@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  availableMemoryBytes,
   chooseWorkers,
   consistencyCheckpoints,
   DEFAULT_BUFFER_BYTES,
@@ -135,6 +136,11 @@ test("consistencyCheckpoints：首帧 / 25% / 50% / 75% / 末帧 + 每个场景�
   ]);
 });
 
+test("availableMemoryBytes：按平台估算可回收内存（返回正数）", () => {
+  const bytes = availableMemoryBytes();
+  assert.ok(Number.isFinite(bytes) && bytes > 0, `可用内存估算应大于 0（实际 ${bytes}）`);
+});
+
 test("默认缓冲上限常量：8 帧 / 64MiB", () => {
   assert.equal(DEFAULT_BUFFER_FRAMES, 8);
   assert.equal(DEFAULT_BUFFER_BYTES, 64 * 1024 ** 2);
@@ -205,6 +211,29 @@ test("双页交错：乱序完成仍按帧号有序写入；两页都完整 seek
   assert.equal(stats.shotCount, 9);
   assert.equal(stats.workers, 2);
   assert.equal(stats.frames, 6);
+});
+
+test("双页一致性抽检：注入容差比较器时，可忽略的像素差异不算不一致", async () => {
+  const pageA = new FakePage();
+  const pageB = new FakePage({
+    imageFor: (ms) => (round3(ms) === 200 ? Buffer.from("t=200-noise") : imageAt(ms)),
+  });
+  const written: number[] = [];
+  const stats = await renderFrames({
+    pages: [pageA, pageB],
+    totalFrames: 6,
+    fps: 10,
+    verifyFrames: [2],
+    imagesMatch: async (a, b) => {
+      // 模拟 PSNR 容差：只有第 2 帧的轻噪声放行
+      return a.toString().startsWith("t=200") && b.toString().startsWith("t=200");
+    },
+    write: async (frame) => {
+      written.push(frame);
+    },
+  });
+  assert.deepEqual(written, [0, 1, 2, 3, 4, 5]);
+  assert.equal(stats.toleratedDiffs, 1);
 });
 
 test("双页背压：写帧很慢时有序缓冲不超过设定帧数且仍按序写完全部帧", async () => {

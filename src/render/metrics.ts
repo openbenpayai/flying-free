@@ -59,6 +59,8 @@ export interface ParallelDiagnostics {
   fallback?: string;
   /** 双页抽检通过的一致性校验帧数 */
   verifiedCheckpoints?: number;
+  /** 抽检中字节不同但经容差比较判定为可忽略栅格化差异的帧数 */
+  toleratedDiffs?: number;
 }
 
 export interface RenderDiagnostics {

@@ -16,6 +16,7 @@ import { PAGE_FILE, defaultVideoFile } from "../artifacts.ts";
 import { ChromePage, type PageInfo, type PageTimingBreakdown } from "./chrome.ts";
 import { preflight, type RenderDeps } from "./deps.ts";
 import { probe, startEncoder, type AudioSpec, type Encoder, type ProbeResult } from "./ffmpeg.ts";
+import { createJpegMatcher } from "./image-compare.ts";
 import { type RenderDiagnostics } from "./metrics.ts";
 import {
   chooseWorkers,
@@ -152,6 +153,8 @@ export interface RenderBackend {
   probe(file: string): Promise<ProbeResult>;
   /** 是否支持同时打开第二个独立页面做双页并行（测试替身默认不支持 → 串行） */
   parallel?: boolean;
+  /** 双页抽检帧的像素比较（真 Chrome 过滤可忽略的栅格化微差）；省略时逐字节比较 */
+  framesMatch?: (a: Buffer, b: Buffer) => boolean | Promise<boolean>;
 }
 
 export interface SystemBackendOptions {
@@ -162,6 +165,7 @@ export interface SystemBackendOptions {
 
 export const systemBackend = (deps: RenderDeps, options: SystemBackendOptions = {}): RenderBackend => ({
   parallel: true,
+  framesMatch: createJpegMatcher(deps.ffmpeg),
   open: async (url, viewport, signal) => {
     const open = options.reuse === false ? ChromePage.open : ChromePage.request;
     return open(url, {
@@ -524,6 +528,7 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
           fps,
           ...(signal === undefined ? {} : { signal }),
           ...(parallel ? { verifyFrames } : {}),
+          ...(backend.framesMatch === undefined ? {} : { imagesMatch: backend.framesMatch }),
           touch,
           write: async (_frame, image) => {
             try {
@@ -605,7 +610,7 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
         pageMs: stats.pageMs,
         ...(serialReason === undefined ? {} : { serialReason }),
         ...(fallbackReason === undefined ? {} : { fallback: fallbackReason }),
-        ...(stats.workers > 1 ? { verifiedCheckpoints: verifyFrames.length } : {}),
+        ...(stats.workers > 1 ? { verifiedCheckpoints: verifyFrames.length, toleratedDiffs: stats.toleratedDiffs } : {}),
       },
     };
     report("encode", plan.totalFrames, plan.totalFrames, "编码中…");

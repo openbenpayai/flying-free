@@ -10,7 +10,9 @@
  *
  * 没有「逐帧同步屏障」：允许两页独立向前推进；只有写编码器那一步是严格有序的。
  */
-import { availableParallelism, freemem } from "node:os";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { availableParallelism, freemem, platform } from "node:os";
 import { TimingSamples } from "./metrics.ts";
 
 /** 少于这个帧数（5 秒 30fps）就不值得开第二个页面。 */
@@ -20,6 +22,43 @@ const MIN_FREE_MEM_BYTES = 2 * 1024 ** 3;
 /** 有序缓冲上限：按帧数与字节数双保险，领先页面到线就停。 */
 export const DEFAULT_BUFFER_FRAMES = 8;
 export const DEFAULT_BUFFER_BYTES = 64 * 1024 ** 2;
+
+/** macOS：读取 vm_stat 的可回收分页（free + inactive + speculative + purgeable）。 */
+const darwinAvailableMemoryBytes = (): number | undefined => {
+  try {
+    const output = execFileSync("vm_stat", [], { encoding: "utf8", timeout: 2000 });
+    const pageMatch = /page size of (\d+) bytes/.exec(output);
+    const pageSize = pageMatch ? Number(pageMatch[1]) : 16_384;
+    const pages = (name: string): number => {
+      const match = new RegExp(`^${name}:\\s+(\\d+)\\.?`, "m").exec(output);
+      return match ? Number(match[1]) : 0;
+    };
+    const total = pages("Pages free") + pages("Pages inactive") + pages("Pages speculative") + pages("Pages purgeable");
+    return Number.isFinite(total) && total > 0 ? total * pageSize : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * 「可用内存」而不是单看 free：macOS 上 `os.freemem()` 只算 Pages free（常常只有百来 MB），
+ * 未使用的内存大多在 inactive 队列里仍可立即回收；Linux 用 MemAvailable。
+ */
+export const availableMemoryBytes = (): number => {
+  try {
+    if (platform() === "darwin") {
+      const estimated = darwinAvailableMemoryBytes();
+      if (estimated !== undefined) return estimated;
+    } else if (platform() === "linux") {
+      const info = readFileSync("/proc/meminfo", "utf8");
+      const match = /^MemAvailable:\s+(\d+)\s+kB/m.exec(info);
+      if (match) return Number(match[1]) * 1024;
+    }
+  } catch {
+    // 回退到 os.freemem()
+  }
+  return freemem();
+};
 
 export interface FrameTarget {
   seek(ms: number): Promise<void>;
@@ -39,8 +78,10 @@ export interface FrameSchedulerOptions {
   signal?: AbortSignal;
   /** 每写入一帧回调一次（播进度 / 喂看门狗） */
   touch?: () => void;
-  /** 双页一致性抽检帧：这些帧两个页面都截图并逐字节比对 */
+  /** 双页一致性抽检帧：这些帧两个页面都截图并比较 */
   verifyFrames?: readonly number[];
+  /** 抽检帧的比较方式；默认逐字节相等（真 Chrome 后端可注入容差比较器过滤栅格化噪声） */
+  imagesMatch?: (a: Buffer, b: Buffer) => boolean | Promise<boolean>;
   bufferFrames?: number;
   bufferBytes?: number;
 }
@@ -62,6 +103,8 @@ export interface FrameSchedulerStats {
   /** 有序缓冲峰值：帧数与字节数（验证背压上限） */
   peakBufferedFrames: number;
   peakBufferedBytes: number;
+  /** 抽检中字节不同但经容差比较判定为一致（可忽略栅格化差异）的帧数 */
+  toleratedDiffs: number;
 }
 
 /** 双页对同一时刻画出不同画面：交给上层回退串行，不是致命错误。 */
@@ -104,7 +147,7 @@ export const chooseWorkers = (
   }
   const parallelism = input.parallelism ?? availableParallelism();
   if (parallelism < MIN_PARALLELISM) return { workers: 1, reason: `可用并行度 ${parallelism} 不足 ${MIN_PARALLELISM}` };
-  const freeMem = input.freeMemBytes ?? freemem();
+  const freeMem = input.freeMemBytes ?? availableMemoryBytes();
   if (freeMem < MIN_FREE_MEM_BYTES) return { workers: 1, reason: "可用内存不足 2 GiB" };
   const inFlight = input.parallelInFlight ?? parallelInFlight;
   if (inFlight > 0) return { workers: 1, reason: "同一进程已有双页导出在进行" };
@@ -163,6 +206,7 @@ export const renderFrames = async (options: FrameSchedulerOptions): Promise<Fram
   const pending = new Map<number, Buffer>();
   const verifications = new Map<number, Buffer[]>();
   const mismatched: number[] = [];
+  let toleratedDiffs = 0;
   let bufferedBytes = 0;
   let peakBufferedFrames = 0;
   let peakBufferedBytes = 0;
@@ -187,15 +231,25 @@ export const renderFrames = async (options: FrameSchedulerOptions): Promise<Fram
     if (options.signal?.aborted) throw new Error("导出已取消");
   };
 
-  /** 同一抽检帧的两次截图必须逐字节一致；不一致就记下来，交给上层回退。 */
-  const recordVerification = (frame: number, image: Buffer): void => {
+  /** 同一抽检帧的两次截图必须一致；不一致就记下来，交给上层回退。 */
+  const recordVerification = async (frame: number, image: Buffer): Promise<void> => {
     const list = verifications.get(frame) ?? [];
     list.push(image);
     verifications.set(frame, list);
     if (list.length < workers) return;
     const first = list[0] as Buffer;
     for (let index = 1; index < list.length; index += 1) {
-      if (!(list[index] as Buffer).equals(first)) {
+      const other = list[index] as Buffer;
+      let match = first.equals(other);
+      try {
+        if (!match && options.imagesMatch !== undefined) {
+          match = await options.imagesMatch(first, other);
+          if (match) toleratedDiffs += 1;
+        }
+      } catch {
+        match = false;
+      }
+      if (!match) {
         mismatched.push(frame);
         failure ??= new FrameMismatchError(mismatched);
         notifyAll();
@@ -252,7 +306,8 @@ export const renderFrames = async (options: FrameSchedulerOptions): Promise<Fram
             const issue = page.stabilityIssue?.();
             if (issue !== undefined) throw new Error(issue);
           }
-          if (sampled) recordVerification(frame, image);
+          if (sampled) await recordVerification(frame, image);
+          if (failure !== undefined) throw failure;
           if (owns && failure === undefined) {
             // 背压：领先页面到线就停；但下一个必需帧永远允许写入，避免互相等死。
             // 字节上限允许「必需帧」最多超出单帧大小（否则可能锁死）。
@@ -318,5 +373,6 @@ export const renderFrames = async (options: FrameSchedulerOptions): Promise<Fram
     shotMaxMs: summary.maxMs,
     peakBufferedFrames,
     peakBufferedBytes,
+    toleratedDiffs,
   };
 };
