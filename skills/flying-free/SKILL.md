@@ -28,7 +28,7 @@ description: >-
 ```text
 用户确认方案
     ↓
-检查环境 + 按需读取能力文档
+先用 MCP 检查环境（工具未显示时先搜索）+ 按需读取能力文档
     ↓
 manage_project
     ↓
@@ -187,11 +187,13 @@ manage_project(confirmed: true) 一次建项目并保存方案 → 按需读能�
 
 ## 先查环境
 
-```bash
-npx -y flying-free doctor --json
-```
+**先发现工具，再判断 MCP 是否可用。** 初始工具列表可能不包含延迟加载的工具，不能据此宣称 MCP 不可用。
 
-`inspect.ok` 为 true 才能截图自检（需要 Chrome）；`render.ok` 为 true 才能导出（还要 `ffmpeg` 和 `ffprobe`）。缺失时把 `hints` 转告用户，不要声称已导出。MCP 用 `check_environment` 取同样信息。
+1. 直接调用 flying-free 的 `check_environment`。若未显示且宿主支持 `tool_search`，必须先用 `tool_search({ query: "flying_free check_environment" })` 搜索，找到后调用 `mcp__flying_free__check_environment`。后续工具未显示时也按名称搜索。
+2. 收到环境报告即说明 MCP 通道可用，继续使用 MCP，不重复跑 CLI。`inspect.ok` 或 `render.ok` 为 `false` 表示本机依赖不满足，不是通道故障。
+3. 只有宿主未提供该工具且无法搜索、搜索无结果，或实际调用发生连接错误、超时等通道故障时，才改用 `npx -y flying-free doctor --json`，并说明具体原因。
+
+`inspect.ok` 为 true 才能截图自检（需要 Chrome）；`render.ok` 为 true 才能导出（还要 `ffmpeg` 和 `ffprobe`）。缺失时把 `hints` 转告用户，不要声称已导出。
 
 ## 什么时候用
 
