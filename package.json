@@ -40,7 +40,8 @@
     "build": "vite build --config web/vite.config.ts",
     "build:server": "node scripts/build-server.mjs",
     "prepack": "npm run build && npm run build:server",
-    "test:node": "node --experimental-strip-types --test \"src/**/*.test.ts\""
+    "test:node": "node --experimental-strip-types --test \"src/**/*.test.ts\"",
+    "bench:render": "node --experimental-strip-types scripts/bench-render.ts"
   },
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",

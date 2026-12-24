@@ -65,3 +65,6 @@ Thumbs.db
 
 # local video assets / storyboard (README embeds the tutorial via a GitHub attachment)
 /docs/video/
+
+# render benchmark workspaces and reports
+/.ff-bench/
