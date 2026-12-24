@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSavedWorkCwd, resolveWorkspaceDir } from "../locations.ts";
+import { closeAllBrowsers } from "../render/chrome.ts";
 import { createMcpServer } from "./server.ts";
 
 const USAGE = `用法：npx flying-free mcp
@@ -74,16 +75,25 @@ const processLine = async (line: string): Promise<void> => {
 };
 
 let buffer = "";
+const pendingLines = new Set<Promise<void>>();
+const trackLine = (line: string): void => {
+  const task = processLine(line).finally(() => pendingLines.delete(task));
+  pendingLines.add(task);
+};
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
   buffer += chunk;
   const lines = buffer.split(/\r?\n/);
   buffer = lines.pop() ?? "";
-  for (const line of lines) void processLine(line);
+  for (const line of lines) trackLine(line);
 });
 process.stdin.on("end", () => {
-  if (buffer.trim() !== "") void processLine(buffer);
+  if (buffer.trim() !== "") trackLine(buffer);
   buffer = "";
+  // 输入结束：等在途请求跑完，再关掉复用的 Chrome（不要在请求中途把页面掐掉）
+  void Promise.allSettled([...pendingLines])
+    .then(() => closeAllBrowsers())
+    .catch(() => undefined);
 });
 
 if (process.env.FLYING_FREE_MCP_DEBUG === "1") {

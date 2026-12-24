@@ -156,6 +156,23 @@ export const startEncoder = (options: EncoderOptions): Encoder => {
   child.stdin?.on("error", () => undefined);
 
   const tail = (): string => stderr.join("").trim().slice(-600);
+  /**
+   * 立刻终止编码进程。不能只发 SIGTERM：ffmpeg 在「从 stdin 管道读帧」时收到 SIGTERM
+   * 可能一直卡在阻塞读上不退出（父进程的 stdio 管道也就一直吊着事件循环）。
+   * 先关 stdin 再 SIGKILL，确保取消 / 回退时不留进程和管道。
+   */
+  const terminate = (): void => {
+    try {
+      child.stdin?.destroy();
+    } catch {
+      // 已关闭
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // 已退出
+    }
+  };
 
   return {
     write: async (frame) => {
@@ -172,13 +189,13 @@ export const startEncoder = (options: EncoderOptions): Encoder => {
     },
     finish: async () => {
       child.stdin?.end();
-      const timer = setTimeout(() => child.kill(), FINISH_TIMEOUT_MS);
+      const timer = setTimeout(terminate, FINISH_TIMEOUT_MS);
       const { code } = await closed;
       clearTimeout(timer);
       if (code !== 0) throw new Error(`ffmpeg 编码失败（退出码 ${code}）：${tail()}`);
     },
     kill: () => {
-      if (!exited) child.kill();
+      if (!exited) terminate();
     },
   };
 };

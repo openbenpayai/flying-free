@@ -14,9 +14,10 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveInside } from "../shared/path-guard.ts";
 import { PAGE_FILE } from "../artifacts.ts";
-import { ChromePage, type PageInfo } from "./chrome.ts";
+import { ChromePage, type PageInfo, type PageTimingBreakdown } from "./chrome.ts";
 import { findChrome } from "./deps.ts";
 import { planDuration, resolveCanvas, type Canvas, type DurationSource } from "./export.ts";
+import { TimingSamples, type SheetDiagnostics } from "./metrics.ts";
 
 export const SHEET_DEFAULT_FRAMES = 6;
 export const SHEET_MAX_FRAMES = 24;
@@ -46,6 +47,8 @@ export interface SheetPage {
   advance(ms: number): Promise<void>;
   screenshot(options?: { quality?: number; clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   close(): Promise<void>;
+  /** 可选诊断：真 Chrome 给出启动 / 上下文 / 导航与截图耗时；测试替身可以不给。 */
+  diagnostics?(): PageTimingBreakdown;
 }
 
 export type SheetOpen = (url: string, viewport: { width: number; height: number }, signal?: AbortSignal) => Promise<SheetPage>;
@@ -218,6 +221,8 @@ export interface SheetTimings {
   cropsMs: number;
   sheetsMs: number;
   totalMs: number;
+  /** 可选诊断：浏览器生命周期、截图耗时分布与重复截图复用次数（旧消费者忽略即可） */
+  diagnostics?: SheetDiagnostics;
 }
 
 export interface SheetResult {
@@ -858,8 +863,10 @@ const systemOpen = (): SheetOpen => {
     throw new Error("自检需要 headless Chrome，没找到：安装 Google Chrome / Chromium / Edge，或用 FF_CHROME_PATH 指定可执行文件路径。");
   }
   const noSandbox = process.env.FF_CHROME_NO_SANDBOX === "1";
+  // 连续自检复用同一个 Chrome 进程（每次仍是独立隔离上下文）；FF_BROWSER_REUSE=0 退回一次性实例
+  const open = process.env.FF_BROWSER_REUSE === "0" ? ChromePage.open : ChromePage.request;
   return (url, viewport, signal) =>
-    ChromePage.open(url, {
+    open(url, {
       chromePath,
       width: viewport.width,
       height: viewport.height,
@@ -1169,6 +1176,50 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
   const dir = await mkdtemp(join(tmpdir(), "ff-sheet-"));
 
   const timings: SheetTimings = { openMs: 0, auditMs: 0, shotsMs: 0, cropsMs: 0, sheetsMs: 0, totalMs: 0 };
+  // 截图诊断（P2）：按「同一时刻 + 同一区域 + 同一质量」复用结果，避免重复截图；
+  // 耗时采样覆盖作品截图、封面、局部截图与拼图页截图。
+  const shotSamples = new TimingSamples();
+  const shotCache = new Map<string, Buffer>();
+  const diagSeen = new WeakSet<SheetPage>();
+  const models = new Set<"one-shot" | "shared">();
+  let launchMs = 0;
+  let contextMs = 0;
+  let prepareMs = 0;
+  let retries = 0;
+  let reusedShots = 0;
+  const collectDiagnostics = (target: SheetPage): void => {
+    if (diagSeen.has(target)) return;
+    diagSeen.add(target);
+    const diagnostics = target.diagnostics?.();
+    if (!diagnostics) return;
+    models.add(diagnostics.model);
+    launchMs += diagnostics.launchMs;
+    contextMs += diagnostics.contextMs;
+    prepareMs += diagnostics.prepareMs;
+    retries += diagnostics.shots.retries;
+  };
+  const clipKey = (clip?: { x: number; y: number; width: number; height: number }): string =>
+    clip === undefined ? "full" : `${clip.x},${clip.y},${clip.width},${clip.height}`;
+  const capture = async (
+    target: SheetPage,
+    atMs: number,
+    shot: { quality?: number; clip?: { x: number; y: number; width: number; height: number } } = {},
+  ): Promise<Buffer> => {
+    const key = `${Math.round(atMs)}\u0000${clipKey(shot.clip)}\u0000${shot.quality ?? "default"}`;
+    const cached = shotCache.get(key);
+    if (cached !== undefined) {
+      reusedShots += 1;
+      return cached;
+    }
+    const startedAt = Date.now();
+    const image = await target.screenshot({
+      ...(shot.quality === undefined ? {} : { quality: shot.quality }),
+      ...(shot.clip === undefined ? {} : { clip: shot.clip }),
+    });
+    shotSamples.add(Date.now() - startedAt);
+    shotCache.set(key, image);
+    return image;
+  };
   try {
     let viewport = resolveCanvas(options.canvas);
     const openStartedAt = Date.now();
@@ -1197,6 +1248,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       if (options.canvas === undefined && declared.width && declared.height) {
         const next = resolveCanvas({ width: declared.width, height: declared.height });
         if (next.width !== viewport.width || next.height !== viewport.height) {
+          collectDiagnostics(page);
           await page.close();
           viewport = next;
           const reopenStartedAt = Date.now();
@@ -1267,14 +1319,16 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
           timings.auditMs += Date.now() - auditStartedAt;
         }
         const shotStartedAt = Date.now();
-        await writeFile(join(dir, `shot-${index}.jpg`), await page.screenshot({ quality: FRAME_QUALITY }));
+        const frameShot = await capture(page, times[index] ?? 0, { quality: FRAME_QUALITY });
+        await writeFile(join(dir, `shot-${index}.jpg`), frameShot);
         timings.shotsMs += Date.now() - shotStartedAt;
       }
       if (options.includeCover !== false && resolvedGroups.some((group) => group.timesMs === undefined)) {
         // 作品封面：另截一帧代表性画面（确定性 seek，不放拼图里）
         const coverStartedAt = Date.now();
-        await page.seek(Math.round(duration.durationMs * COVER_AT_RATIO));
-        cover = await page.screenshot({ quality: COVER_QUALITY });
+        const coverAtMs = Math.round(duration.durationMs * COVER_AT_RATIO);
+        await page.seek(coverAtMs);
+        cover = await capture(page, coverAtMs, { quality: COVER_QUALITY });
         timings.shotsMs += Date.now() - coverStartedAt;
       }
       /* 问题处的原分辨率局部截图：让 Agent 一次调用就能看清细节，不用再自己写截图脚本 */
@@ -1303,7 +1357,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
               selector: issue.selector,
               ...(issue.sceneId === undefined ? {} : { sceneId: issue.sceneId }),
               clip,
-              image: await page.screenshot({ quality: CROP_QUALITY, clip }),
+              image: await capture(page, issue.timeMs, { quality: CROP_QUALITY, clip }),
             });
           } catch {
             // 局部截图失败不影响整体自检结果，拼图与问题清单仍然可用
@@ -1314,6 +1368,7 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       blockedRequests = [...page.blockedRequests];
       pageErrors = [...page.pageErrors];
     } finally {
+      collectDiagnostics(page);
       await page.close();
     }
 
@@ -1339,8 +1394,11 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       );
       let image: Buffer;
       try {
+        const sheetShotStartedAt = Date.now();
         image = await sheet.screenshot({ quality: SHEET_QUALITY });
+        shotSamples.add(Date.now() - sheetShotStartedAt);
       } finally {
+        collectDiagnostics(sheet);
         await sheet.close();
       }
       const groupTimes = new Set(group.times);
@@ -1376,6 +1434,22 @@ export const previewSheet = async (options: SheetOptions): Promise<SheetResult> 
       if (index >= 0) issue.cropIndex = index;
     }
     timings.totalMs = Date.now() - startedAt;
+    const shotSummary = shotSamples.summary();
+    timings.diagnostics = {
+      ...(models.size > 0
+        ? {
+            browser: {
+              model: models.has("one-shot") ? ("one-shot" as const) : ("shared" as const),
+              launchMs,
+              contextMs,
+              prepareMs,
+            },
+          }
+        : {}),
+      shots: shotSummary,
+      retries,
+      reusedShots,
+    };
     return {
       entry,
       width: viewport.width,

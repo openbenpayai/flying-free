@@ -16,6 +16,7 @@ import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_VIEWER_PORT, configDir, readSavedWorkCwd, resolveWorkspaceDir } from "../locations.ts";
+import { closeAllBrowsers } from "../render/chrome.ts";
 import type { ExportOptions, ExportResult } from "../render/export.ts";
 import { createProjectStore } from "./projects.ts";
 import { createViewerHttpServer, type ViewerHttpService } from "./server.ts";
@@ -162,6 +163,8 @@ export const startViewerDaemon = async (options: ViewerDaemonOptions = {}): Prom
     stopping = (async () => {
       try {
         await server?.close().catch(() => undefined);
+        // Viewer 停止时一并关掉复用中的 Chrome，避免残留子进程与临时 profile
+        await closeAllBrowsers().catch(() => undefined);
       } finally {
         if (runtime !== null) await removeRuntimeRecordIfOwned(runtimeDir, instanceId).catch(() => undefined);
         if (lockAcquired) await releaseInstanceLock(lockFile, instanceId).catch(() => undefined);

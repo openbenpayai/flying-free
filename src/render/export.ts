@@ -13,9 +13,19 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolveInside } from "../shared/path-guard.ts";
 import { PAGE_FILE, defaultVideoFile } from "../artifacts.ts";
-import { ChromePage, type PageInfo } from "./chrome.ts";
+import { ChromePage, type PageInfo, type PageTimingBreakdown } from "./chrome.ts";
 import { preflight, type RenderDeps } from "./deps.ts";
 import { probe, startEncoder, type AudioSpec, type Encoder, type ProbeResult } from "./ffmpeg.ts";
+import { type RenderDiagnostics } from "./metrics.ts";
+import {
+  chooseWorkers,
+  consistencyCheckpoints,
+  enterParallel,
+  leaveParallel,
+  renderFrames,
+  type FrameSchedulerStats,
+  type WorkersChoice,
+} from "./schedule.ts";
 import { calculateProjectFingerprint } from "../project/fingerprint.ts";
 
 export const EXPORT_FPS = 30;
@@ -75,6 +85,8 @@ export interface ExportTimings {
   renderMs: number;
   encodeMs: number;
   probeMs: number;
+  /** 诊断数据（P0 起新增，全部可选）：旧消费者按不到就当没有 */
+  diagnostics?: RenderDiagnostics;
 }
 
 export interface ExportResult {
@@ -128,23 +140,38 @@ export interface PageDriver {
   advance(ms: number): Promise<void>;
   screenshot(): Promise<Buffer>;
   close(): Promise<void>;
+  /** 可选诊断：真 Chrome 给出启动 / 上下文 / 导航 / 截图耗时；测试替身可以不给。 */
+  diagnostics?(): PageTimingBreakdown;
+  /** 可选：页面自报不稳定（例如截图重试 micro-nudge 过虚拟时间）；双页时触发回退串行。 */
+  stabilityIssue?(): string | undefined;
 }
 
 export interface RenderBackend {
   open(url: string, viewport: { width: number; height: number }, signal?: AbortSignal): Promise<PageDriver>;
   encode(options: { output: string; fps: number; durationMs: number; audio?: AudioSpec }): Encoder;
   probe(file: string): Promise<ProbeResult>;
+  /** 是否支持同时打开第二个独立页面做双页并行（测试替身默认不支持 → 串行） */
+  parallel?: boolean;
 }
 
-export const systemBackend = (deps: RenderDeps, options: { noSandbox?: boolean } = {}): RenderBackend => ({
-  open: async (url, viewport, signal) =>
-    ChromePage.open(url, {
+export interface SystemBackendOptions {
+  noSandbox?: boolean;
+  /** 默认复用同进程的 Chrome 进程（每次任务独立上下文）；false 强制一次性实例 */
+  reuse?: boolean;
+}
+
+export const systemBackend = (deps: RenderDeps, options: SystemBackendOptions = {}): RenderBackend => ({
+  parallel: true,
+  open: async (url, viewport, signal) => {
+    const open = options.reuse === false ? ChromePage.open : ChromePage.request;
+    return open(url, {
       chromePath: deps.chrome,
       width: viewport.width,
       height: viewport.height,
       ...(signal === undefined ? {} : { signal }),
       ...(options.noSandbox === undefined ? {} : { noSandbox: options.noSandbox }),
-    }),
+    });
+  },
   encode: (options) => startEncoder({ ffmpeg: deps.ffmpeg, ...options }),
   probe: (file) => probe(deps.ffprobe, file),
 });
@@ -186,6 +213,21 @@ export const planDuration = (info: PageInfo, fps = EXPORT_FPS): { durationMs: nu
   const clamped = Math.max(raw, 1000);
   const totalFrames = Math.max(1, Math.ceil((clamped * fps) / 1000));
   return { durationMs: Math.round((totalFrames * 1000) / fps), totalFrames, source };
+};
+
+/**
+ * 双页启动后的一致性校验：画幅、帧数、时长必须完全一致。
+ * 不一致就不该并行——那等于把两条不同的时间轴混进同一条成片。
+ */
+export const timelineMismatch = (a: PageInfo, b: PageInfo, fps: number): string | undefined => {
+  const sizeOf = (info: PageInfo): string => `${info.ffMeta?.width ?? 0}×${info.ffMeta?.height ?? 0}`;
+  if (sizeOf(a) !== sizeOf(b)) return `画幅 ${sizeOf(a)} 与 ${sizeOf(b)} 不一致`;
+  const planA = planDuration(a, fps);
+  const planB = planDuration(b, fps);
+  if (planA.totalFrames !== planB.totalFrames) return `帧数 ${planA.totalFrames} 与 ${planB.totalFrames} 不一致`;
+  if (planA.durationMs !== planB.durationMs) return `时长 ${planA.durationMs}ms 与 ${planB.durationMs}ms 不一致`;
+  if (planA.source !== planB.source) return `时长来源 ${planA.source} 与 ${planB.source} 不一致`;
+  return undefined;
 };
 
 export interface TechnicalCheckInput {
@@ -433,23 +475,139 @@ export const exportVideo = async (options: ExportOptions): Promise<ExportResult>
     }
 
     timings.openMs = Date.now() - startedAt;
-    encoder = backend.encode({ output: temporary, fps, durationMs: plan.durationMs, ...(audio === undefined ? {} : { audio }) });
     stage = "render";
     const renderStartedAt = Date.now();
-    const step = 1000 / fps;
-    for (let frame = 0; frame < plan.totalFrames; frame += 1) {
-      if (options.signal?.aborted) throw new ExportError("aborted", "导出已取消");
-      if (timedOut()) throw new ExportError("render_failed", `导出超时：${IDLE_TIMEOUT_MS / 1000} 秒内没有任何进展`);
-      // 第 frame 帧对应 t = frame / fps：先把时间轴定位到这一帧，再截图（截完才推进时钟）
-      await page.seek(frame * step);
-      const image = await page.screenshot();
+    // 只对声明支持并行的后端启用双页；测试替身不声明时永远按原来的串行路径走
+    const choice: WorkersChoice =
+      backend.parallel === true
+        ? chooseWorkers({ totalFrames: plan.totalFrames })
+        : { workers: 1, reason: "后端不支持双页并行" };
+    let workers: 1 | 2 = choice.workers;
+    const serialReason = choice.reason;
+    let fallbackReason: string | undefined;
+    let renderedShots = 0;
+    let progressFloor = 0;
+    let encodeFailed = false;
+    const sceneStartMs = (info.scenes ?? []).map((scene) => scene.startMs).filter((ms) => ms > 0);
+    const verifyFrames = consistencyCheckpoints(plan.totalFrames, { fps, sceneStartMs });
+
+    const newEncoder = (): Encoder =>
+      backend.encode({ output: temporary, fps, durationMs: plan.durationMs, ...(audio === undefined ? {} : { audio }) });
+
+    /**
+     * 跑一遍出帧。双页时第二个页面是独立上下文，结束后立即释放。
+     * 出帧顺序、编码器写入和串行完全一致：双页只影响谁截图，不影响谁先写。
+     */
+    const renderPass = async (count: 1 | 2): Promise<FrameSchedulerStats> => {
+      const extra: PageDriver[] = [];
+      if (count === 2) {
+        const second = await backend.open(url, viewport, signal);
+        extra.push(second);
+        let mismatch: string | undefined;
+        try {
+          mismatch = timelineMismatch(info, await second.info(), fps);
+        } catch (error) {
+          await second.close().catch(() => undefined);
+          throw error;
+        }
+        if (mismatch !== undefined) {
+          await second.close().catch(() => undefined);
+          throw new Error(`双页时间轴不一致：${mismatch}`);
+        }
+      }
+      const parallel = count === 2;
+      if (parallel) enterParallel();
+      try {
+        return await renderFrames({
+          pages: [page as PageDriver, ...extra],
+          totalFrames: plan.totalFrames,
+          fps,
+          ...(signal === undefined ? {} : { signal }),
+          ...(parallel ? { verifyFrames } : {}),
+          touch,
+          write: async (_frame, image) => {
+            try {
+              await (encoder as Encoder).write(image);
+            } catch (error) {
+              encodeFailed = true;
+              throw error;
+            }
+            renderedShots += 1;
+            const done = Math.min(plan.totalFrames, Math.max(progressFloor, renderedShots));
+            report("render", done, plan.totalFrames, `渲染 ${done} / ${plan.totalFrames} 帧`);
+          },
+        });
+      } finally {
+        if (parallel) leaveParallel();
+        await Promise.all(extra.map((driver) => driver.close().catch(() => undefined)));
+      }
+    };
+
+    encoder = newEncoder();
+    let stats: FrameSchedulerStats;
+    try {
+      stats = await renderPass(workers);
+    } catch (error) {
+      const cancelled = options.signal?.aborted === true || timedOut();
+      // 取消、编码错误、本来就是串行：都不重试（编码错误重试只会再错一次）
+      if (workers === 1 || cancelled || encodeFailed) throw error;
+      // 双页失败（画面不一致 / 页面崩溃 / 抽检异常）：整段改用兼容模式串行重渲一次
+      fallbackReason = error instanceof Error ? error.message : String(error);
+      encoder.kill();
+      await rm(temporary, { force: true }).catch(() => undefined);
+      await page?.close().catch(() => undefined);
+      // 回退重新打开作品前复核指纹：防止把两个版本混进同一条时间轴
+      const recheck = await calculateProjectFingerprint(options.projectDir);
+      if (recheck.fingerprint !== projectFingerprint.fingerprint) {
+        throw new ExportError("render_failed", "作品在导出期间被修改，已停止回退渲染；请重新导出。");
+      }
+      workers = 1;
+      progressFloor = Math.max(progressFloor, renderedShots);
+      renderedShots = 0;
+      page = await backend.open(url, viewport, signal);
       touch();
-      await encoder.write(image);
-      report("render", frame + 1, plan.totalFrames, `渲染 ${frame + 1} / ${plan.totalFrames} 帧`);
-      if (frame < plan.totalFrames - 1) await page.advance(step);
+      encoder = newEncoder();
+      report("render", progressFloor, plan.totalFrames, "正在使用兼容模式重新渲染…");
+      stats = await renderPass(1);
     }
 
     timings.renderMs = Date.now() - renderStartedAt;
+    const pageTiming = page?.diagnostics?.();
+    const shotRetries = pageTiming?.shots.retries ?? 0;
+    timings.diagnostics = {
+      ...(pageTiming === undefined
+        ? {}
+        : {
+            browser: {
+              model: pageTiming.model,
+              launchMs: pageTiming.launchMs,
+              contextMs: pageTiming.contextMs,
+              prepareMs: pageTiming.prepareMs,
+            },
+          }),
+      frames: {
+        frames: stats.frames,
+        seekMs: stats.seekMs,
+        advanceMs: stats.advanceMs,
+        shotMs: stats.shotMs,
+        writeMs: stats.writeMs,
+        shotAvgMs: stats.shotAvgMs,
+        shotP50Ms: stats.shotP50Ms,
+        shotP95Ms: stats.shotP95Ms,
+        shotMaxMs: stats.shotMaxMs,
+        retries: shotRetries,
+        ...(pageTiming === undefined ? {} : { shotCdpMs: pageTiming.shots.cdpMs, shotDecodeMs: pageTiming.shots.decodeMs }),
+        fps: timings.renderMs > 0 ? Math.round((stats.frames / (timings.renderMs / 1000)) * 100) / 100 : 0,
+      },
+      parallel: {
+        workers: stats.workers,
+        wallMs: timings.renderMs,
+        pageMs: stats.pageMs,
+        ...(serialReason === undefined ? {} : { serialReason }),
+        ...(fallbackReason === undefined ? {} : { fallback: fallbackReason }),
+        ...(stats.workers > 1 ? { verifiedCheckpoints: verifyFrames.length } : {}),
+      },
+    };
     report("encode", plan.totalFrames, plan.totalFrames, "编码中…");
     stage = "encode";
     const encodeStartedAt = Date.now();
